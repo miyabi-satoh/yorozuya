@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { checksDir, claudeArgs, codexArgs, combineVerdict, fillTemplate, formatGaps, lastFailure, parseClaudeOutput, prUrlsIn, sinceOf, VERDICT_SCHEMA } from './check.mjs';
+import { checksDir, claudeArgs, dirsUpTo, codexArgs, combineVerdict, fillTemplate, formatGaps, lastFailure, parseClaudeOutput, prUrlsIn, sinceOf, VERDICT_SCHEMA } from './check.mjs';
 
 test('テンプレートは1回で埋め、値の中の {{…}} は埋め直さない。知らない名前は残す', () => {
   assert.equal(fillTemplate('a {{x}} b {{y}} {{z}}', { x: '{{y}}', y: 'Y' }), 'a {{y}} b Y {{z}}');
@@ -37,6 +37,8 @@ test('件が無い・状態が知らない値・形が違う答えは、確か�
   assert.equal(combineVerdict({ items: [] }), null);
   assert.equal(combineVerdict({ items: [{ condition: 'a', status: 'done', evidence: '' }] }), null);
   assert.equal(combineVerdict({ items: 'x' }), null);
+  assert.equal(combineVerdict({ items: [{ condition: 'a', status: 'handed', evidence: ' ' }] }), null, '根拠が空の件は退ける');
+  assert.equal(combineVerdict({ items: [{ condition: '', status: 'met', evidence: 'e' }] }), null, '条件が空の件は退ける');
 });
 
 test('Codex の形は全部の項目を required にし、余計な項目を許さない', () => {
@@ -104,4 +106,10 @@ test('--unchecked を許すのは、最後の回で確かめ役が落ちたと�
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }
+});
+
+test('指示ファイルを探す階層は、cwd から git のルートまで。ルートが祖先でなければ cwd だけ', () => {
+  assert.deepEqual(dirsUpTo('/r/a/b', '/r'), ['/r/a/b', '/r/a', '/r']);
+  assert.deepEqual(dirsUpTo('/r', '/r'), ['/r']);
+  assert.deepEqual(dirsUpTo('/x/y', '/r'), ['/x/y']);
 });

@@ -87,7 +87,9 @@ export function prUrlsIn(text) {
 // 閉じてよいかは、どの件も止める判定でないこと。件が1つも無い答えは、確かめていないものとして null にする。
 export function combineVerdict(answer) {
   if (!answer || typeof answer !== 'object' || !Array.isArray(answer.items) || answer.items.length === 0) return null;
-  const items = answer.items.filter((item) => item && typeof item.condition === 'string' && STATUSES.includes(item.status));
+  // 条件か根拠が空の件は、確かめていないものとして答え全体を退ける（空の根拠で handed・user_decided を通さない）。
+  const filled = (text) => typeof text === 'string' && text.trim() !== '';
+  const items = answer.items.filter((item) => item && filled(item.condition) && filled(item.evidence) && STATUSES.includes(item.status));
   if (items.length !== answer.items.length) return null;
   const gaps = items.filter((item) => BLOCKING.has(item.status));
   return { pass: gaps.length === 0, request: String(answer.request ?? ''), items, gaps, notes: String(answer.notes ?? '') };
@@ -214,10 +216,10 @@ export function collectPrs(since, conversationText) {
   return { since, prs: [...prs.values()], notes };
 }
 
-// セッションに当てはまる指示ファイル。cwd とその git のルートの AGENTS.md・CLAUDE.md、共通の指示、この skill の exit-self.md。
+// セッションに当てはまる指示ファイル。cwd から git のルートまでの各階層の AGENTS.md・CLAUDE.md、共通の指示、この skill の exit-self.md。
 export function instructionFiles(cwd, home = homedir()) {
   const root = run('git', ['-C', cwd, 'rev-parse', '--show-toplevel'], { timeout: 10_000 });
-  const dirs = [cwd, ...(root.why ? [] : [root.stdout.trim()])];
+  const dirs = root.why ? [cwd] : dirsUpTo(cwd, root.stdout.trim());
   const files = [
     ...new Set([
       ...dirs.flatMap((dir) => ['AGENTS.md', 'CLAUDE.md'].map((name) => path.join(dir, name))),
@@ -227,6 +229,20 @@ export function instructionFiles(cwd, home = homedir()) {
     ]),
   ];
   return files.filter((file) => existsSync(file));
+}
+
+// from から to（from の祖先）までの各階層。to が祖先でなければ from だけ。
+export function dirsUpTo(from, to) {
+  const dirs = [];
+  let dir = path.resolve(from);
+  const stop = path.resolve(to);
+  for (;;) {
+    dirs.push(dir);
+    if (dir === stop) return dirs;
+    const parent = path.dirname(dir);
+    if (parent === dir) return [path.resolve(from)];
+    dir = parent;
+  }
 }
 
 function nextRound(dir) {
