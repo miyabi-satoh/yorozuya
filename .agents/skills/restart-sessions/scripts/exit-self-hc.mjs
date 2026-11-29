@@ -117,15 +117,6 @@ try {
   skip(`終了の記録を ${logPath} に書けない（${error.message}）。記録が残らないので終わらない`);
 }
 
-// 了承は、記録を書けて閉じる直前に使ったことにする（その前で止まったら、同じ了承で呼び直せる）。
-if (args.unchecked) {
-  try {
-    markUncheckedUsed(sid);
-  } catch (error) {
-    skip(`了承を使ったことを記録できない（${error.message}）。終わらずに続ける（終了の記録は書いた後なので、${logPath} の最後の行は手で消す）`);
-  }
-}
-
 const failure = { path: logPath, line: exitLogLine({ name: info.name || self, cwd, sid, summary: `CLOSE FAILED: 端末 ${self} が閉じたことを確かめられなかった（前の行の終了は済んでいないかもしれない）` }) };
 const pid = closeSelfDetached(self, new URL('./lib/hc.mjs', import.meta.url).href, { failure });
 if (!pid) {
@@ -136,6 +127,15 @@ if (!pid) {
     note = `記録への CLOSE FAILED の追記も失敗した（${error.message}）。${logPath} の最後の行は終わったと読めるので、手で直す`;
   }
   skip(`端末を閉じるプロセスを起動できない。端末は閉じていない（${note}）。終わらずに続ける`);
+}
+// 了承は、閉じるプロセスを起動できてから使ったことにする（その前で止まったら、同じ了承で呼び直せる）。
+// 書けなくても端末は閉じるので、止まらない。
+if (args.unchecked) {
+  try {
+    markUncheckedUsed(sid);
+  } catch {
+    // 閉じた後の端末で同じ了承が使われることは無い。
+  }
 }
 process.stdout.write(`OK\t${self}\t${info.name ?? ''}\tresume:${sid}\n`);
 process.stderr.write(`[exit-self] 2秒後にこの端末 ${self} を閉じる。戻るなら 'claude --resume ${sid}'。ここで止まる（この先の出力は読まれない）\n`);

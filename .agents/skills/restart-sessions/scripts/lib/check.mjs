@@ -179,7 +179,9 @@ export function parseClaudeOutput(stdout) {
 
 function run(program, args, { input, timeout, cwd, env }) {
   // spawnSync は timeout 0 を「打ち切らない」と読むので、1秒より短くしない。
-  const limit = Math.max(1000, Number(timeout) || 0);
+  // 数でない持ち時間は計算の誤りなので、確かめ役を1秒で打ち切って「落ちた」に見せず、そのまま止まる。
+  if (!Number.isFinite(timeout)) throw new Error(`持ち時間が数でない: ${timeout}`);
+  const limit = Math.max(1000, timeout);
   const result = spawnSync(program, args, { input, timeout: limit, cwd, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true });
   const why = result.error
     ? result.error.code === 'ETIMEDOUT'
