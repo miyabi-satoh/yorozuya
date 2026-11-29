@@ -2,8 +2,8 @@
 // 仕事を終えた呼び出し元自身のセッションが、記録を残して自分の hc の端末を閉じる。
 // usage: exit-self.mjs [--allow-background] <要約（最終報告の1行）>
 //
-// 終えてよい条件（終わらないとき）は exit-self.md。ここで確かめるのは機械的に分かること（hc の claude の端末か・hub でないか・モードラインに処理が出ていないか・会話ログの最後の SendMessage が届いたか）だけ。
-// 要約は ~/.claude/session-exits.log に1行で残す。相談役（hub）がこれを読んでユーザーに知らせる。
+// 終えてよい条件（終わらないとき）は exit-self.md。ここで確かめるのは機械的に分かること（hc の claude の端末か・hub でないか・モードラインに処理が出ていないか・会話ログの最後の SendMessage が届いたか・要約の残りの各件に引き受け手が書いてあるか）だけ。
+// 要約は ~/.claude/session-exits.log に1行で残す。相談役（hub）がこれを読み、残りの引き受け手を確かめて手を打つ。
 // /exit は送らない（終了の確認画面が出ることがある）。切り離したプロセスが 2 秒後に hc kill と hc rm をする。セッションIDは resume できる。
 // 終了コード: 0 は閉じる手配を済ませた（この後は何も出力しない）。1 は SKIP（何も変えていない。理由を報告して続ける）。
 
@@ -13,7 +13,7 @@ import path from 'node:path';
 
 import { loadConfig } from './lib/config.mjs';
 import { reporter } from './lib/cli.mjs';
-import { closeSelfDetached, exitLogLine, isHubCwd, parseExitArgs, sendMessageProblem } from './lib/exit.mjs';
+import { closeSelfDetached, exitLogLine, isHubCwd, parseExitArgs, remainderProblem, sendMessageProblem } from './lib/exit.mjs';
 import { backgroundWorkHint, cwdOf, hcError, isClaude, selfId, sessionOf, terminalInfo } from './lib/hc.mjs';
 import { transcriptsOf } from './lib/transcript.mjs';
 
@@ -21,6 +21,8 @@ const { skip } = reporter('exit-self');
 
 const args = parseExitArgs(process.argv.slice(2));
 if (!args) skip('usage: exit-self.mjs [--allow-background] <要約（最終報告の1行）>。要約は必須');
+const remainder = remainderProblem(args.summary);
+if (remainder) skip(remainder);
 
 const self = selfId();
 const info = self ? terminalInfo(self) : null;

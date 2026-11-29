@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { exitLogLine, isHubCwd, parseExitArgs, sendMessageProblem } from './exit.mjs';
+import { exitLogLine, isHubCwd, parseExitArgs, remainderProblem, sendMessageProblem } from './exit.mjs';
 
 test('引数は --allow-background と要約。要約が空なら null', () => {
   assert.deepEqual(parseExitArgs(['PR #12 をマージ', '済み']), { allowBackground: false, summary: 'PR #12 をマージ 済み' });
@@ -107,4 +107,19 @@ test('手番は message.id が両方あるときだけ分ける。同じ手番�
   assert.match(sendMessageProblem([use('s1', 'a', 'm1'), noId], '返信は未達'), /結果がまだ会話ログに無い/);
   const lines = [use('s1', 'a', 'm1'), result('s1', { success: true, message: 'sent' }), use('s2', 'b', 'm1'), bash('m1')];
   assert.match(sendMessageProblem(lines, '返信は未達'), /宛先 b）の結果がまだ会話ログに無い/);
+});
+
+test('残り: の各件に → <引き受け手> が無ければ止める。残りが無い要約は通す', () => {
+  assert.equal(remainderProblem('PR #12 をマージ'), null);
+  assert.equal(remainderProblem('PR #12 をマージ。残り: Nano の確かめ → rencon-24/x1；Aero の入れ直し → hub'), null);
+  assert.equal(remainderProblem('調査を終えた。残り：メール5件の片付け → ユーザー; 返信は未達 → hub'), null);
+  // 2026-11-29 に、引き受け手の無い残りを書いたまま終わったセッションの要約。
+  const incident =
+    'rencon の PR #119 をマージ。残り: マージ前の Aero・Nano の確認を飛ばした（マージ後に Aero で check.sh は合格、Nano は未実施）。Aero・Nano の常用版の入れ直しは未依頼（両方の rencon のセッションが不在）';
+  assert.match(remainderProblem(incident), /引き受け手の無い件がある/);
+  assert.match(remainderProblem('残り: A → hub；B は未依頼'), /「B は未依頼」/);
+  assert.doesNotMatch(remainderProblem('残り: A → hub；B は未依頼'), /「A → hub」/);
+  assert.match(remainderProblem('残り: A →'), /引き受け手の無い件/);
+  assert.match(remainderProblem('PR をマージ。残り:'), /件が無い/);
+  assert.equal(remainderProblem('`残り:` の書き方を直した。残り: hub の再起動 → hub'), null);
 });
