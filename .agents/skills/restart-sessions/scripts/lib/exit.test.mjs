@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { exitLogLine, isHubCwd, parseExitArgs, remainderProblem, sendMessageProblem } from './exit.mjs';
+import { exitLogLine, hubNoticeProblem, isHubCwd, parseExitArgs, remainderProblem, sendMessageProblem } from './exit.mjs';
 
 test('引数は --allow-background と要約。要約が空なら null', () => {
   assert.deepEqual(parseExitArgs(['PR #12 をマージ', '済み']), { allowBackground: false, summary: 'PR #12 をマージ 済み' });
@@ -152,4 +152,23 @@ test('残り: の件は止まる側に倒して読む', () => {
   assert.match(remainderProblem('残り: Nano で `rm a; ls b` を流す'), /「Nano で CODE を流す」/);
   // バッククォートの数が奇数なら伏せない（本文の残りを伏せて通さない）。
   assert.match(remainderProblem('`foo を直した。残り: B は未依頼；A → `x`'), /「B は未依頼」/);
+});
+
+test('→ hub の件があれば、hub へ届いた SendMessage が会話ログに無いと止める', () => {
+  const summary = 'PR をマージ。残り: rencon-71/aero への返信は未達（相手が終了済み） → hub';
+  const sent = { success: true, message: 'sent' };
+  assert.equal(hubNoticeProblem([other], 'PR をマージ'), null);
+  assert.equal(hubNoticeProblem([other], 'PR をマージ。残り: Nano の確かめ → rencon-24/x1'), null);
+  assert.match(hubNoticeProblem([other], summary), /hub へ届いた SendMessage が無い/);
+  // ほかの相手に送っただけでは足りない。
+  assert.match(hubNoticeProblem([use('s1', 'rencon-71/aero'), result('s1', sent)], summary), /hub へ届いた/);
+  // hub に届けば通す。名前はマシン名が後ろでも前でもよい。
+  assert.equal(hubNoticeProblem([use('s1', 'hub-55/mac'), result('s1', sent)], summary), null);
+  assert.equal(hubNoticeProblem([use('s1', 'mac/hub-55'), result('s1', sent)], summary), null);
+  // 結果がまだ無い・届かなかった hub への呼び出しは数えない。
+  assert.match(hubNoticeProblem([use('s1', 'hub-55/mac')], summary), /hub へ届いた/);
+  assert.match(hubNoticeProblem([use('s1', 'hub-55/mac'), result('s1', { success: false, message: 'no such agent' })], summary), /hub へ届いた/);
+  // 引き受け手の語として hub を見る（件の中の hub の語では反応しない）。
+  assert.equal(hubNoticeProblem([other], '残り: hub の CLAUDE.md の読み直し → ユーザー'), null);
+  assert.match(hubNoticeProblem([other], '残り: Aero の入れ直し → hub-55/mac'), /hub へ届いた/);
 });
