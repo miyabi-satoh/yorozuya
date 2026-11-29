@@ -94,6 +94,8 @@ export function combineVerdict(answer) {
     (item) => item && filled(item.condition) && STATUSES.includes(item.status) && (BLOCKING.has(item.status) || filled(item.evidence)),
   );
   if (items.length !== answer.items.length) return null;
+  // 止める件は根拠が無くても残すので、ここで文字列にそろえる（表示で落ちないように）。
+  for (const item of items) item.evidence = String(item.evidence ?? '');
   const gaps = items.filter((item) => BLOCKING.has(item.status));
   return { pass: gaps.length === 0, request: String(answer.request ?? ''), items, gaps, notes: String(answer.notes ?? '') };
 }
