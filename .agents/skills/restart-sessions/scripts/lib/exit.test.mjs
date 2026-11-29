@@ -139,4 +139,8 @@ test('残り: の見出しと区切りは、止まる側に倒して読む', () 
   assert.equal(remainderProblem('`残り:` の書き方を直した。残り: hub の再起動 → hub'), null);
   assert.equal(remainderProblem('残り: Nano で `rm a; ls b` を流す → rencon-24/x1'), null);
   assert.equal(remainderProblem('残り: Nano の確認 → `rencon-24/x1`'), null);
+  assert.match(remainderProblem('残り: Nano で `rm a; ls b` を流す'), /「Nano で 〔コード〕 を流す」/);
+  // バッククォートの対が崩れていれば伏せない（本文の残りを伏せて通さない）。
+  assert.match(remainderProblem('`foo を直した。残り: B は未依頼；A → `x`'), /「B は未依頼」/);
+  assert.match(remainderProblem('残り: a への返信は未達 -> hub'), /矢印は `→`/);
 });

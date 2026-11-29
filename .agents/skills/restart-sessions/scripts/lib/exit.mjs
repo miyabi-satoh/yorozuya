@@ -127,8 +127,11 @@ export function sendMessageProblem(lines, summary = '') {
 // 済んでいない手順を、引き受け手の無いまま残して終わらないようにする（exit-self.md「終わる条件」「要約」）。
 // 止まる側にだけ倒す: バッククォートの中（コマンド・語の引用）を伏せてから、最初の `残り:` を見出しにし、
 // 件を `；` と `;` で割り、`→` の後に名前の無い件を拾う。引き受け手が誰かは判定しない。
+// バッククォートの数が奇数なら、対を取り違えて本文を伏せないよう、何も伏せない。
+// 数が偶数なのに対を取り違えた書き方（語の引用と見分けが付かない）は拾わない。
 export function remainderProblem(summary = '') {
-  const text = summary.replace(/`[^`]*`/g, 'x');
+  const balanced = (summary.match(/`/g) ?? []).length % 2 === 0;
+  const text = balanced ? summary.replace(/`[^`]*`/g, '〔コード〕') : summary;
   const head = /残り[:：]/.exec(text);
   if (!head) return null;
   const items = text
@@ -143,7 +146,7 @@ export function remainderProblem(summary = '') {
   return (
     `要約の \`残り:\` に、引き受け手の無い件がある（${missing.map((item) => `「${brief(item)}」`).join('・')}）。` +
     '1件ずつ、ほかのセッションに渡す・hub に起動を頼む・todo にする・ユーザーにやるかを聞く、のどれかにしてから、' +
-    '`<何が済んでいないか> → <引き受け手>` を `；` で区切って書き、呼び直す（todo にした・やらないと決めた件は書かない。件の中の `;` や `残り:` はバッククォートで囲む）'
+    '`<何が済んでいないか> → <引き受け手>`（矢印は `→`）を `；` で区切って書き、呼び直す（todo にした・やらないと決めた件は書かない。件の中の `;` や `残り:` はバッククォートで囲む）'
   );
 }
 
