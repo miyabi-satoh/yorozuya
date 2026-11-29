@@ -104,7 +104,7 @@ export function sendMessageProblem(lines, summary = '') {
   }
   if (summary.includes('返信は未達')) return null;
   if (result === undefined) {
-    return `最後の SendMessage（宛先 ${to}）の結果が会話ログに残っていない。送れたか分からないので、送り直すか、要約に「返信は未達」と書いて呼び直す`;
+    return `最後の SendMessage（宛先 ${to}）の結果が会話ログに残っていない。送れたか分からないので、送り直すか、要約の \`残り:\` に「${to} への返信は未達 → hub」と書いて呼び直す`;
   }
   let parsed = null;
   try {
@@ -114,13 +114,44 @@ export function sendMessageProblem(lines, summary = '') {
   }
   const brief = (text) => String(text ?? '').replace(/\s+/g, ' ').slice(0, 200);
   if (isError || parsed?.success === false) {
-    return `最後の SendMessage（宛先 ${to}）が届いていない（${brief(parsed?.message ?? result)}）。結果の文面が言う形で送り直してから呼び直す。送り直せないなら、要約に「返信は未達」と理由を書いて呼び直す`;
+    return `最後の SendMessage（宛先 ${to}）が届いていない（${brief(parsed?.message ?? result)}）。結果の文面が言う形で送り直してから呼び直す。送り直せないなら、要約の \`残り:\` に「${to} への返信は未達（<理由>） → hub」と書いて呼び直す`;
   }
   // 結果の文面は送った題と宛名を含むので、それらの語に当たらないよう、届け方を言う句で見る（2.1.332 で実測した文面）。
   if (/offline right now|delivery is queued/i.test(String(parsed?.message ?? ''))) {
-    return `最後の SendMessage（宛先 ${to}）は相手がオフラインで queued のまま。要約に「返信は未達のおそれ（queued）」と書いて呼び直す`;
+    return `最後の SendMessage（宛先 ${to}）は相手がオフラインで queued のまま。要約の \`残り:\` に「${to} への返信は未達のおそれ（queued） → hub」と書いて呼び直す`;
   }
   return null;
+}
+
+// 要約の `残り:` の各件に、引き受け手（`→ <引き受け手>`）が書いてあるか。書いてあれば null、無い件があれば理由。
+// 済んでいない手順を、引き受け手の無いまま残して終わらないようにする（exit-self.md「終わる条件」「要約」）。
+// 自由な文から件を読み取ろうとすると、件がまとまって1つの `→` で全部が通る穴が残るので、書式を締めて止まる側に倒す:
+// バッククォートの中（コマンド・語の引用）を伏せ、最初の `残り:` から後を `；`・`;`・`。`・` - ` で件に割り、
+// どの件も「 → <空白を含まない1語>」で終わっていなければ止める。
+// 受け持つのは、書式どおりに書いて引き受け手を書き忘れた件まで。書くのはセッション自身で、件の中身（引き受け手が誰か・
+// `、` でつないだ別の件が紛れていないか）は文面から決められないので、終わる条件（exit-self.md）を守るセッションに任せる。
+// バッククォートの数が奇数なら、対を取り違えて本文を伏せないよう、何も伏せない。
+// 数が偶数なのに対を取り違えた書き方（語の引用と見分けが付かない）は拾わない。
+export function remainderProblem(summary = '') {
+  const balanced = (summary.match(/`/g) ?? []).length % 2 === 0;
+  const text = balanced ? summary.replace(/`[^`]*`/g, 'CODE') : summary;
+  const head = /残り\s*[:：]/.exec(text);
+  if (!head) return null;
+  const items = text
+    .slice(head.index + head[0].length)
+    .split(/[;；。]|\s-\s/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+  if (items.length === 0) return '要約の `残り:` に件が無い。残りが無ければ `残り:` ごと消して呼び直す';
+  const missing = items.filter((item) => !/\S\s+→\s+[\p{L}\p{N}]\S*$/u.test(item));
+  if (missing.length === 0) return null;
+  const brief = (item) => (item.length > 80 ? `${item.slice(0, 80)}…` : item);
+  return (
+    `要約の \`残り:\` に、「→ <引き受け手>」で終わらない件がある（${missing.map((item) => `「${brief(item)}」`).join('・')}）。` +
+    '引き受け手の無い件は、ほかのセッションに渡す・hub に起動を頼む・todo にする・ユーザーにやるかを聞く、のどれかにしてから、' +
+    '1件ずつ `<何が済んでいないか> → <引き受け手>`（矢印は `→` で前後に空白を置く。引き受け手は空白の無い1語）の形で、件の間を `；` で区切って書き、呼び直す。' +
+    '件の中に `。` や前後に空白のある `-` を入れない。コマンドや `;`・`残り:` の語はバッククォートで囲む（todo にした・やらないと決めた件は書かない）'
+  );
 }
 
 function toolResultText(content) {

@@ -11,7 +11,7 @@ hc の端末では、`hc` で同じことをする（ペインは端末の addre
 2. `scripts/extract-transcript.mjs <セッションID> --out <出力先の絶対パス>` で会話ログを抜き出す。前の資料のつなぎ方は SKILL.md の「手順」の4と同じ。絶対パスにするのは、次の抜き出しが 絶対パスの資料だけをつなぐため（相対パスだと黙って外れる）。
 3. `herdr agent prompt <pane> "/clear"` を送り、3秒ほど待って画面が空（使用率が 0%）になったのを確かめる。
    Windows の Git Bash（MSYS）から送るときは、`MSYS_NO_PATHCONV=1 herdr agent prompt <pane> "/clear"` と前に付ける。付けないと `/clear` がパスとみなされて `C:/Program Files/Git/clear` に書き換わり、`/clear` として届かない。
-4. 続けて、`scripts/lib/prompts.mjs` の `idleClearPrompt` が作る1行（`node -e` で `idleClearPrompt('<資料の絶対パス>')` を出す）を、`herdr agent prompt <pane> "<その1行>"` で送る。中身は、資料を読んで状況を短く確かめ、ユーザーの答え待ちなら同じ問いを出し直し、前任が依頼を終えて報告も済ませていれば `exit-self.md` で終わり、どちらでもなければ作業を始めずに指示を待つ、というもの。仕事を終えたまま放置で残ったセッションも、ここで終わる。
+4. 続けて、`scripts/lib/prompts.mjs` の `idleClearPrompt` が作る1行（`node -e` で `idleClearPrompt('<資料の絶対パス>')` を出す）を、`herdr agent prompt <pane> "<その1行>"` で送る。中身は、資料を読んで状況を短く確かめ、ユーザーの答え待ちなら同じ問いを出し直し、前任が `exit-self.md` の終わる条件を満たしていればそれに従って終わり、どちらでもなければ作業を始めずに指示を待つ、というもの。仕事を終えたまま放置で残ったセッションも、ここで終わる。
    `after-restart.md` を使わないのは、状態メモが無く、75分以上放置されていたペインが自分で作業を再開しないようにするため。
 5. 確認なしで流すかは `OVER` と同じ（`confirm`）。
 6. 報告は SKILL.md の「手順」の7と同じく、打った手と成否まで。新セッションの応答の中身は写さない。
