@@ -5,7 +5,15 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
-const { commandSegments, isHeavy, loadConfig, runsOutsideTab, outsideTabReason } = require('./guard-heavy-commands.cjs');
+const { commandSegments, hasPrePushHookAt, isHeavy, loadConfig, runsOutsideTab, outsideTabReason } = require('./guard-heavy-commands.cjs');
+
+test('Git Bash の /c/... の先でも pre-push を見つける', { skip: process.platform !== 'win32' }, () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-heavy-repo-'));
+  assert.equal(spawnSync('git', ['init', '-q', repo]).status, 0);
+  fs.writeFileSync(path.join(repo, '.git', 'hooks', 'pre-push'), '#!/bin/sh\n');
+  const msys = repo.replace(/^([a-zA-Z]):/, (_, drive) => `/${drive.toLowerCase()}`).replaceAll('\\', '/');
+  assert.equal(hasPrePushHookAt(os.tmpdir(), msys), true);
+});
 
 function projectWith(config) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-heavy-'));

@@ -178,6 +178,13 @@ function hasPrePushHook(cwd) {
   }
 }
 
+// cwd から見た dir (git -C の先。空なら cwd) のリポジトリに pre-push のフックがあるか。
+// Git Bash の `/c/...` は、Windows の node では `C:\c\...` と解決されるので、ドライブの形に直す。
+function hasPrePushHookAt(cwd, dir) {
+  const target = process.platform === 'win32' ? dir.replace(/^\/([a-zA-Z])(\/|$)/, '$1:/') : dir;
+  return hasPrePushHook(path.resolve(cwd, target));
+}
+
 function specList(raw, key) {
   const value = raw[key] ?? [];
   if (!Array.isArray(value)) throw new Error(`${key} は配列で書く`);
@@ -364,7 +371,7 @@ async function main() {
     return;
   }
   const cwd = input.cwd || projectDir;
-  const prePush = (dir) => hasPrePushHook(path.resolve(cwd, dir));
+  const prePush = (dir) => hasPrePushHookAt(cwd, dir);
   const tool = tabTool();
   if (tool && runsOutsideTab(input, config, prePush)) {
     output({ permissionDecision: 'deny', permissionDecisionReason: outsideTabReason(tool) });
@@ -415,5 +422,5 @@ if (require.main === module && process.argv.includes('--ready')) {
 } else if (require.main === module) {
   main().catch(() => {});
 } else {
-  module.exports = { commandSegments, isHeavy, loadConfig, runsOutsideTab, outsideTabReason };
+  module.exports = { commandSegments, hasPrePushHookAt, isHeavy, loadConfig, runsOutsideTab, outsideTabReason };
 }
