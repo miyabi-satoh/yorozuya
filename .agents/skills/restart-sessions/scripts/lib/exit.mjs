@@ -157,6 +157,8 @@ function remainderItems(summary) {
 }
 
 const OWNED = /\S\s+→\s+([\p{L}\p{N}]\S*)$/u;
+// hub の名前の形（`hub`・`hub-55`・`hub-55/mac`・`mac/hub-55`）。引き受け手の語と SendMessage の宛先の両方をこれで見る。
+const HUB_NAME = /(?:^|\/)hub(?:-|\/|$)/i;
 
 // 要約の `残り:` の各件に、引き受け手（`→ <引き受け手>`）が書いてあるか。書いてあれば null、無い件があれば理由。
 // 済んでいない手順を、引き受け手の無いまま残して終わらないようにする（exit-self.md「終わる条件」「要約」）。
@@ -181,13 +183,16 @@ export function remainderProblem(summary = '') {
 // `→ hub` の件があるのに、会話ログに hub へ届いた SendMessage が無いか。無ければ理由、あるか `→ hub` の件が無ければ null。
 // hub は終了ログを読まれるまで手を打てないので、`→ hub` の件は終わる前に hub へ送る（exit-self.md「要約」）。
 // 宛先は ListAgents の名前（`hub-55/mac` など。マシン名が前に付く形も見る）で、hub の名前の形で見分ける。
-// 結果がまだ無い・届かなかった呼び出しは数えない（止まる側に倒す）。
+// 結果がまだ無い・届かなかった呼び出しは数えない（止まる側に倒す）。hub へのどの呼び出しでも足り、`→ hub` の件を運んだかまでは見ない。
+// hub に送れないときは、exit-self.md のとおりユーザーに聞いて引き受け手を書き直すので、ここに逃げ道は置かない。
 export function hubNoticeProblem(lines, summary = '') {
   const items = remainderItems(summary) ?? [];
-  const hubItems = items.filter((item) => /^hub(?:[-/]|$)/i.test(OWNED.exec(item)?.[1] ?? ''));
+  // 引き受け手の語の後ろに付いた記号（`hub）` など）は外して見る。
+  const isHub = (name) => HUB_NAME.test(String(name ?? '').replace(/[^\p{L}\p{N}]+$/u, ''));
+  const hubItems = items.filter((item) => isHub(OWNED.exec(item)?.[1]));
   if (hubItems.length === 0) return null;
   const { uses } = sendMessageUses(lines);
-  const toHub = [...uses.values()].filter((use) => /(?:^|\/)hub-/i.test(String(use.to ?? '')));
+  const toHub = [...uses.values()].filter((use) => isHub(use.to));
   if (toHub.some((use) => !deliveryFailure(use))) return null;
   const brief = (item) => (item.length > 80 ? `${item.slice(0, 80)}…` : item);
   return (

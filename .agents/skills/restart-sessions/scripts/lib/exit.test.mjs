@@ -171,4 +171,9 @@ test('→ hub の件があれば、hub へ届いた SendMessage が会話ログ�
   // 引き受け手の語として hub を見る（件の中の hub の語では反応しない）。
   assert.equal(hubNoticeProblem([other], '残り: hub の CLAUDE.md の読み直し → ユーザー'), null);
   assert.match(hubNoticeProblem([other], '残り: Aero の入れ直し → hub-55/mac'), /hub へ届いた/);
+  assert.match(hubNoticeProblem([other], '残り: 返信は未達 → mac/hub-55'), /hub へ届いた/);
+  assert.match(hubNoticeProblem([other], '残り: 返信は未達 → hub）'), /hub へ届いた/);
+  assert.equal(hubNoticeProblem([use('s1', 'hub/mac'), result('s1', sent)], summary), null);
+  assert.equal(hubNoticeProblem([use('s1', 'hub'), result('s1', sent)], summary), null);
+  assert.equal(hubNoticeProblem([other], '残り: 確かめ → hubble'), null);
 });
