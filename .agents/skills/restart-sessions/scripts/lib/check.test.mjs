@@ -37,7 +37,8 @@ test('件が無い・状態が知らない値・形が違う答えは、確か�
   assert.equal(combineVerdict({ items: [] }), null);
   assert.equal(combineVerdict({ items: [{ condition: 'a', status: 'done', evidence: '' }] }), null);
   assert.equal(combineVerdict({ items: 'x' }), null);
-  assert.equal(combineVerdict({ items: [{ condition: 'a', status: 'handed', evidence: ' ' }] }), null, '根拠が空の件は退ける');
+  assert.equal(combineVerdict({ items: [{ condition: 'a', status: 'handed', evidence: ' ' }] }), null, '通す判定で根拠が空の件は退ける');
+  assert.equal(combineVerdict({ items: [{ condition: 'a', status: 'not_met', evidence: '' }] }).pass, false, '止める判定は根拠が空でも止める');
   assert.equal(combineVerdict({ items: [{ condition: '', status: 'met', evidence: 'e' }] }), null, '条件が空の件は退ける');
 });
 
@@ -109,7 +110,16 @@ test('--unchecked を許すのは、最後の回で確かめ役が落ちたと�
 });
 
 test('指示ファイルを探す階層は、cwd から git のルートまで。ルートが祖先でなければ cwd だけ', () => {
-  assert.deepEqual(dirsUpTo('/r/a/b', '/r'), ['/r/a/b', '/r/a', '/r']);
-  assert.deepEqual(dirsUpTo('/r', '/r'), ['/r']);
-  assert.deepEqual(dirsUpTo('/x/y', '/r'), ['/x/y']);
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'check-dirs-')));
+  try {
+    fs.mkdirSync(path.join(root, 'r', 'a', 'b'), { recursive: true });
+    fs.symlinkSync(path.join(root, 'r'), path.join(root, 'link'));
+    const r = path.join(root, 'r');
+    assert.deepEqual(dirsUpTo(path.join(r, 'a', 'b'), r), [path.join(r, 'a', 'b'), path.join(r, 'a'), r]);
+    assert.deepEqual(dirsUpTo(r, r), [r]);
+    assert.deepEqual(dirsUpTo(path.join(root, 'link', 'a'), r), [path.join(r, 'a'), r], 'symlink を通った cwd も実パスで比べる');
+    assert.deepEqual(dirsUpTo(path.join(root, 'r', 'a'), path.join(root, 'elsewhere')), [path.join(r, 'a'), path.join(root, 'elsewhere')], '祖先でなければ両方');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

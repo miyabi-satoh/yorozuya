@@ -3,7 +3,7 @@
 // 判定は確かめ役（Codex、落ちたら claude -p）がし、このファイルは材料を集めて渡し、返った判定を機械的にまとめるだけ。
 // 確かめ役は止める側にだけ効く（済んでいない・根拠が無いと返せば閉じない）。読み違えても、閉じるのが遅れるだけで後戻りできない操作には進まない。
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -87,9 +87,12 @@ export function prUrlsIn(text) {
 // 閉じてよいかは、どの件も止める判定でないこと。件が1つも無い答えは、確かめていないものとして null にする。
 export function combineVerdict(answer) {
   if (!answer || typeof answer !== 'object' || !Array.isArray(answer.items) || answer.items.length === 0) return null;
-  // 条件か根拠が空の件は、確かめていないものとして答え全体を退ける（空の根拠で handed・user_decided を通さない）。
+  // 条件が空の件と、通す判定（met・handed・user_decided）なのに根拠が空の件は、確かめていないものとして答え全体を退ける。
+  // 止める判定は根拠が空でも止める件として残す（退けると「確かめ役が落ちた」になり、--unchecked への道が開くため）。
   const filled = (text) => typeof text === 'string' && text.trim() !== '';
-  const items = answer.items.filter((item) => item && filled(item.condition) && filled(item.evidence) && STATUSES.includes(item.status));
+  const items = answer.items.filter(
+    (item) => item && filled(item.condition) && STATUSES.includes(item.status) && (BLOCKING.has(item.status) || filled(item.evidence)),
+  );
   if (items.length !== answer.items.length) return null;
   const gaps = items.filter((item) => BLOCKING.has(item.status));
   return { pass: gaps.length === 0, request: String(answer.request ?? ''), items, gaps, notes: String(answer.notes ?? '') };
@@ -231,16 +234,25 @@ export function instructionFiles(cwd, home = homedir()) {
   return files.filter((file) => existsSync(file));
 }
 
-// from から to（from の祖先）までの各階層。to が祖先でなければ from だけ。
+// from から to（from の祖先）までの各階層。symlink と Windows の書き方の違いを除くため、実パスにして比べる。
+// それでも to が祖先でなければ、from と to の2つ（ルートの指示ファイルを落とさないため）。
 export function dirsUpTo(from, to) {
+  const real = (p) => {
+    try {
+      return realpathSync.native(p);
+    } catch {
+      return path.resolve(p);
+    }
+  };
+  const start = real(from);
+  const stop = real(to);
   const dirs = [];
-  let dir = path.resolve(from);
-  const stop = path.resolve(to);
+  let dir = start;
   for (;;) {
     dirs.push(dir);
     if (dir === stop) return dirs;
     const parent = path.dirname(dir);
-    if (parent === dir) return [path.resolve(from)];
+    if (parent === dir) return start === stop ? [start] : [start, stop];
     dir = parent;
   }
 }
