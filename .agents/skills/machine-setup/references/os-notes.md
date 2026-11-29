@@ -36,7 +36,6 @@ OS ごとに、インストールの途中で詰まりやすいところと、�
   ```
 
   User の PATH に書き足すときは、User の値だけに足す。読み直した `$env:Path` をそのまま User に書き込むと、Machine の分が重なって膨らむ。
-- **uutils.coreutils を入れたなら、winget で入れても PATH に登録されない。** 本体は `%LOCALAPPDATA%\Microsoft\WinGet\Packages\uutils.coreutils*` の下にある。
 - **yazi を入れたなら、Git for Windows に付いてくる `file.exe` を使わせる。** 環境変数 `YAZI_FILE_ONE` にその場所（既定では `C:\Program Files\Git\usr\bin\file.exe`）を入れる。
 - **マシン全体へのインストールでは、UAC の確認画面が出る（確かめてから）。** Claude Code からは押せない。ステップ0で「押せる人がいない」と答えられていたら、その項目は後回しにして記録する。管理者で入れるものは、一般ユーザーで入れるものと分けてまとめると、確認画面に答える回数が減る。
 - **PowerShell のプロファイルで mise を読み込んでいるなら、新しい PowerShell で PATH が効いているか確かめる。** `mise env --shell=pwsh` の出力は `${Env:PATH}=` の形なので、`$env:` で始まる行だけを拾う絞り込みでは PATH が足されない。
