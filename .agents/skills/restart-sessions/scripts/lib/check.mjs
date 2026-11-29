@@ -134,8 +134,8 @@ export function codexArgs({ cwd, schemaFile, resultFile, platform = process.plat
 // `git -C * log *` の形は、* に `-c` などの git の引数が入って任意のコマンドが通る（Claude Code 2.1.332 が警告する）ので使わない。
 // `cd <dir> && git …` も dontAsk で断られる（同じ版で実測）。ほかのリポジトリは、ファイルを読ませる。
 export const CLAUDE_ALLOWED = ['Read', 'Grep', 'Glob', ...['log', 'show', 'status', 'diff'].map((sub) => `Bash(git ${sub} *)`)];
-// --ext-diff・--textconv は、リポジトリの設定にある外のプログラムを走らせるので断る。
-export const CLAUDE_DENIED = ['Bash(*--output*)', 'Bash(*--ext-diff*)', 'Bash(*--textconv*)'];
+// --ext-diff・--textconv は、リポジトリの設定にある外のプログラムを走らせるので断る。git は長い引数の省略形（--ext-d など）も受けるので、短い頭で断る。
+export const CLAUDE_DENIED = ['Bash(*--ou*)', 'Bash(*--ext*)', 'Bash(*--textc*)'];
 export function claudeArgs({ schema }) {
   return [
     '-p',

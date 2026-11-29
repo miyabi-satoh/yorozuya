@@ -211,6 +211,9 @@ export const UNCHECKED_LABEL = '確かめずに閉じる';
 // --unchecked（確かめ役が答えなかったときに、確かめずに閉じる）を、ユーザーが了承したときに限るため。
 // 答えの文面は `"<問い>"="<選んだ選択肢>"` の形（2.1.332 で実測）。断られた・取り消された結果（is_error）と、ほかの問いの答えは数えない。
 export function askedSince(lines, since, label = UNCHECKED_LABEL) {
+  // 選択肢の名前の完全一致（推奨の印が付いてもよい）。前方一致だと「確かめずに閉じるのは待つ」も通る。
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const chose = (text) => new RegExp(`="${escaped}(?: \\(Recommended\\))?"`).test(text);
   const from = Date.parse(since);
   if (!Number.isFinite(from)) return false;
   const asked = new Set();
@@ -226,7 +229,7 @@ export function askedSince(lines, since, label = UNCHECKED_LABEL) {
     if (!Array.isArray(content)) continue;
     for (const block of content) {
       if (record.type === 'assistant' && block?.type === 'tool_use' && block.name === 'AskUserQuestion' && Date.parse(record.timestamp ?? '') > from) asked.add(block.id);
-      else if (record.type === 'user' && block?.type === 'tool_result' && asked.has(block.tool_use_id) && block.is_error !== true && toolResultText(block.content).includes(`="${label}`)) return true;
+      else if (record.type === 'user' && block?.type === 'tool_result' && asked.has(block.tool_use_id) && block.is_error !== true && chose(toolResultText(block.content))) return true;
     }
   }
   return false;

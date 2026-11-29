@@ -186,7 +186,9 @@ test('--unchecked の了承: 時刻より後の AskUserQuestion で「確かめ�
   const since = '2026-11-29T04:00:00.000Z';
   const after = '2026-11-29T04:01:00.000Z';
   assert.equal(askedSince([ask('a', after), answer('a', '確かめずに閉じる (Recommended)')], since), true);
+  assert.equal(askedSince([ask('a', after), answer('a', '確かめずに閉じる')], since), true);
   assert.equal(askedSince([ask('a', after), answer('a', '閉じずに待つ')], since), false, 'ほかの選択肢は了承でない');
+  assert.equal(askedSince([ask('a', after), answer('a', '確かめずに閉じるのは待つ')], since), false, '前方一致では通さない');
   assert.equal(askedSince([ask('a', after), answer('a', '確かめずに閉じる', { is_error: true })], since), false, '断られた問いは数えない');
   assert.equal(askedSince([ask('a', '2026-11-29T03:59:00.000Z'), answer('a', '確かめずに閉じる')], since), false, '失敗より前の問いは数えない');
   assert.equal(askedSince([ask('a', after)], since), false, '答えの無い問いは数えない');

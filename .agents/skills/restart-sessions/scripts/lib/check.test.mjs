@@ -74,7 +74,7 @@ test('Codex は読み取りだけで、ユーザーの設定を読まず、認�
 test('claude -p は safe-mode で、道具は読むものと git の読み取りだけ（branch は許さず、--output は断る）。--allowedTools は最後に置く', () => {
   const args = claudeArgs({ schema: VERDICT_SCHEMA });
   assert.ok(!args.some((arg) => /git (-C|branch)/.test(arg)));
-  assert.deepEqual(args.slice(args.indexOf('--disallowedTools') + 1, args.indexOf('--disallowedTools') + 4), ['Bash(*--output*)', 'Bash(*--ext-diff*)', 'Bash(*--textconv*)']);
+  assert.deepEqual(args.slice(args.indexOf('--disallowedTools') + 1, args.indexOf('--disallowedTools') + 4), ['Bash(*--ou*)', 'Bash(*--ext*)', 'Bash(*--textc*)']);
   assert.ok(args.includes('--safe-mode'));
   assert.equal(args[args.indexOf('--permission-mode') + 1], 'dontAsk');
   const allowed = args.slice(args.indexOf('--allowedTools') + 1);
