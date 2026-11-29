@@ -136,6 +136,7 @@ test('残り: の件は止まる側に倒して読む', () => {
   for (const owner of ['！', '…', '-', '）', '→', '？']) assert.match(remainderProblem(`残り: A が未済 → ${owner}`), /で終わらない件/, owner);
   // 矢印の前に空白が要る（名前の変更の foo→bar を引き受け手と読まない）。
   assert.match(remainderProblem('残り: 設定の名前を確かめていない foo→bar'), /で終わらない件/);
+  assert.match(remainderProblem('残り: → hub'), /で終わらない件/);
   // 見出しのコロンの前の空白を許す。
   assert.match(remainderProblem('PR をマージ。残り : Nano の確認'), /で終わらない件/);
   // 最初の見出しで読むので、後の件の中の語で見出しが動かない。
