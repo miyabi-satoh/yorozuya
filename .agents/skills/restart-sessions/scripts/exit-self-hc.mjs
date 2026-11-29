@@ -84,11 +84,6 @@ if (args.unchecked) {
   if (!askedSince(transcriptLines, failure.time)) {
     skip(`--unchecked の前に、確かめ役が答えなかった後で、確かめずに閉じてよいかを AskUserQuestion でユーザーに聞き（了承の選択肢の名前は「${UNCHECKED_LABEL}」）、ユーザーがそれを選んでから呼び直す`);
   }
-  try {
-    markUncheckedUsed(sid);
-  } catch (error) {
-    skip(`了承を使ったことを記録できない（${error.message}）。終わらずに続ける`);
-  }
   check = `確かめ: 省いた（${failure.reason}。ユーザーの了承）`;
 } else {
   log('終わる前の確かめを流す。合格なら端末を閉じる（最大9分30秒）');
@@ -120,6 +115,15 @@ try {
   appendFileSync(logPath, line);
 } catch (error) {
   skip(`終了の記録を ${logPath} に書けない（${error.message}）。記録が残らないので終わらない`);
+}
+
+// 了承は、記録を書けて閉じる直前に使ったことにする（その前で止まったら、同じ了承で呼び直せる）。
+if (args.unchecked) {
+  try {
+    markUncheckedUsed(sid);
+  } catch (error) {
+    skip(`了承を使ったことを記録できない（${error.message}）。終わらずに続ける（終了の記録は書いた後なので、${logPath} の最後の行は手で消す）`);
+  }
 }
 
 const failure = { path: logPath, line: exitLogLine({ name: info.name || self, cwd, sid, summary: `CLOSE FAILED: 端末 ${self} が閉じたことを確かめられなかった（前の行の終了は済んでいないかもしれない）` }) };

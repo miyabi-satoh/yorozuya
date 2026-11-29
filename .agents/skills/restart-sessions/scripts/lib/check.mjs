@@ -179,10 +179,11 @@ export function parseClaudeOutput(stdout) {
 
 function run(program, args, { input, timeout, cwd, env }) {
   // spawnSync は timeout 0 を「打ち切らない」と読むので、1秒より短くしない。
-  const result = spawnSync(program, args, { input, timeout: Math.max(1000, timeout), cwd, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+  const limit = Math.max(1000, Number(timeout) || 0);
+  const result = spawnSync(program, args, { input, timeout: limit, cwd, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true });
   const why = result.error
     ? result.error.code === 'ETIMEDOUT'
-      ? `${Math.round(timeout / 1000)}秒で打ち切った`
+      ? `${Math.round(limit / 1000)}秒で打ち切った`
       : `起動できない（${result.error.message}）`
     : result.status !== 0
       ? `終了コード ${result.status}`
