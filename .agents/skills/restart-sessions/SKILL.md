@@ -148,7 +148,7 @@ hc（herdr-core）の端末（`HC_TERMINAL_ID` がある）でも同じ手順で
 - 新しい端末は `rencon handover run <旧の端末の address> -- <hc run の引数>` で起動する（再起動・自己再起動の両方）。rencon が、旧の端末が終わるか外れたらタイルを新しい端末へ移す。シェルに戻った旧の端末は残るので、タイルは移らない。`restart.mjs` は、`/exit` の前に `rencon handover hold <旧>` でタイルを残す（旧を外してから新を作るので、その間に rencon がタイルを閉じないため）。旧がシェルに戻ったときと、途中で止まったときは `release` で戻す。使い方は `rencon --skill`。`rencon --skill` が 0 で終わらない（rencon が無い・handover の無い古い版）マシンでは、ただの `hc run` で起動し、hold・release は飛ばす。
 - 送るのは `hc send` だが、claude の端末の中から送ると hc が文を `<hc from=…>` で包み、`/exit` や `@<資料>` が効かない。手で送るときは `env -u HC_TERMINAL_ID hc send <address> "<文>"` とする（スクリプトはそうしている）。Windows の Git Bash（MSYS）から送るときは、`MSYS_NO_PATHCONV=1 env -u HC_TERMINAL_ID hc send <address> "/exit"` と前に付ける。付けないと `/exit` がパスに書き換わり、`/exit` として届かない。
 - 入力欄の書きかけは `hc read <address>` の画面から読む。色が無いので、書きかけに見えたら `x` を1字打って読み直し、`x` だけになればサジェスト（打った字は消して `/exit` へ進む）、末尾に付けば書きかけとして止まる（`Try "…"` の案内は打たずに空とみなす）。
-- FAIL の後に手で戻すときは、`hc run --bg --no-parent --cwd <cwd> claude` で起動し、上がったら `@<資料>-with-guide.md` を打つ。`--no-parent` を外すと、起動した端末の子になり、親の端末が終わると一緒に終わる。
+- FAIL の後に手で戻すときは、`hc run --bg --no-parent --cwd <cwd> -- claude "@<資料>-with-guide.md"` で、資料を起動の引数で渡す（上がってから打つと、Remote Control の名前が付かない。knowledge の `02-knowledge/machines.md`「役割」）。`--no-parent` を外すと、起動した端末の子になり、親の端末が終わると一緒に終わる。
 
 ### 判断の基準
 
