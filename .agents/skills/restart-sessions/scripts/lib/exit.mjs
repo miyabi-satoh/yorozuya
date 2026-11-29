@@ -187,7 +187,7 @@ export function remainderProblem(summary = '') {
 // hub に送れないときは、exit-self.md のとおりユーザーに聞いて引き受け手を書き直すので、ここに逃げ道は置かない。
 export function hubNoticeProblem(lines, summary = '') {
   const items = remainderItems(summary) ?? [];
-  // 引き受け手の語の後ろに付いた記号（`hub）` など）は外して見る。
+  // 引き受け手の語と宛先の後ろに付いた記号（`hub）` など）は外して見る。
   const isHub = (name) => HUB_NAME.test(String(name ?? '').replace(/[^\p{L}\p{N}]+$/u, ''));
   const hubItems = items.filter((item) => isHub(OWNED.exec(item)?.[1]));
   if (hubItems.length === 0) return null;
