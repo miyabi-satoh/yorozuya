@@ -6,14 +6,16 @@ import path from 'node:path';
 
 import { takeFlag } from './cli.mjs';
 
-// 引数は `[--allow-background] <要約>`。要約（最終報告の1行）が空なら null。
+// 引数は `[--allow-background] [--unchecked] [--check-only] <要約>`。要約（最終報告の1行）が空なら null。
 export function parseExitArgs(args) {
-  const { on: allowBackground, rest } = takeFlag(args, '--allow-background');
+  const { on: allowBackground, rest: afterBackground } = takeFlag(args, '--allow-background');
+  const { on: unchecked, rest: afterUnchecked } = takeFlag(afterBackground, '--unchecked');
+  const { on: checkOnly, rest } = takeFlag(afterUnchecked, '--check-only');
   const summary = rest
     .join(' ')
     .replace(/\s+/g, ' ')
     .trim();
-  return summary ? { allowBackground, summary } : null;
+  return summary ? { allowBackground, unchecked, checkOnly, summary } : null;
 }
 
 // 相談役（hub）の cwd か。hub は自分で終わらない。シンボリックリンクを解いて比べる。
@@ -32,10 +34,10 @@ export function isHubCwd(cwd, home = homedir(), hubCwd = '') {
   return target === hub || target.startsWith(`${hub}${path.sep}`);
 }
 
-// 終了の記録の1行（TSV）。列: ISO 時刻・端末名・cwd・セッションID・要約。タブと改行は空白にする。
-export function exitLogLine({ time = new Date(), name, cwd, sid, summary }) {
+// 終了の記録の1行（TSV）。列: ISO 時刻・端末名・cwd・セッションID・要約・終わる前の確かめの結果。タブと改行は空白にする。
+export function exitLogLine({ time = new Date(), name, cwd, sid, summary, check = '' }) {
   const clean = (text) => String(text ?? '').replace(/[\t\r\n]+/g, ' ').trim();
-  return `${time.toISOString()}\t${clean(name)}\t${clean(cwd)}\t${clean(sid)}\t${clean(summary)}\n`;
+  return `${time.toISOString()}\t${clean(name)}\t${clean(cwd)}\t${clean(sid)}\t${clean(summary)}\t${clean(check)}\n`;
 }
 
 // 自分の端末を、自分から切り離したプロセスに閉じさせる。端末を kill すると自分も終わるので、
@@ -200,6 +202,37 @@ export function hubNoticeProblem(lines, summary = '') {
     'その件を hub（ListAgents に出る名前）へ SendMessage で送り、結果を読んでから次の手番で呼び直す（届かなかった返信は本文も添える）。' +
     'hub が一覧にいない・送れないなら、その件を AskUserQuestion でユーザーに聞いて決め、要約を書き直す'
   );
+}
+
+// --unchecked の了承に使う選択肢の名前。exit-self.md と SKIP の文面も、この名前で聞くよう書く。
+export const UNCHECKED_LABEL = '確かめずに閉じる';
+
+// since（ISO 時刻）より後に出した AskUserQuestion で、ユーザーが label の選択肢を選んだか。
+// --unchecked（確かめ役が答えなかったときに、確かめずに閉じる）を、ユーザーが了承したときに限るため。
+// 答えの文面は `"<問い>"="<選んだ選択肢>"` の形（2.1.332 で実測）。断られた・取り消された結果（is_error）と、ほかの問いの答えは数えない。
+export function askedSince(lines, since, label = UNCHECKED_LABEL) {
+  // 選択肢の名前の完全一致（推奨の印が付いてもよい）。前方一致だと「確かめずに閉じるのは待つ」も通る。
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const chose = (text) => new RegExp(`="${escaped}(?: \\(Recommended\\))?"`).test(text);
+  const from = Date.parse(since);
+  if (!Number.isFinite(from)) return false;
+  const asked = new Set();
+  for (const line of lines) {
+    let record;
+    try {
+      record = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (record?.isSidechain) continue;
+    const content = record?.message?.content;
+    if (!Array.isArray(content)) continue;
+    for (const block of content) {
+      if (record.type === 'assistant' && block?.type === 'tool_use' && block.name === 'AskUserQuestion' && Date.parse(record.timestamp ?? '') > from) asked.add(block.id);
+      else if (record.type === 'user' && block?.type === 'tool_result' && asked.has(block.tool_use_id) && block.is_error !== true && chose(toolResultText(block.content))) return true;
+    }
+  }
+  return false;
 }
 
 function toolResultText(content) {

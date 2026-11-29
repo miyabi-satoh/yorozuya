@@ -5,19 +5,21 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { exitLogLine, hubNoticeProblem, isHubCwd, parseExitArgs, remainderProblem, sendMessageProblem } from './exit.mjs';
+import { askedSince, exitLogLine, hubNoticeProblem, isHubCwd, parseExitArgs, remainderProblem, sendMessageProblem } from './exit.mjs';
 
-test('引数は --allow-background と要約。要約が空なら null', () => {
-  assert.deepEqual(parseExitArgs(['PR #12 をマージ', '済み']), { allowBackground: false, summary: 'PR #12 をマージ 済み' });
-  assert.deepEqual(parseExitArgs(['--allow-background', 'x']), { allowBackground: true, summary: 'x' });
+test('引数は --allow-background・--unchecked・--check-only と要約。要約が空なら null', () => {
+  assert.deepEqual(parseExitArgs(['PR #12 をマージ', '済み']), { allowBackground: false, unchecked: false, checkOnly: false, summary: 'PR #12 をマージ 済み' });
+  assert.deepEqual(parseExitArgs(['--allow-background', 'x']), { allowBackground: true, unchecked: false, checkOnly: false, summary: 'x' });
+  assert.deepEqual(parseExitArgs(['--unchecked', 'x']), { allowBackground: false, unchecked: true, checkOnly: false, summary: 'x' });
+  assert.deepEqual(parseExitArgs(['--check-only', 'x']), { allowBackground: false, unchecked: false, checkOnly: true, summary: 'x' });
   assert.equal(parseExitArgs([]), null);
   assert.equal(parseExitArgs(['--allow-background', '  ']), null);
 });
 
-test('記録の1行は TSV（時刻・端末名・cwd・セッションID・要約）で、タブと改行は空白にする', () => {
-  const line = exitLogLine({ time: new Date('2026-11-25T01:02:03.000Z'), name: 'knowledge-4b', cwd: '/w', sid: 'abc', summary: '調査\tを終えた\n報告済み' });
-  assert.equal(line, '2026-11-25T01:02:03.000Z\tknowledge-4b\t/w\tabc\t調査 を終えた 報告済み\n');
-  assert.equal(line.trimEnd().split('\t').length, 5);
+test('記録の1行は TSV（時刻・端末名・cwd・セッションID・要約・確かめの結果）で、タブと改行は空白にする', () => {
+  const line = exitLogLine({ time: new Date('2026-11-25T01:02:03.000Z'), name: 'knowledge-4b', cwd: '/w', sid: 'abc', summary: '調査\tを終えた\n報告済み', check: '確かめ: 合格\t(codex)' });
+  assert.equal(line, '2026-11-25T01:02:03.000Z\tknowledge-4b\t/w\tabc\t調査 を終えた 報告済み\t確かめ: 合格 (codex)\n');
+  assert.equal(line.trimEnd().split('\t').length, 6);
 });
 
 test('hub の cwd（と配下）は自分で終わらない。ほかは終わってよい', () => {
@@ -176,4 +178,19 @@ test('→ hub の件があれば、hub へ届いた SendMessage が会話ログ�
   assert.equal(hubNoticeProblem([use('s1', 'hub/mac'), result('s1', sent)], summary), null);
   assert.equal(hubNoticeProblem([use('s1', 'hub'), result('s1', sent)], summary), null);
   assert.equal(hubNoticeProblem([other], '残り: 確かめ → hubble'), null);
+});
+
+test('--unchecked の了承: 時刻より後の AskUserQuestion で「確かめずに閉じる」が選ばれていれば true', () => {
+  const ask = (id, timestamp) => JSON.stringify({ type: 'assistant', timestamp, message: { id: `m-${id}`, content: [{ type: 'tool_use', id, name: 'AskUserQuestion', input: {} }] } });
+  const answer = (id, chosen, extra = {}) => JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: `Your questions have been answered: "閉じてよいですか？"="${chosen}". You can now continue.`, ...extra }] } });
+  const since = '2026-11-29T04:00:00.000Z';
+  const after = '2026-11-29T04:01:00.000Z';
+  assert.equal(askedSince([ask('a', after), answer('a', '確かめずに閉じる (Recommended)')], since), true);
+  assert.equal(askedSince([ask('a', after), answer('a', '確かめずに閉じる')], since), true);
+  assert.equal(askedSince([ask('a', after), answer('a', '閉じずに待つ')], since), false, 'ほかの選択肢は了承でない');
+  assert.equal(askedSince([ask('a', after), answer('a', '確かめずに閉じるのは待つ')], since), false, '前方一致では通さない');
+  assert.equal(askedSince([ask('a', after), answer('a', '確かめずに閉じる', { is_error: true })], since), false, '断られた問いは数えない');
+  assert.equal(askedSince([ask('a', '2026-11-29T03:59:00.000Z'), answer('a', '確かめずに閉じる')], since), false, '失敗より前の問いは数えない');
+  assert.equal(askedSince([ask('a', after)], since), false, '答えの無い問いは数えない');
+  assert.equal(askedSince([ask('a', after), answer('a', '確かめずに閉じる')], ''), false, '時刻が読めなければ通さない');
 });

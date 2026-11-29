@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // 仕事を終えた呼び出し元自身のセッションが、記録を残して自分の hc の端末を閉じる。
-// usage: exit-self.mjs [--allow-background] <要約（最終報告の1行）>
+// usage: exit-self.mjs [--allow-background] [--unchecked] [--check-only] <要約（最終報告の1行）>
+// --check-only は、終わる前の確かめまで流して結果を出し、記録も書かず端末も閉じない（終了コード 0 は合格）。
 //
-// 終えてよい条件（終わらないとき）は exit-self.md。ここで確かめるのは機械的に分かること（hc の claude の端末か・hub でないか・モードラインに処理が出ていないか・会話ログの最後の SendMessage が届いたか・要約の残りの各件に引き受け手が書いてあるか・`→ hub` の件を hub へ送ったか）だけ。
-// 要約は ~/.claude/session-exits.log に1行で残す。相談役（hub）がこれを読み、残りの引き受け手を確かめて手を打つ。
+// 終えてよい条件（終わらないとき）は exit-self.md。ここで確かめるのは機械的に分かること（hc の claude の端末か・hub でないか・モードラインに処理が出ていないか・会話ログの最後の SendMessage が届いたか・要約の残りの各件に引き受け手が書いてあるか・`→ hub` の件を hub へ送ったか）。
+// それを通ったら、依頼が済んだか・やり残しが無いかを、作業したセッションとは別の確かめ役に判定させる（lib/check.mjs。exit-self.md「終わる前の確かめ」）。
+// 要約は確かめの結果と一緒に ~/.claude/session-exits.log に1行で残す。
 // /exit は送らない（終了の確認画面が出ることがある）。切り離したプロセスが 2 秒後に hc kill と hc rm をする。セッションIDは resume できる。
 // 終了コード: 0 は閉じる手配を済ませた（この後は何も出力しない）。1 は SKIP（何も変えていない。理由を報告して続ける）。
 
@@ -13,14 +15,15 @@ import path from 'node:path';
 
 import { loadConfig } from './lib/config.mjs';
 import { reporter } from './lib/cli.mjs';
-import { closeSelfDetached, exitLogLine, hubNoticeProblem, isHubCwd, parseExitArgs, remainderProblem, sendMessageProblem } from './lib/exit.mjs';
-import { backgroundWorkHint, cwdOf, hcError, isClaude, selfId, sessionOf, terminalInfo } from './lib/hc.mjs';
+import { UNCHECKED_LABEL, askedSince, closeSelfDetached, exitLogLine, hubNoticeProblem, isHubCwd, parseExitArgs, remainderProblem, sendMessageProblem } from './lib/exit.mjs';
+import { formatGaps, lastFailure, markUncheckedUsed, runCheck } from './lib/check.mjs';
+import { backgroundWorkHint, claudeBinOf, cwdOf, hcError, isClaude, selfId, sessionOf, terminalInfo } from './lib/hc.mjs';
 import { transcriptsOf } from './lib/transcript.mjs';
 
-const { skip } = reporter('exit-self');
+const { log, skip } = reporter('exit-self');
 
 const args = parseExitArgs(process.argv.slice(2));
-if (!args) skip('usage: exit-self.mjs [--allow-background] <要約（最終報告の1行）>。要約は必須');
+if (!args) skip('usage: exit-self.mjs [--allow-background] [--unchecked] [--check-only] <要約（最終報告の1行）>。要約は必須');
 const remainder = remainderProblem(args.summary);
 if (remainder) skip(remainder);
 
@@ -46,7 +49,8 @@ if (!args.allowBackground) {
   }
 }
 
-// 会話ログ（lib/transcript.mjs）が見つからない・読めなければ、確かめずに進む。
+// 会話ログ（lib/transcript.mjs）が見つからない・読めなければ、ここでは確かめずに進む（終わる前の確かめが、材料が無いとして落ちる）。
+let transcriptLines = null;
 const transcript = (() => {
   try {
     return transcriptsOf(sid)[0] ?? null;
@@ -63,10 +67,49 @@ if (transcript) {
   }
   const problem = lines && (sendMessageProblem(lines, args.summary) ?? hubNoticeProblem(lines, args.summary));
   if (problem) skip(problem);
+  transcriptLines = lines;
+}
+
+// 終わる前の確かめ。--unchecked は、直前の回で確かめ役がどちらも答えず、ユーザーが確かめずに閉じると了承したときだけ使う。
+let check;
+if (args.unchecked && args.checkOnly) skip('--unchecked と --check-only は一緒に使えない');
+if (args.unchecked) {
+  const failure = lastFailure(sid);
+  if (!failure) {
+    skip('--unchecked は、直前の確かめで確かめ役がどちらも答えなかったときにだけ使える。付けずに呼び直す（確かめが流れる）');
+  }
+  if (!transcriptLines) {
+    skip('会話ログが見つからない・読めないので、ユーザーの了承を確かめられず、--unchecked は通らない。端末は残し、そのことをユーザーに伝える');
+  }
+  if (!askedSince(transcriptLines, failure.time)) {
+    skip(`--unchecked の前に、確かめ役が答えなかった後で、確かめずに閉じてよいかを AskUserQuestion でユーザーに聞き（了承の選択肢の名前は「${UNCHECKED_LABEL}」）、ユーザーがそれを選んでから呼び直す`);
+  }
+  check = `確かめ: 省いた（${failure.reason}。ユーザーの了承）`;
+} else {
+  log('終わる前の確かめを流す。合格なら端末を閉じる（最大9分30秒）');
+  const result = runCheck({ sid, cwd, transcript: transcript ?? '（見つからない）', lines: transcriptLines ?? [], summary: args.summary, claudeBin: claudeBinOf(info) || 'claude', log });
+  if (result.outcome === 'failed') {
+    skip(
+      `確かめ役が答えなかった（${result.reason}）。端末は閉じていない。` +
+        `AskUserQuestion でユーザーに確かめずに閉じてよいかを聞き（了承の選択肢の名前は「${UNCHECKED_LABEL}」）、それが選ばれたら --unchecked を付けて呼び直す。選ばれなければ、時間をおいて付けずに呼び直す`,
+    );
+  }
+  if (result.outcome === 'gaps') {
+    skip(
+      `別の目の確かめ（${result.checker}）で、閉じられない件があった。端末は閉じていない（全文 ${result.resultFile}）:\n${formatGaps(result.verdict)}\n` +
+        '済んでいない件は、済ませるか、引き受け手に渡して要約の `残り:` に書く（exit-self.md「終わる条件」）。根拠が見つからない件は、確かめるコマンドを流して出力を会話に残す。' +
+        '判定が誤りだと考える件は、AskUserQuestion でユーザーに聞いて決める（答えは会話に残り、次の確かめで汲まれる）。それから呼び直す',
+    );
+  }
+  check = `確かめ: 合格（${result.checker}、${result.resultFile}）`;
+}
+if (args.checkOnly) {
+  process.stdout.write(`CHECK-ONLY\t${check}\n`);
+  process.exit(0);
 }
 
 const logPath = path.join(homedir(), '.claude', 'session-exits.log');
-const line = exitLogLine({ name: info.name || self, cwd, sid, summary: args.summary });
+const line = exitLogLine({ name: info.name || self, cwd, sid, summary: args.summary, check });
 try {
   mkdirSync(path.dirname(logPath), { recursive: true });
   appendFileSync(logPath, line);
@@ -84,6 +127,15 @@ if (!pid) {
     note = `記録への CLOSE FAILED の追記も失敗した（${error.message}）。${logPath} の最後の行は終わったと読めるので、手で直す`;
   }
   skip(`端末を閉じるプロセスを起動できない。端末は閉じていない（${note}）。終わらずに続ける`);
+}
+// 了承は、閉じるプロセスを起動できてから使ったことにする（その前で止まったら、同じ了承で呼び直せる）。
+// 書けなくても端末は閉じるので、止まらない。
+if (args.unchecked) {
+  try {
+    markUncheckedUsed(sid);
+  } catch {
+    // 閉じた後の端末で同じ了承が使われることは無い。
+  }
 }
 process.stdout.write(`OK\t${self}\t${info.name ?? ''}\tresume:${sid}\n`);
 process.stderr.write(`[exit-self] 2秒後にこの端末 ${self} を閉じる。戻るなら 'claude --resume ${sid}'。ここで止まる（この先の出力は読まれない）\n`);
