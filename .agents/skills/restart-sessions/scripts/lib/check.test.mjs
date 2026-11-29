@@ -38,7 +38,9 @@ test('件が無い・状態が知らない値・形が違う答えは、確か�
   assert.equal(combineVerdict({ items: [{ condition: 'a', status: 'done', evidence: '' }] }), null);
   assert.equal(combineVerdict({ items: 'x' }), null);
   assert.equal(combineVerdict({ items: [{ condition: 'a', status: 'handed', evidence: ' ' }] }), null, '通す判定で根拠が空の件は退ける');
-  assert.equal(combineVerdict({ items: [{ condition: 'a', status: 'not_met', evidence: '' }] }).pass, false, '止める判定は根拠が空でも止める');
+  const bare = combineVerdict({ items: [{ condition: 'a', status: 'not_met', evidence: '' }] });
+  assert.equal(bare.pass, false, '止める判定は根拠が空でも止める');
+  assert.equal(formatGaps(bare), '- [済んでいない] a（確かめ役は根拠を書いていない）');
   assert.equal(combineVerdict({ items: [{ condition: '', status: 'met', evidence: 'e' }] }), null, '条件が空の件は退ける');
 });
 
@@ -109,7 +111,7 @@ test('--unchecked を許すのは、最後の回で確かめ役が落ちたと�
   }
 });
 
-test('指示ファイルを探す階層は、cwd から git のルートまで。ルートが祖先でなければ cwd だけ', () => {
+test('指示ファイルを探す階層は、cwd から git のルートまで。ルートが祖先でなければ cwd とルートの2つ', () => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'check-dirs-')));
   try {
     fs.mkdirSync(path.join(root, 'r', 'a', 'b'), { recursive: true });
@@ -117,6 +119,7 @@ test('指示ファイルを探す階層は、cwd から git のルートまで�
     const r = path.join(root, 'r');
     assert.deepEqual(dirsUpTo(path.join(r, 'a', 'b'), r), [path.join(r, 'a', 'b'), path.join(r, 'a'), r]);
     assert.deepEqual(dirsUpTo(r, r), [r]);
+    assert.deepEqual(dirsUpTo(path.join(r, 'a'), r.toUpperCase(), 'darwin').length, 2, '大文字と小文字を区別しないファイルシステムでは、そろえて比べる');
     assert.deepEqual(dirsUpTo(path.join(root, 'link', 'a'), r), [path.join(r, 'a'), r], 'symlink を通った cwd も実パスで比べる');
     assert.deepEqual(dirsUpTo(path.join(root, 'r', 'a'), path.join(root, 'elsewhere')), [path.join(r, 'a'), path.join(root, 'elsewhere')], '祖先でなければ両方');
   } finally {

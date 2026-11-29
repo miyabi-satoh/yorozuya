@@ -101,7 +101,7 @@ export function combineVerdict(answer) {
 // 止めた件を、セッションに見せる形にする。
 export function formatGaps(verdict) {
   const label = { not_met: '済んでいない', unknown: '根拠が見つからない' };
-  return verdict.gaps.map((gap) => `- [${label[gap.status]}] ${gap.condition}（${gap.evidence}）`).join('\n');
+  return verdict.gaps.map((gap) => `- [${label[gap.status]}] ${gap.condition}（${gap.evidence.trim() || '確かめ役は根拠を書いていない'}）`).join('\n');
 }
 
 // Codex の起動引数。ユーザーの設定（hook・MCP など）を読まず、読み取りだけで動かす（codex-review skill と同じ形）。
@@ -236,7 +236,9 @@ export function instructionFiles(cwd, home = homedir()) {
 
 // from から to（from の祖先）までの各階層。symlink と Windows の書き方の違いを除くため、実パスにして比べる。
 // それでも to が祖先でなければ、from と to の2つ（ルートの指示ファイルを落とさないため）。
-export function dirsUpTo(from, to) {
+export function dirsUpTo(from, to, platform = process.platform) {
+  // macOS・Windows のファイルシステムは大文字と小文字を区別しないので、比べるときだけそろえる。
+  const key = (p) => (platform === 'darwin' || platform === 'win32' ? p.toLowerCase() : p);
   const real = (p) => {
     try {
       return realpathSync.native(p);
@@ -250,9 +252,9 @@ export function dirsUpTo(from, to) {
   let dir = start;
   for (;;) {
     dirs.push(dir);
-    if (dir === stop) return dirs;
+    if (key(dir) === key(stop)) return dirs;
     const parent = path.dirname(dir);
-    if (parent === dir) return start === stop ? [start] : [start, stop];
+    if (parent === dir) return [start, stop];
     dir = parent;
   }
 }
