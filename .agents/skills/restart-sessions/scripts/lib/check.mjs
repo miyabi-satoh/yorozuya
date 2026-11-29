@@ -13,12 +13,16 @@ const SKILL = path.resolve(HERE, '..', '..');
 const TEMPLATE = path.join(SKILL, 'scripts', 'exit-check-prompt.md');
 const EXTRACT = path.join(SKILL, 'scripts', 'extract-transcript.mjs');
 
-// Bash ツールの上限（10分）に収める。Codex に5分、落ちたときの claude に4分、残りを材料集めに充てる。
+// Bash ツールの上限（10分）に収める。全体を9分30秒で締め、Codex に5分、落ちたときの claude に残り（4分まで）を充てる。
+// 材料集め（抜き出し・fetch・gh）が遅れた分は、確かめ役の持ち時間から引く。
+export const TOTAL_BUDGET_MS = 570_000;
 export const CODEX_TIMEOUT_MS = 300_000;
 export const CLAUDE_TIMEOUT_MS = 240_000;
+// これより持ち時間が少なければ、確かめ役を起動しない（答えを待たずに打ち切るだけになるため）。
+const MIN_CHECKER_MS = 60_000;
 // 会話の抜き出しをそのまま渡す上限。超えた分は中を省き、確かめ役が JSONL から読む。
 const CONVERSATION_LIMIT = 400_000;
-const PR_VIEW_LIMIT = 20;
+const PR_VIEW_LIMIT = 10;
 
 export const STATUSES = ['met', 'handed', 'user_decided', 'not_met', 'unknown'];
 // 閉じない判定。根拠が無い件も止める: セッションはコマンドの出力などで根拠を会話に残せるので、止めても抜けられる。
@@ -126,7 +130,11 @@ export function codexArgs({ cwd, schemaFile, resultFile, platform = process.plat
 
 // claude -p の起動引数。--safe-mode で hook・CLAUDE.md・プラグイン・MCP を読まず（この確かめが確かめ役の中で走り直さないように）、
 // 道具は読むものと、変えない git の読み取りだけにする。許していない道具は dontAsk で断られる。
-export const CLAUDE_ALLOWED = ['Read', 'Grep', 'Glob', ...['log', 'show', 'status', 'diff', 'branch'].flatMap((sub) => [`Bash(git ${sub} *)`, `Bash(git -C * ${sub} *)`])];
+// branch は -D・-m で変えられるので許さない。log・show・diff の --output はファイルを書くので、断る側（deny が優先）に置く。
+// `git -C * log *` の形は、* に `-c` などの git の引数が入って任意のコマンドが通る（Claude Code 2.1.332 が警告する）ので使わない。
+// `cd <dir> && git …` も dontAsk で断られる（同じ版で実測）。ほかのリポジトリは、ファイルを読ませる。
+export const CLAUDE_ALLOWED = ['Read', 'Grep', 'Glob', ...['log', 'show', 'status', 'diff'].map((sub) => `Bash(git ${sub} *)`)];
+export const CLAUDE_DENIED = ['Bash(*--output*)'];
 export function claudeArgs({ schema }) {
   return [
     '-p',
@@ -144,6 +152,8 @@ export function claudeArgs({ schema }) {
     '--no-session-persistence',
     '--max-turns',
     '80',
+    '--disallowedTools',
+    ...CLAUDE_DENIED,
     '--allowedTools',
     ...CLAUDE_ALLOWED,
   ];
@@ -171,8 +181,8 @@ function run(program, args, { input, timeout, cwd }) {
   return { ...result, why };
 }
 
-function gh(args) {
-  const result = run('gh', args, { timeout: 30_000 });
+function gh(args, timeout = 30_000) {
+  const result = run('gh', args, { timeout });
   if (result.why) return { error: `gh ${args[0]} ${args[1] ?? ''}: ${result.why} ${String(result.stderr ?? '').trim().slice(0, 200)}`.trim() };
   try {
     return { value: JSON.parse(result.stdout) };
@@ -194,7 +204,7 @@ export function collectPrs(since, conversationText) {
     notes.push('会話ログの開始時刻が読めず、PR を検索していない');
   }
   for (const url of prUrlsIn(conversationText).slice(0, PR_VIEW_LIMIT)) {
-    const viewed = gh(['pr', 'view', url, '--json', 'number,title,state,mergedAt,url,headRefName']);
+    const viewed = gh(['pr', 'view', url, '--json', 'number,title,state,mergedAt,url,headRefName'], 15_000);
     if (viewed.error) notes.push(viewed.error);
     else prs.set(url, { ...prs.get(url), ...viewed.value });
   }
@@ -235,13 +245,19 @@ function conversationOf(sid, outFile) {
 
 // 確かめを1回流す。返り値は { outcome: 'pass' | 'gaps' | 'failed', checker, verdict, reason, resultFile }。
 // 記録は checksDir(sid) に残し、最後の回の要点を last.json に書く（--unchecked が、確かめ役が落ちた直後かを見る）。
-export function runCheck({ sid, cwd, transcript, lines, summary, claudeBin = 'claude', home = homedir(), log = () => {} }) {
+export function runCheck({ sid, cwd, transcript, lines, summary, claudeBin = 'claude', home = homedir(), log = () => {}, now = Date.now }) {
+  const deadline = now() + TOTAL_BUDGET_MS;
+  const left = () => deadline - now();
   const dir = checksDir(sid, home);
   mkdirSync(dir, { recursive: true });
   const n = nextRound(dir);
   const file = (suffix) => path.join(dir, `${n}-${suffix}`);
+  const lastFile = path.join(dir, 'last.json');
+  const writeLast = (state) => writeFileSync(lastFile, `${JSON.stringify({ round: n, time: new Date(now()).toISOString(), summary, ...state, verdict: undefined }, null, 2)}\n`);
+  // 回の途中で落ちても前の回の failed が残らないよう、始めに running を書く（--unchecked は failed のときだけ通る）。
+  writeLast({ outcome: 'running' });
   const finish = (state) => {
-    writeFileSync(path.join(dir, 'last.json'), `${JSON.stringify({ round: n, time: new Date().toISOString(), summary, ...state, verdict: undefined }, null, 2)}\n`);
+    writeLast(state);
     return state;
   };
 
@@ -266,9 +282,10 @@ export function runCheck({ sid, cwd, transcript, lines, summary, claudeBin = 'cl
 
   const reasons = [];
   // 1. Codex。作業した Claude と別のモデルに見させる。
+  if (left() < MIN_CHECKER_MS) return finish({ outcome: 'failed', reason: '材料集めで持ち時間を使い切った' });
   log('Codex が確かめている（最大5分）');
   const codexResult = file('codex.json');
-  const codex = run('codex', codexArgs({ cwd, schemaFile, resultFile: codexResult, home }), { input: prompt, timeout: CODEX_TIMEOUT_MS, cwd });
+  const codex = run('codex', codexArgs({ cwd, schemaFile, resultFile: codexResult, home }), { input: prompt, timeout: Math.min(CODEX_TIMEOUT_MS, left() - MIN_CHECKER_MS), cwd });
   writeFileSync(file('codex-log.txt'), `${codex.stdout ?? ''}\n${codex.stderr ?? ''}`);
   if (!codex.why && existsSync(codexResult)) {
     let answer = null;
@@ -281,12 +298,15 @@ export function runCheck({ sid, cwd, transcript, lines, summary, claudeBin = 'cl
     if (verdict) return finish({ outcome: verdict.pass ? 'pass' : 'gaps', checker: 'codex', verdict, resultFile: codexResult });
     reasons.push('Codex の答えの形が違う');
   } else {
-    reasons.push(`Codex が答えなかった（${codex.why || '結果のファイルが無い'}）`);
+    // 原因（枠切れ・モデル名など）が分かるよう、ログの末尾を添える。
+    const tail = String(codex.stderr ?? '').trim().split('\n').at(-1)?.slice(0, 150) ?? '';
+    reasons.push(`Codex が答えなかった（${codex.why || '結果のファイルが無い'}${tail ? `: ${tail}` : ''}）`);
   }
 
   // 2. Codex が落ちた（枠切れ・時間切れ・エラー）ときだけ、claude -p に代える。
+  if (left() < MIN_CHECKER_MS) return finish({ outcome: 'failed', reason: `${reasons.join('、')}。claude -p に代える持ち時間が残っていない` });
   log(`${reasons[0]}。claude -p が確かめている（最大4分）`);
-  const claude = run(claudeBin, claudeArgs({ schema: VERDICT_SCHEMA }), { input: prompt, timeout: CLAUDE_TIMEOUT_MS, cwd });
+  const claude = run(claudeBin, claudeArgs({ schema: VERDICT_SCHEMA }), { input: prompt, timeout: Math.min(CLAUDE_TIMEOUT_MS, left()), cwd });
   const claudeResult = file('claude.json');
   writeFileSync(claudeResult, claude.stdout ?? '');
   if (claude.stderr) writeFileSync(file('claude-log.txt'), claude.stderr);
@@ -296,11 +316,11 @@ export function runCheck({ sid, cwd, transcript, lines, summary, claudeBin = 'cl
   return finish({ outcome: 'failed', reason: reasons.join('、') });
 }
 
-// 直前の回で確かめ役がどちらも落ちたか（--unchecked を許すのはそのときだけ）。落ちていればその理由、ほかは null。
+// 直前の回で確かめ役がどちらも落ちたか（--unchecked を許すのはそのときだけ）。落ちていれば { reason, time }、ほかは null。
 export function lastFailure(sid, home = homedir()) {
   try {
     const last = JSON.parse(readFileSync(path.join(checksDir(sid, home), 'last.json'), 'utf8'));
-    return last?.outcome === 'failed' ? String(last.reason ?? '理由不明') : null;
+    return last?.outcome === 'failed' ? { reason: String(last.reason ?? '理由不明'), time: String(last.time ?? '') } : null;
   } catch {
     return null;
   }

@@ -15,7 +15,7 @@ import path from 'node:path';
 
 import { loadConfig } from './lib/config.mjs';
 import { reporter } from './lib/cli.mjs';
-import { closeSelfDetached, exitLogLine, hubNoticeProblem, isHubCwd, parseExitArgs, remainderProblem, sendMessageProblem } from './lib/exit.mjs';
+import { askedSince, closeSelfDetached, exitLogLine, hubNoticeProblem, isHubCwd, parseExitArgs, remainderProblem, sendMessageProblem } from './lib/exit.mjs';
 import { lastFailure, runCheck, formatGaps } from './lib/check.mjs';
 import { backgroundWorkHint, claudeBinOf, cwdOf, hcError, isClaude, selfId, sessionOf, terminalInfo } from './lib/hc.mjs';
 import { transcriptsOf } from './lib/transcript.mjs';
@@ -78,7 +78,10 @@ if (args.unchecked) {
   if (!failure) {
     skip('--unchecked は、直前の確かめで確かめ役がどちらも答えなかったときにだけ使える。付けずに呼び直す（確かめが流れる）');
   }
-  check = `確かめ: 省いた（${failure}。ユーザーの了承）`;
+  if (!askedSince(transcriptLines ?? [], failure.time)) {
+    skip('--unchecked の前に、確かめ役が答えなかった後で、確かめずに閉じてよいかを AskUserQuestion でユーザーに聞き、了承の答えを受けてから呼び直す');
+  }
+  check = `確かめ: 省いた（${failure.reason}。ユーザーの了承）`;
 } else {
   log('終わる前の確かめを流す。合格なら端末を閉じる（最大10分）');
   const result = runCheck({ sid, cwd, transcript: transcript ?? '（見つからない）', lines: transcriptLines ?? [], summary: args.summary, claudeBin: claudeBinOf(info) || 'claude', log });

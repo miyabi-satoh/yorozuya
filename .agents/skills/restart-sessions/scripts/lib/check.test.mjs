@@ -71,13 +71,15 @@ test('Codex は読み取りだけで、ユーザーの設定を読まず、認�
   }
 });
 
-test('claude -p は safe-mode で、道具は読むものと git の読み取りだけ。--allowedTools は最後に置く', () => {
+test('claude -p は safe-mode で、道具は読むものと git の読み取りだけ（branch は許さず、--output は断る）。--allowedTools は最後に置く', () => {
   const args = claudeArgs({ schema: VERDICT_SCHEMA });
+  assert.ok(!args.some((arg) => /git (-C|branch)/.test(arg)));
+  assert.equal(args[args.indexOf('--disallowedTools') + 1], 'Bash(*--output*)');
   assert.ok(args.includes('--safe-mode'));
   assert.equal(args[args.indexOf('--permission-mode') + 1], 'dontAsk');
   const allowed = args.slice(args.indexOf('--allowedTools') + 1);
   assert.ok(allowed.length > 3);
-  assert.ok(allowed.every((tool) => /^(Read|Grep|Glob|Bash\(git (-C \* )?(log|show|status|diff|branch) \*\))$/.test(tool)));
+  assert.ok(allowed.every((tool) => /^(Read|Grep|Glob|Bash\(git (log|show|status|diff) \*\))$/.test(tool)));
 });
 
 test('claude -p の出力から structured_output を取り出す。エラー・欠け・JSON でない出力は null', () => {
@@ -94,8 +96,10 @@ test('--unchecked を許すのは、最後の回で確かめ役が落ちたと�
     fs.mkdirSync(checksDir('s1', home), { recursive: true });
     const last = path.join(checksDir('s1', home), 'last.json');
     fs.writeFileSync(last, JSON.stringify({ outcome: 'failed', reason: 'Codex が答えなかった' }));
-    assert.equal(lastFailure('s1', home), 'Codex が答えなかった');
+    assert.deepEqual(lastFailure('s1', home), { reason: 'Codex が答えなかった', time: '' });
     fs.writeFileSync(last, JSON.stringify({ outcome: 'gaps' }));
+    assert.equal(lastFailure('s1', home), null);
+    fs.writeFileSync(last, JSON.stringify({ outcome: 'running' }));
     assert.equal(lastFailure('s1', home), null);
   } finally {
     fs.rmSync(home, { recursive: true, force: true });

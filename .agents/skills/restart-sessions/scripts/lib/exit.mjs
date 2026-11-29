@@ -204,6 +204,30 @@ export function hubNoticeProblem(lines, summary = '') {
   );
 }
 
+// since（ISO 時刻）より後に AskUserQuestion を出し、答え（結果）が会話ログに戻っているか。
+// --unchecked（確かめ役が答えなかったときに、確かめずに閉じる）を、ユーザーに聞いてからに限るため。答えの中身までは読まない。
+export function askedSince(lines, since) {
+  const from = Date.parse(since);
+  if (!Number.isFinite(from)) return false;
+  const asked = new Set();
+  for (const line of lines) {
+    let record;
+    try {
+      record = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (record?.isSidechain) continue;
+    const content = record?.message?.content;
+    if (!Array.isArray(content)) continue;
+    for (const block of content) {
+      if (record.type === 'assistant' && block?.type === 'tool_use' && block.name === 'AskUserQuestion' && Date.parse(record.timestamp ?? '') > from) asked.add(block.id);
+      else if (record.type === 'user' && block?.type === 'tool_result' && asked.has(block.tool_use_id)) return true;
+    }
+  }
+  return false;
+}
+
 function toolResultText(content) {
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) return content.map((part) => (typeof part?.text === 'string' ? part.text : '')).join('');

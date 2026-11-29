@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { exitLogLine, hubNoticeProblem, isHubCwd, parseExitArgs, remainderProblem, sendMessageProblem } from './exit.mjs';
+import { askedSince, exitLogLine, hubNoticeProblem, isHubCwd, parseExitArgs, remainderProblem, sendMessageProblem } from './exit.mjs';
 
 test('引数は --allow-background・--unchecked・--check-only と要約。要約が空なら null', () => {
   assert.deepEqual(parseExitArgs(['PR #12 をマージ', '済み']), { allowBackground: false, unchecked: false, checkOnly: false, summary: 'PR #12 をマージ 済み' });
@@ -178,4 +178,14 @@ test('→ hub の件があれば、hub へ届いた SendMessage が会話ログ�
   assert.equal(hubNoticeProblem([use('s1', 'hub/mac'), result('s1', sent)], summary), null);
   assert.equal(hubNoticeProblem([use('s1', 'hub'), result('s1', sent)], summary), null);
   assert.equal(hubNoticeProblem([other], '残り: 確かめ → hubble'), null);
+});
+
+test('--unchecked の前の問い: 時刻より後に出した AskUserQuestion に答えが戻っていれば true', () => {
+  const ask = (id, timestamp) => JSON.stringify({ type: 'assistant', timestamp, message: { id: `m-${id}`, content: [{ type: 'tool_use', id, name: 'AskUserQuestion', input: {} }] } });
+  const answer = (id) => JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: '確かめずに閉じる' }] } });
+  const since = '2026-11-29T04:00:00.000Z';
+  assert.equal(askedSince([ask('a', '2026-11-29T04:01:00.000Z'), answer('a')], since), true);
+  assert.equal(askedSince([ask('a', '2026-11-29T03:59:00.000Z'), answer('a')], since), false, '失敗より前の問いは数えない');
+  assert.equal(askedSince([ask('a', '2026-11-29T04:01:00.000Z')], since), false, '答えの無い問いは数えない');
+  assert.equal(askedSince([ask('a', '2026-11-29T04:01:00.000Z'), answer('a')], ''), false, '時刻が読めなければ通さない');
 });
