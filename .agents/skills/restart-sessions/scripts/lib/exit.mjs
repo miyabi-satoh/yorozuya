@@ -143,13 +143,13 @@ export function remainderProblem(summary = '') {
     .map((item) => item.trim())
     .filter(Boolean);
   if (items.length === 0) return '要約の `残り:` に件が無い。残りが無ければ `残り:` ごと消して呼び直す';
-  const missing = items.filter((item) => !/\S\s+→\s*[\p{L}\p{N}]\S*$/u.test(item));
+  const missing = items.filter((item) => !/\S\s+→\s+[\p{L}\p{N}]\S*$/u.test(item));
   if (missing.length === 0) return null;
   const brief = (item) => (item.length > 80 ? `${item.slice(0, 80)}…` : item);
   return (
     `要約の \`残り:\` に、「→ <引き受け手>」で終わらない件がある（${missing.map((item) => `「${brief(item)}」`).join('・')}）。` +
     '引き受け手の無い件は、ほかのセッションに渡す・hub に起動を頼む・todo にする・ユーザーにやるかを聞く、のどれかにしてから、' +
-    '1件ずつ `<何が済んでいないか> → <引き受け手>`（矢印は `→` で前に空白を置く。引き受け手は空白の無い1語）の形で、件の間を `；` で区切って書き、呼び直す。' +
+    '1件ずつ `<何が済んでいないか> → <引き受け手>`（矢印は `→` で前後に空白を置く。引き受け手は空白の無い1語）の形で、件の間を `；` で区切って書き、呼び直す。' +
     '件の中に `。` や前後に空白のある `-` を入れない。コマンドや `;`・`残り:` の語はバッククォートで囲む（todo にした・やらないと決めた件は書かない）'
   );
 }
