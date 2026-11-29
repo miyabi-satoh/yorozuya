@@ -125,28 +125,30 @@ export function sendMessageProblem(lines, summary = '') {
 
 // 要約の `残り:` の各件に、引き受け手（`→ <引き受け手>`）が書いてあるか。書いてあれば null、無い件があれば理由。
 // 済んでいない手順を、引き受け手の無いまま残して終わらないようにする（exit-self.md「終わる条件」「要約」）。
-// 止まる側にだけ倒す: バッククォートの中（コマンド・語の引用）を伏せてから、最初の `残り:` を見出しにし、
-// 件を `；` と `;` で割り、`→` の後に名前の無い件を拾う。引き受け手が誰かは判定しない。
+// 自由な文から件を読み取ろうとすると、件がまとまって1つの `→` で全部が通る穴が残るので、書式を締めて止まる側に倒す:
+// バッククォートの中（コマンド・語の引用）を伏せ、最初の `残り:` から後を `；`・`;`・`。`・` - ` で件に割り、
+// どの件も「→ <空白を含まない1語>」で終わっていなければ止める。引き受け手が誰かは判定しない。
 // バッククォートの数が奇数なら、対を取り違えて本文を伏せないよう、何も伏せない。
 // 数が偶数なのに対を取り違えた書き方（語の引用と見分けが付かない）は拾わない。
 export function remainderProblem(summary = '') {
   const balanced = (summary.match(/`/g) ?? []).length % 2 === 0;
-  const text = balanced ? summary.replace(/`[^`]*`/g, '〔コード〕') : summary;
+  const text = balanced ? summary.replace(/`[^`]*`/g, 'CODE') : summary;
   const head = /残り[:：]/.exec(text);
   if (!head) return null;
   const items = text
     .slice(head.index + head[0].length)
-    .split(/[;；]/)
+    .split(/[;；。]|\s-\s/)
     .map((item) => item.trim())
     .filter(Boolean);
   if (items.length === 0) return '要約の `残り:` に件が無い。残りが無ければ `残り:` ごと消して呼び直す';
-  const missing = items.filter((item) => !/→\s*[^\s。、.,]/.test(item));
+  const missing = items.filter((item) => !/→\s*[\p{L}\p{N}]\S*$/u.test(item));
   if (missing.length === 0) return null;
   const brief = (item) => (item.length > 80 ? `${item.slice(0, 80)}…` : item);
   return (
-    `要約の \`残り:\` に、引き受け手の無い件がある（${missing.map((item) => `「${brief(item)}」`).join('・')}）。` +
-    '1件ずつ、ほかのセッションに渡す・hub に起動を頼む・todo にする・ユーザーにやるかを聞く、のどれかにしてから、' +
-    '`<何が済んでいないか> → <引き受け手>`（矢印は `→`）を `；` で区切って書き、呼び直す（todo にした・やらないと決めた件は書かない。件の中の `;` や `残り:` はバッククォートで囲む）'
+    `要約の \`残り:\` に、「→ <引き受け手>」で終わらない件がある（${missing.map((item) => `「${brief(item)}」`).join('・')}）。` +
+    '引き受け手の無い件は、ほかのセッションに渡す・hub に起動を頼む・todo にする・ユーザーにやるかを聞く、のどれかにしてから、' +
+    '1件ずつ `<何が済んでいないか> → <引き受け手>`（矢印は `→`、引き受け手は空白の無い1語）の形で、件の間を `；` で区切って書き、呼び直す。' +
+    '件の中に `。` を入れない。コマンドや `;`・`残り:` の語はバッククォートで囲む（todo にした・やらないと決めた件は書かない）'
   );
 }
 
