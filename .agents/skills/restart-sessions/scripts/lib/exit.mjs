@@ -6,14 +6,16 @@ import path from 'node:path';
 
 import { takeFlag } from './cli.mjs';
 
-// 引数は `[--allow-background] <要約>`。要約（最終報告の1行）が空なら null。
+// 引数は `[--allow-background] [--unchecked] [--check-only] <要約>`。要約（最終報告の1行）が空なら null。
 export function parseExitArgs(args) {
-  const { on: allowBackground, rest } = takeFlag(args, '--allow-background');
+  const { on: allowBackground, rest: afterBackground } = takeFlag(args, '--allow-background');
+  const { on: unchecked, rest: afterUnchecked } = takeFlag(afterBackground, '--unchecked');
+  const { on: checkOnly, rest } = takeFlag(afterUnchecked, '--check-only');
   const summary = rest
     .join(' ')
     .replace(/\s+/g, ' ')
     .trim();
-  return summary ? { allowBackground, summary } : null;
+  return summary ? { allowBackground, unchecked, checkOnly, summary } : null;
 }
 
 // 相談役（hub）の cwd か。hub は自分で終わらない。シンボリックリンクを解いて比べる。
@@ -32,10 +34,10 @@ export function isHubCwd(cwd, home = homedir(), hubCwd = '') {
   return target === hub || target.startsWith(`${hub}${path.sep}`);
 }
 
-// 終了の記録の1行（TSV）。列: ISO 時刻・端末名・cwd・セッションID・要約。タブと改行は空白にする。
-export function exitLogLine({ time = new Date(), name, cwd, sid, summary }) {
+// 終了の記録の1行（TSV）。列: ISO 時刻・端末名・cwd・セッションID・要約・終わる前の確かめの結果。タブと改行は空白にする。
+export function exitLogLine({ time = new Date(), name, cwd, sid, summary, check = '' }) {
   const clean = (text) => String(text ?? '').replace(/[\t\r\n]+/g, ' ').trim();
-  return `${time.toISOString()}\t${clean(name)}\t${clean(cwd)}\t${clean(sid)}\t${clean(summary)}\n`;
+  return `${time.toISOString()}\t${clean(name)}\t${clean(cwd)}\t${clean(sid)}\t${clean(summary)}\t${clean(check)}\n`;
 }
 
 // 自分の端末を、自分から切り離したプロセスに閉じさせる。端末を kill すると自分も終わるので、
