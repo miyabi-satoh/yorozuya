@@ -179,7 +179,7 @@ function hasPrePushHook(cwd) {
 }
 
 // cwd から見た dir (git -C の先。空なら cwd) のリポジトリに pre-push のフックがあるか。
-// Git Bash の `/c/...` は、Windows の node では `C:\c\...` と解決されるので、ドライブの形に直す。
+// FIX: Git Bash の `/c/...` は、Windows の node では `C:\c\...` と解決されるので、ドライブの形に直す。
 function hasPrePushHookAt(cwd, dir) {
   const target = process.platform === 'win32' ? dir.replace(/^\/([a-zA-Z])(\/|$)/, '$1:/') : dir;
   return hasPrePushHook(path.resolve(cwd, target));
