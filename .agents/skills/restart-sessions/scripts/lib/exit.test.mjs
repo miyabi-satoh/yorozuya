@@ -5,21 +5,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { askedSince, exitLogLine, hubNoticeProblem, isHubCwd, parseExitArgs, remainderProblem, sendMessageProblem } from './exit.mjs';
+import { exitLogLine, isHubCwd, parseExitArgs, sendMessageProblem } from './exit.mjs';
 
-test('引数は --allow-background・--unchecked・--check-only と要約。要約が空なら null', () => {
-  assert.deepEqual(parseExitArgs(['PR #12 をマージ', '済み']), { allowBackground: false, unchecked: false, checkOnly: false, summary: 'PR #12 をマージ 済み' });
-  assert.deepEqual(parseExitArgs(['--allow-background', 'x']), { allowBackground: true, unchecked: false, checkOnly: false, summary: 'x' });
-  assert.deepEqual(parseExitArgs(['--unchecked', 'x']), { allowBackground: false, unchecked: true, checkOnly: false, summary: 'x' });
-  assert.deepEqual(parseExitArgs(['--check-only', 'x']), { allowBackground: false, unchecked: false, checkOnly: true, summary: 'x' });
+test('引数は --allow-background と要約。要約が空なら null', () => {
+  assert.deepEqual(parseExitArgs(['PR #12 をマージ', '済み']), { allowBackground: false, summary: 'PR #12 をマージ 済み' });
+  assert.deepEqual(parseExitArgs(['--allow-background', 'x']), { allowBackground: true, summary: 'x' });
   assert.equal(parseExitArgs([]), null);
   assert.equal(parseExitArgs(['--allow-background', '  ']), null);
 });
 
-test('記録の1行は TSV（時刻・端末名・cwd・セッションID・要約・確かめの結果）で、タブと改行は空白にする', () => {
-  const line = exitLogLine({ time: new Date('2026-11-25T01:02:03.000Z'), name: 'knowledge-4b', cwd: '/w', sid: 'abc', summary: '調査\tを終えた\n報告済み', check: '確かめ: 合格\t(codex)' });
-  assert.equal(line, '2026-11-25T01:02:03.000Z\tknowledge-4b\t/w\tabc\t調査 を終えた 報告済み\t確かめ: 合格 (codex)\n');
-  assert.equal(line.trimEnd().split('\t').length, 6);
+test('記録の1行は TSV（時刻・端末名・cwd・セッションID・要約）で、タブと改行は空白にする', () => {
+  const line = exitLogLine({ time: new Date('2026-11-25T01:02:03.000Z'), name: 'knowledge-4b', cwd: '/w', sid: 'abc', summary: '調査\tを終えた\n報告済み' });
+  assert.equal(line, '2026-11-25T01:02:03.000Z\tknowledge-4b\t/w\tabc\t調査 を終えた 報告済み\n');
+  assert.equal(line.trimEnd().split('\t').length, 5);
 });
 
 test('hub の cwd（と配下）は自分で終わらない。ほかは終わってよい', () => {
@@ -109,88 +107,4 @@ test('手番は message.id が両方あるときだけ分ける。同じ手番�
   assert.match(sendMessageProblem([use('s1', 'a', 'm1'), noId], '返信は未達'), /結果がまだ会話ログに無い/);
   const lines = [use('s1', 'a', 'm1'), result('s1', { success: true, message: 'sent' }), use('s2', 'b', 'm1'), bash('m1')];
   assert.match(sendMessageProblem(lines, '返信は未達'), /宛先 b）の結果がまだ会話ログに無い/);
-});
-
-test('残り: の各件が → <引き受け手> で終わらなければ止める。残りが無い要約は通す', () => {
-  assert.equal(remainderProblem('PR #12 をマージ'), null);
-  assert.equal(remainderProblem('PR #12 をマージ。残り: Nano の確かめ → rencon-24/x1；Aero の入れ直し → hub'), null);
-  assert.equal(remainderProblem('調査を終えた。残り：メール5件の片付け → ユーザー; a への返信は未達（相手が終了済み） → hub'), null);
-  // 2026-11-29 に、引き受け手の無い残りを書いたまま終わったセッションの要約。
-  const incident =
-    'rencon の PR #119 をマージ。残り: マージ前の Aero・Nano の確認を飛ばした（マージ後に Aero で check.sh は合格、Nano は未実施）。Aero・Nano の常用版の入れ直しは未依頼（両方の rencon のセッションが不在）';
-  assert.match(remainderProblem(incident), /で終わらない件がある/);
-  assert.match(remainderProblem('残り: A → hub；B は未依頼'), /「B は未依頼」/);
-  assert.doesNotMatch(remainderProblem('残り: A → hub；B は未依頼'), /「A → hub」/);
-  assert.match(remainderProblem('残り: A →'), /で終わらない件/);
-  assert.match(remainderProblem('PR をマージ。残り:'), /件が無い/);
-});
-
-test('残り: の件は止まる側に倒して読む', () => {
-  // 見出しの前の文字を問わない。
-  assert.match(remainderProblem('PR をマージ、残り: Nano の確認'), /で終わらない件/);
-  assert.match(remainderProblem('完了残り: Nano の確認'), /で終わらない件/);
-  // ASCII の ;・。・箇条書きの - でも割り、まとまった件が1つの矢印で通らない。
-  assert.match(remainderProblem('残り: A → hub; B の確認'), /「B の確認」/);
-  assert.match(remainderProblem('残り: A の再起動が未済。B の確認 → hub'), /「A の再起動が未済」/);
-  assert.match(remainderProblem('残り: - A の再起動が未済 - B の確認 → hub'), /「A の再起動が未済」/);
-  // 矢印の後ろが件の終わりまで1語でなければ止める（後ろに続く文の矢印で通らない）。
-  assert.match(remainderProblem('残り: A が未済、なお X → Y に改名した'), /で終わらない件/);
-  for (const owner of ['！', '…', '-', '）', '→', '？']) assert.match(remainderProblem(`残り: A が未済 → ${owner}`), /で終わらない件/, owner);
-  // 矢印の前に空白が要る（名前の変更の foo→bar を引き受け手と読まない）。
-  assert.match(remainderProblem('残り: 設定の名前を確かめていない foo→bar'), /で終わらない件/);
-  assert.match(remainderProblem('残り: → hub'), /で終わらない件/);
-  assert.match(remainderProblem('残り: 確認 →hub'), /で終わらない件/);
-  // 見出しのコロンの前の空白を許す。
-  assert.match(remainderProblem('PR をマージ。残り : Nano の確認'), /で終わらない件/);
-  // 最初の見出しで読むので、後の件の中の語で見出しが動かない。
-  assert.match(remainderProblem('残り: A（未依頼）；B の 残り: 3件 → x'), /「A（未依頼）」/);
-  // -> は引き受け手の印にしない（コマンドや名前の変更に出る）。
-  assert.match(remainderProblem('残り: a への返信は未達 -> hub'), /矢印は `→`/);
-  // バッククォートの中は伏せる: 語の引用は見出しにならず、中の ; では割らない。
-  assert.equal(remainderProblem('`残り:` の書き方を直した。完了'), null);
-  assert.equal(remainderProblem('`残り:` の書き方を直した。残り: hub の再起動 → hub'), null);
-  assert.equal(remainderProblem('残り: Nano で `rm a; ls b` を流す → rencon-24/x1'), null);
-  assert.equal(remainderProblem('残り: Nano の確認 → `rencon-24/x1`'), null);
-  assert.match(remainderProblem('残り: Nano で `rm a; ls b` を流す'), /「Nano で CODE を流す」/);
-  // バッククォートの数が奇数なら伏せない（本文の残りを伏せて通さない）。
-  assert.match(remainderProblem('`foo を直した。残り: B は未依頼；A → `x`'), /「B は未依頼」/);
-});
-
-test('→ hub の件があれば、hub へ届いた SendMessage が会話ログに無いと止める', () => {
-  const summary = 'PR をマージ。残り: rencon-71/aero への返信は未達（相手が終了済み） → hub';
-  const sent = { success: true, message: 'sent' };
-  assert.equal(hubNoticeProblem([other], 'PR をマージ'), null);
-  assert.equal(hubNoticeProblem([other], 'PR をマージ。残り: Nano の確かめ → rencon-24/x1'), null);
-  assert.match(hubNoticeProblem([other], summary), /hub へ届いた SendMessage が無い/);
-  // ほかの相手に送っただけでは足りない。
-  assert.match(hubNoticeProblem([use('s1', 'rencon-71/aero'), result('s1', sent)], summary), /hub へ届いた/);
-  // hub に届けば通す。名前はマシン名が後ろでも前でもよい。
-  assert.equal(hubNoticeProblem([use('s1', 'hub-55/mac'), result('s1', sent)], summary), null);
-  assert.equal(hubNoticeProblem([use('s1', 'mac/hub-55'), result('s1', sent)], summary), null);
-  // 結果がまだ無い・届かなかった hub への呼び出しは数えない。
-  assert.match(hubNoticeProblem([use('s1', 'hub-55/mac')], summary), /hub へ届いた/);
-  assert.match(hubNoticeProblem([use('s1', 'hub-55/mac'), result('s1', { success: false, message: 'no such agent' })], summary), /hub へ届いた/);
-  // 引き受け手の語として hub を見る（件の中の hub の語では反応しない）。
-  assert.equal(hubNoticeProblem([other], '残り: hub の CLAUDE.md の読み直し → ユーザー'), null);
-  assert.match(hubNoticeProblem([other], '残り: Aero の入れ直し → hub-55/mac'), /hub へ届いた/);
-  assert.match(hubNoticeProblem([other], '残り: 返信は未達 → mac/hub-55'), /hub へ届いた/);
-  assert.match(hubNoticeProblem([other], '残り: 返信は未達 → hub）'), /hub へ届いた/);
-  assert.equal(hubNoticeProblem([use('s1', 'hub/mac'), result('s1', sent)], summary), null);
-  assert.equal(hubNoticeProblem([use('s1', 'hub'), result('s1', sent)], summary), null);
-  assert.equal(hubNoticeProblem([other], '残り: 確かめ → hubble'), null);
-});
-
-test('--unchecked の了承: 時刻より後の AskUserQuestion で「確かめずに閉じる」が選ばれていれば true', () => {
-  const ask = (id, timestamp) => JSON.stringify({ type: 'assistant', timestamp, message: { id: `m-${id}`, content: [{ type: 'tool_use', id, name: 'AskUserQuestion', input: {} }] } });
-  const answer = (id, chosen, extra = {}) => JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: `Your questions have been answered: "閉じてよいですか？"="${chosen}". You can now continue.`, ...extra }] } });
-  const since = '2026-11-29T04:00:00.000Z';
-  const after = '2026-11-29T04:01:00.000Z';
-  assert.equal(askedSince([ask('a', after), answer('a', '確かめずに閉じる (Recommended)')], since), true);
-  assert.equal(askedSince([ask('a', after), answer('a', '確かめずに閉じる')], since), true);
-  assert.equal(askedSince([ask('a', after), answer('a', '閉じずに待つ')], since), false, 'ほかの選択肢は了承でない');
-  assert.equal(askedSince([ask('a', after), answer('a', '確かめずに閉じるのは待つ')], since), false, '前方一致では通さない');
-  assert.equal(askedSince([ask('a', after), answer('a', '確かめずに閉じる', { is_error: true })], since), false, '断られた問いは数えない');
-  assert.equal(askedSince([ask('a', '2026-11-29T03:59:00.000Z'), answer('a', '確かめずに閉じる')], since), false, '失敗より前の問いは数えない');
-  assert.equal(askedSince([ask('a', after)], since), false, '答えの無い問いは数えない');
-  assert.equal(askedSince([ask('a', after), answer('a', '確かめずに閉じる')], ''), false, '時刻が読めなければ通さない');
 });
