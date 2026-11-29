@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { checksDir, claudeArgs, dirsUpTo, codexArgs, combineVerdict, fillTemplate, formatGaps, lastFailure, parseClaudeOutput, prUrlsIn, sinceOf, VERDICT_SCHEMA } from './check.mjs';
+import { checksDir, claudeArgs, dirsUpTo, markUncheckedUsed, codexArgs, combineVerdict, fillTemplate, formatGaps, lastFailure, parseClaudeOutput, prUrlsIn, sinceOf, VERDICT_SCHEMA } from './check.mjs';
 
 test('テンプレートは1回で埋め、値の中の {{…}} は埋め直さない。知らない名前は残す', () => {
   assert.equal(fillTemplate('a {{x}} b {{y}} {{z}}', { x: '{{y}}', y: 'Y' }), 'a {{y}} b Y {{z}}');
@@ -103,6 +103,8 @@ test('--unchecked を許すのは、最後の回で確かめ役が落ちたと�
     const last = path.join(checksDir('s1', home), 'last.json');
     fs.writeFileSync(last, JSON.stringify({ outcome: 'failed', reason: 'Codex が答えなかった' }));
     assert.deepEqual(lastFailure('s1', home), { reason: 'Codex が答えなかった', time: '' });
+    markUncheckedUsed('s1', home);
+    assert.equal(lastFailure('s1', home), null, '了承を使ったら、もう通らない');
     fs.writeFileSync(last, JSON.stringify({ outcome: 'gaps' }));
     assert.equal(lastFailure('s1', home), null);
     fs.writeFileSync(last, JSON.stringify({ outcome: 'running' }));

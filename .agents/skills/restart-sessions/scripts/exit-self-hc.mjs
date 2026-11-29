@@ -16,7 +16,7 @@ import path from 'node:path';
 import { loadConfig } from './lib/config.mjs';
 import { reporter } from './lib/cli.mjs';
 import { UNCHECKED_LABEL, askedSince, closeSelfDetached, exitLogLine, hubNoticeProblem, isHubCwd, parseExitArgs, remainderProblem, sendMessageProblem } from './lib/exit.mjs';
-import { lastFailure, runCheck, formatGaps } from './lib/check.mjs';
+import { formatGaps, lastFailure, markUncheckedUsed, runCheck } from './lib/check.mjs';
 import { backgroundWorkHint, claudeBinOf, cwdOf, hcError, isClaude, selfId, sessionOf, terminalInfo } from './lib/hc.mjs';
 import { transcriptsOf } from './lib/transcript.mjs';
 
@@ -78,8 +78,16 @@ if (args.unchecked) {
   if (!failure) {
     skip('--unchecked は、直前の確かめで確かめ役がどちらも答えなかったときにだけ使える。付けずに呼び直す（確かめが流れる）');
   }
-  if (!askedSince(transcriptLines ?? [], failure.time)) {
+  if (!transcriptLines) {
+    skip('会話ログが見つからない・読めないので、ユーザーの了承を確かめられず、--unchecked は通らない。端末は残し、そのことをユーザーに伝える');
+  }
+  if (!askedSince(transcriptLines, failure.time)) {
     skip(`--unchecked の前に、確かめ役が答えなかった後で、確かめずに閉じてよいかを AskUserQuestion でユーザーに聞き（了承の選択肢の名前は「${UNCHECKED_LABEL}」）、ユーザーがそれを選んでから呼び直す`);
+  }
+  try {
+    markUncheckedUsed(sid);
+  } catch (error) {
+    skip(`了承を使ったことを記録できない（${error.message}）。終わらずに続ける`);
   }
   check = `確かめ: 省いた（${failure.reason}。ユーザーの了承）`;
 } else {

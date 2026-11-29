@@ -177,8 +177,9 @@ export function parseClaudeOutput(stdout) {
   }
 }
 
-function run(program, args, { input, timeout, cwd }) {
-  const result = spawnSync(program, args, { input, timeout, cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+function run(program, args, { input, timeout, cwd, env }) {
+  // spawnSync は timeout 0 を「打ち切らない」と読むので、1秒より短くしない。
+  const result = spawnSync(program, args, { input, timeout: Math.max(1000, timeout), cwd, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true });
   const why = result.error
     ? result.error.code === 'ETIMEDOUT'
       ? `${Math.round(timeout / 1000)}秒で打ち切った`
@@ -298,11 +299,12 @@ export function runCheck({ sid, cwd, transcript, lines, summary, claudeBin = 'cl
 
   const conversation = conversationOf(sid, file('conversation.md'));
   if (conversation.error) return finish({ outcome: 'failed', reason: conversation.error });
-  // 確かめ役は fetch できないので、cwd のリポジトリの origin を新しくしておく。失敗しても、手元の状態で確かめさせる。
-  run('git', ['-C', cwd, 'fetch', '--quiet'], { timeout: 30_000 });
+  // 確かめ役は fetch できないので、cwd のリポジトリの origin を新しくしておく。失敗しても、手元の状態で確かめさせ、そのことを伝える。
+  const fetched = run('git', ['-C', cwd, 'fetch', '--quiet'], { timeout: 30_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
   log('PR の状態を集めている');
   // 前の資料をつないだ抜き出しかは、見出し（extract-transcript.mjs が書く）で見る。
   const prs = collectPrs(sinceOf(lines, { inherited: conversation.text.includes('\n# 前の資料') }), conversation.text);
+  if (fetched.why) prs.notes.push(`cwd のリポジトリの git fetch が通らなかった（${fetched.why}）。origin の参照は古いかもしれない`);
   const prompt = fillTemplate(readFileSync(TEMPLATE, 'utf8'), {
     cwd,
     transcript,
@@ -349,6 +351,13 @@ export function runCheck({ sid, cwd, transcript, lines, summary, claudeBin = 'cl
   if (verdict) return finish({ outcome: verdict.pass ? 'pass' : 'gaps', checker: 'claude', verdict, resultFile: claudeResult });
   reasons.push(claude.why ? `claude -p が答えなかった（${claude.why}）` : 'claude -p の答えの形が違う');
   return finish({ outcome: 'failed', reason: reasons.join('、') });
+}
+
+// --unchecked で閉じる前に、了承を使ったことを書く。1回の了承で閉じるのは1回だけにする（閉じられずに続けたら、聞き直す）。
+export function markUncheckedUsed(sid, home = homedir()) {
+  const file = path.join(checksDir(sid, home), 'last.json');
+  const last = JSON.parse(readFileSync(file, 'utf8'));
+  writeFileSync(file, `${JSON.stringify({ ...last, outcome: 'unchecked_used', usedAt: new Date().toISOString() }, null, 2)}\n`);
 }
 
 // 直前の回で確かめ役がどちらも落ちたか（--unchecked を許すのはそのときだけ）。落ちていれば { reason, time }、ほかは null。
