@@ -134,7 +134,8 @@ export function codexArgs({ cwd, schemaFile, resultFile, platform = process.plat
 // `git -C * log *` の形は、* に `-c` などの git の引数が入って任意のコマンドが通る（Claude Code 2.1.332 が警告する）ので使わない。
 // `cd <dir> && git …` も dontAsk で断られる（同じ版で実測）。ほかのリポジトリは、ファイルを読ませる。
 export const CLAUDE_ALLOWED = ['Read', 'Grep', 'Glob', ...['log', 'show', 'status', 'diff'].map((sub) => `Bash(git ${sub} *)`)];
-export const CLAUDE_DENIED = ['Bash(*--output*)'];
+// --ext-diff・--textconv は、リポジトリの設定にある外のプログラムを走らせるので断る。
+export const CLAUDE_DENIED = ['Bash(*--output*)', 'Bash(*--ext-diff*)', 'Bash(*--textconv*)'];
 export function claudeArgs({ schema }) {
   return [
     '-p',
@@ -203,7 +204,9 @@ export function collectPrs(since, conversationText) {
   } else {
     notes.push('会話ログの開始時刻が読めず、PR を検索していない');
   }
-  for (const url of prUrlsIn(conversationText).slice(0, PR_VIEW_LIMIT)) {
+  const urls = prUrlsIn(conversationText);
+  if (urls.length > PR_VIEW_LIMIT) notes.push(`会話に出た PR ${urls.length}件のうち、最初の${PR_VIEW_LIMIT}件だけを引き直した（ほかは検索の結果のまま）`);
+  for (const url of urls.slice(0, PR_VIEW_LIMIT)) {
     const viewed = gh(['pr', 'view', url, '--json', 'number,title,state,mergedAt,url,headRefName'], 15_000);
     if (viewed.error) notes.push(viewed.error);
     else prs.set(url, { ...prs.get(url), ...viewed.value });

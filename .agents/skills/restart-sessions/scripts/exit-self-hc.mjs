@@ -15,7 +15,7 @@ import path from 'node:path';
 
 import { loadConfig } from './lib/config.mjs';
 import { reporter } from './lib/cli.mjs';
-import { askedSince, closeSelfDetached, exitLogLine, hubNoticeProblem, isHubCwd, parseExitArgs, remainderProblem, sendMessageProblem } from './lib/exit.mjs';
+import { UNCHECKED_LABEL, askedSince, closeSelfDetached, exitLogLine, hubNoticeProblem, isHubCwd, parseExitArgs, remainderProblem, sendMessageProblem } from './lib/exit.mjs';
 import { lastFailure, runCheck, formatGaps } from './lib/check.mjs';
 import { backgroundWorkHint, claudeBinOf, cwdOf, hcError, isClaude, selfId, sessionOf, terminalInfo } from './lib/hc.mjs';
 import { transcriptsOf } from './lib/transcript.mjs';
@@ -79,16 +79,16 @@ if (args.unchecked) {
     skip('--unchecked は、直前の確かめで確かめ役がどちらも答えなかったときにだけ使える。付けずに呼び直す（確かめが流れる）');
   }
   if (!askedSince(transcriptLines ?? [], failure.time)) {
-    skip('--unchecked の前に、確かめ役が答えなかった後で、確かめずに閉じてよいかを AskUserQuestion でユーザーに聞き、了承の答えを受けてから呼び直す');
+    skip(`--unchecked の前に、確かめ役が答えなかった後で、確かめずに閉じてよいかを AskUserQuestion でユーザーに聞き（了承の選択肢の名前は「${UNCHECKED_LABEL}」）、ユーザーがそれを選んでから呼び直す`);
   }
   check = `確かめ: 省いた（${failure.reason}。ユーザーの了承）`;
 } else {
-  log('終わる前の確かめを流す。合格なら端末を閉じる（最大10分）');
+  log('終わる前の確かめを流す。合格なら端末を閉じる（最大9分30秒）');
   const result = runCheck({ sid, cwd, transcript: transcript ?? '（見つからない）', lines: transcriptLines ?? [], summary: args.summary, claudeBin: claudeBinOf(info) || 'claude', log });
   if (result.outcome === 'failed') {
     skip(
       `確かめ役が答えなかった（${result.reason}）。端末は閉じていない。` +
-        'AskUserQuestion でユーザーに確かめずに閉じてよいかを聞き、了承されたら --unchecked を付けて呼び直す。了承されなければ、時間をおいて付けずに呼び直す',
+        `AskUserQuestion でユーザーに確かめずに閉じてよいかを聞き（了承の選択肢の名前は「${UNCHECKED_LABEL}」）、それが選ばれたら --unchecked を付けて呼び直す。選ばれなければ、時間をおいて付けずに呼び直す`,
     );
   }
   if (result.outcome === 'gaps') {

@@ -180,12 +180,15 @@ test('→ hub の件があれば、hub へ届いた SendMessage が会話ログ�
   assert.equal(hubNoticeProblem([other], '残り: 確かめ → hubble'), null);
 });
 
-test('--unchecked の前の問い: 時刻より後に出した AskUserQuestion に答えが戻っていれば true', () => {
+test('--unchecked の了承: 時刻より後の AskUserQuestion で「確かめずに閉じる」が選ばれていれば true', () => {
   const ask = (id, timestamp) => JSON.stringify({ type: 'assistant', timestamp, message: { id: `m-${id}`, content: [{ type: 'tool_use', id, name: 'AskUserQuestion', input: {} }] } });
-  const answer = (id) => JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: '確かめずに閉じる' }] } });
+  const answer = (id, chosen, extra = {}) => JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: `Your questions have been answered: "閉じてよいですか？"="${chosen}". You can now continue.`, ...extra }] } });
   const since = '2026-11-29T04:00:00.000Z';
-  assert.equal(askedSince([ask('a', '2026-11-29T04:01:00.000Z'), answer('a')], since), true);
-  assert.equal(askedSince([ask('a', '2026-11-29T03:59:00.000Z'), answer('a')], since), false, '失敗より前の問いは数えない');
-  assert.equal(askedSince([ask('a', '2026-11-29T04:01:00.000Z')], since), false, '答えの無い問いは数えない');
-  assert.equal(askedSince([ask('a', '2026-11-29T04:01:00.000Z'), answer('a')], ''), false, '時刻が読めなければ通さない');
+  const after = '2026-11-29T04:01:00.000Z';
+  assert.equal(askedSince([ask('a', after), answer('a', '確かめずに閉じる (Recommended)')], since), true);
+  assert.equal(askedSince([ask('a', after), answer('a', '閉じずに待つ')], since), false, 'ほかの選択肢は了承でない');
+  assert.equal(askedSince([ask('a', after), answer('a', '確かめずに閉じる', { is_error: true })], since), false, '断られた問いは数えない');
+  assert.equal(askedSince([ask('a', '2026-11-29T03:59:00.000Z'), answer('a', '確かめずに閉じる')], since), false, '失敗より前の問いは数えない');
+  assert.equal(askedSince([ask('a', after)], since), false, '答えの無い問いは数えない');
+  assert.equal(askedSince([ask('a', after), answer('a', '確かめずに閉じる')], ''), false, '時刻が読めなければ通さない');
 });

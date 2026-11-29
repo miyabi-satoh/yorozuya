@@ -204,9 +204,13 @@ export function hubNoticeProblem(lines, summary = '') {
   );
 }
 
-// since（ISO 時刻）より後に AskUserQuestion を出し、答え（結果）が会話ログに戻っているか。
-// --unchecked（確かめ役が答えなかったときに、確かめずに閉じる）を、ユーザーに聞いてからに限るため。答えの中身までは読まない。
-export function askedSince(lines, since) {
+// --unchecked の了承に使う選択肢の名前。exit-self.md と SKIP の文面も、この名前で聞くよう書く。
+export const UNCHECKED_LABEL = '確かめずに閉じる';
+
+// since（ISO 時刻）より後に出した AskUserQuestion で、ユーザーが label の選択肢を選んだか。
+// --unchecked（確かめ役が答えなかったときに、確かめずに閉じる）を、ユーザーが了承したときに限るため。
+// 答えの文面は `"<問い>"="<選んだ選択肢>"` の形（2.1.332 で実測）。断られた・取り消された結果（is_error）と、ほかの問いの答えは数えない。
+export function askedSince(lines, since, label = UNCHECKED_LABEL) {
   const from = Date.parse(since);
   if (!Number.isFinite(from)) return false;
   const asked = new Set();
@@ -222,7 +226,7 @@ export function askedSince(lines, since) {
     if (!Array.isArray(content)) continue;
     for (const block of content) {
       if (record.type === 'assistant' && block?.type === 'tool_use' && block.name === 'AskUserQuestion' && Date.parse(record.timestamp ?? '') > from) asked.add(block.id);
-      else if (record.type === 'user' && block?.type === 'tool_result' && asked.has(block.tool_use_id)) return true;
+      else if (record.type === 'user' && block?.type === 'tool_result' && asked.has(block.tool_use_id) && block.is_error !== true && toolResultText(block.content).includes(`="${label}`)) return true;
     }
   }
   return false;
