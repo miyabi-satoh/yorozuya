@@ -127,13 +127,15 @@ export function sendMessageProblem(lines, summary = '') {
 // 済んでいない手順を、引き受け手の無いまま残して終わらないようにする（exit-self.md「終わる条件」「要約」）。
 // 自由な文から件を読み取ろうとすると、件がまとまって1つの `→` で全部が通る穴が残るので、書式を締めて止まる側に倒す:
 // バッククォートの中（コマンド・語の引用）を伏せ、最初の `残り:` から後を `；`・`;`・`。`・` - ` で件に割り、
-// どの件も「→ <空白を含まない1語>」で終わっていなければ止める。引き受け手が誰かは判定しない。
+// どの件も「 → <空白を含まない1語>」で終わっていなければ止める。
+// 受け持つのは、書式どおりに書いて引き受け手を書き忘れた件まで。書くのはセッション自身で、件の中身（引き受け手が誰か・
+// `、` でつないだ別の件が紛れていないか）は文面から決められないので、終わる条件（exit-self.md）を守るセッションに任せる。
 // バッククォートの数が奇数なら、対を取り違えて本文を伏せないよう、何も伏せない。
 // 数が偶数なのに対を取り違えた書き方（語の引用と見分けが付かない）は拾わない。
 export function remainderProblem(summary = '') {
   const balanced = (summary.match(/`/g) ?? []).length % 2 === 0;
   const text = balanced ? summary.replace(/`[^`]*`/g, 'CODE') : summary;
-  const head = /残り[:：]/.exec(text);
+  const head = /残り\s*[:：]/.exec(text);
   if (!head) return null;
   const items = text
     .slice(head.index + head[0].length)
@@ -141,7 +143,7 @@ export function remainderProblem(summary = '') {
     .map((item) => item.trim())
     .filter(Boolean);
   if (items.length === 0) return '要約の `残り:` に件が無い。残りが無ければ `残り:` ごと消して呼び直す';
-  const missing = items.filter((item) => !/→\s*[\p{L}\p{N}]\S*$/u.test(item));
+  const missing = items.filter((item) => !/(?:^|\s)→\s*[\p{L}\p{N}]\S*$/u.test(item));
   if (missing.length === 0) return null;
   const brief = (item) => (item.length > 80 ? `${item.slice(0, 80)}…` : item);
   return (
