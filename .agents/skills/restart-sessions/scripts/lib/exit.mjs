@@ -104,7 +104,7 @@ export function sendMessageProblem(lines, summary = '') {
   }
   if (summary.includes('返信は未達')) return null;
   if (result === undefined) {
-    return `最後の SendMessage（宛先 ${to}）の結果が会話ログに残っていない。送れたか分からないので、送り直すか、要約に「返信は未達」と書いて呼び直す`;
+    return `最後の SendMessage（宛先 ${to}）の結果が会話ログに残っていない。送れたか分からないので、送り直すか、要約の \`残り:\` に「${to} への返信は未達 → hub」と書いて呼び直す`;
   }
   let parsed = null;
   try {
@@ -114,36 +114,36 @@ export function sendMessageProblem(lines, summary = '') {
   }
   const brief = (text) => String(text ?? '').replace(/\s+/g, ' ').slice(0, 200);
   if (isError || parsed?.success === false) {
-    return `最後の SendMessage（宛先 ${to}）が届いていない（${brief(parsed?.message ?? result)}）。結果の文面が言う形で送り直してから呼び直す。送り直せないなら、要約に「返信は未達」と理由を書いて呼び直す`;
+    return `最後の SendMessage（宛先 ${to}）が届いていない（${brief(parsed?.message ?? result)}）。結果の文面が言う形で送り直してから呼び直す。送り直せないなら、要約の \`残り:\` に「${to} への返信は未達（<理由>） → hub」と書いて呼び直す`;
   }
   // 結果の文面は送った題と宛名を含むので、それらの語に当たらないよう、届け方を言う句で見る（2.1.332 で実測した文面）。
   if (/offline right now|delivery is queued/i.test(String(parsed?.message ?? ''))) {
-    return `最後の SendMessage（宛先 ${to}）は相手がオフラインで queued のまま。要約に「返信は未達のおそれ（queued）」と書いて呼び直す`;
+    return `最後の SendMessage（宛先 ${to}）は相手がオフラインで queued のまま。要約の \`残り:\` に「${to} への返信は未達のおそれ（queued） → hub」と書いて呼び直す`;
   }
   return null;
 }
 
 // 要約の `残り:` の各件に、引き受け手（`→ <引き受け手>`）が書いてあるか。書いてあれば null、無い件があれば理由。
 // 済んでいない手順を、引き受け手の無いまま残して終わらないようにする（exit-self.md「終わる条件」「要約」）。
-// 件は `；` か `;` で区切る。引き受け手が誰かは判定しない（止まる側にだけ倒す）。
+// 見出しは、文頭か「。」・空白の後に出た最後の `残り:`（本文が「`残り:`」の語に触れても見出しにしない）。
+// 件は全角の `；` で区切る（件の中のコマンドなどの `;` で割らない）。引き受け手が誰かは判定しない（止まる側にだけ倒す）。
 export function remainderProblem(summary = '') {
-  // 要約の本文が「残り:」という語に触れることがあるので、最後に出たものを見出しとして扱う。
-  const heads = [...summary.matchAll(/残り[:：]/g)];
+  const heads = [...summary.matchAll(/(?:^|[。\s])残り[:：]/g)];
   if (heads.length === 0) return null;
   const head = heads.at(-1);
   const items = summary
     .slice(head.index + head[0].length)
-    .split(/[;；]/)
+    .split('；')
     .map((item) => item.trim())
     .filter(Boolean);
   if (items.length === 0) return '要約の `残り:` に件が無い。残りが無ければ `残り:` ごと消して呼び直す';
-  const missing = items.filter((item) => !/→\s*\S/.test(item));
+  const missing = items.filter((item) => !/(?:→|->)\s*[^\s。、.,]/.test(item));
   if (missing.length === 0) return null;
   const brief = (text) => (text.length > 80 ? `${text.slice(0, 80)}…` : text);
   return (
     `要約の \`残り:\` に、引き受け手の無い件がある（${missing.map((item) => `「${brief(item)}」`).join('・')}）。` +
     '1件ずつ、ほかのセッションに渡す・hub に起動を頼む・todo にする・ユーザーにやるかを聞く、のどれかにしてから、' +
-    '`<何が済んでいないか> → <引き受け手>` を `；` で区切って書き、呼び直す（todo にした・やらないと決めた件は書かない）'
+    '`<何が済んでいないか> → <引き受け手>` を全角の `；` で区切って書き、呼び直す（todo にした・やらないと決めた件は書かない）'
   );
 }
 

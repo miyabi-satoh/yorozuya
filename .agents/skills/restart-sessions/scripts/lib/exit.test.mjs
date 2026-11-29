@@ -112,7 +112,7 @@ test('手番は message.id が両方あるときだけ分ける。同じ手番�
 test('残り: の各件に → <引き受け手> が無ければ止める。残りが無い要約は通す', () => {
   assert.equal(remainderProblem('PR #12 をマージ'), null);
   assert.equal(remainderProblem('PR #12 をマージ。残り: Nano の確かめ → rencon-24/x1；Aero の入れ直し → hub'), null);
-  assert.equal(remainderProblem('調査を終えた。残り：メール5件の片付け → ユーザー; 返信は未達 → hub'), null);
+  assert.equal(remainderProblem('調査を終えた。残り：メール5件の片付け → ユーザー；a への返信は未達 -> hub'), null);
   // 2026-11-29 に、引き受け手の無い残りを書いたまま終わったセッションの要約。
   const incident =
     'rencon の PR #119 をマージ。残り: マージ前の Aero・Nano の確認を飛ばした（マージ後に Aero で check.sh は合格、Nano は未実施）。Aero・Nano の常用版の入れ直しは未依頼（両方の rencon のセッションが不在）';
@@ -122,4 +122,7 @@ test('残り: の各件に → <引き受け手> が無ければ止める。残�
   assert.match(remainderProblem('残り: A →'), /引き受け手の無い件/);
   assert.match(remainderProblem('PR をマージ。残り:'), /件が無い/);
   assert.equal(remainderProblem('`残り:` の書き方を直した。残り: hub の再起動 → hub'), null);
+  assert.equal(remainderProblem('`残り:` の書き方を直した。完了'), null);
+  assert.equal(remainderProblem('残り: Nano の確認（rm a; ls b を実行） → rencon-24/x1'), null);
+  assert.match(remainderProblem('残り: Nano の確認 → 。'), /引き受け手の無い件/);
 });
