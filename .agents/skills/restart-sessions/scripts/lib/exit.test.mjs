@@ -112,7 +112,7 @@ test('手番は message.id が両方あるときだけ分ける。同じ手番�
 test('残り: の各件に → <引き受け手> が無ければ止める。残りが無い要約は通す', () => {
   assert.equal(remainderProblem('PR #12 をマージ'), null);
   assert.equal(remainderProblem('PR #12 をマージ。残り: Nano の確かめ → rencon-24/x1；Aero の入れ直し → hub'), null);
-  assert.equal(remainderProblem('調査を終えた。残り：メール5件の片付け → ユーザー；a への返信は未達 -> hub'), null);
+  assert.equal(remainderProblem('調査を終えた。残り：メール5件の片付け → ユーザー; a への返信は未達 → hub'), null);
   // 2026-11-29 に、引き受け手の無い残りを書いたまま終わったセッションの要約。
   const incident =
     'rencon の PR #119 をマージ。残り: マージ前の Aero・Nano の確認を飛ばした（マージ後に Aero で check.sh は合格、Nano は未実施）。Aero・Nano の常用版の入れ直しは未依頼（両方の rencon のセッションが不在）';
@@ -120,9 +120,23 @@ test('残り: の各件に → <引き受け手> が無ければ止める。残�
   assert.match(remainderProblem('残り: A → hub；B は未依頼'), /「B は未依頼」/);
   assert.doesNotMatch(remainderProblem('残り: A → hub；B は未依頼'), /「A → hub」/);
   assert.match(remainderProblem('残り: A →'), /引き受け手の無い件/);
-  assert.match(remainderProblem('PR をマージ。残り:'), /件が無い/);
-  assert.equal(remainderProblem('`残り:` の書き方を直した。残り: hub の再起動 → hub'), null);
-  assert.equal(remainderProblem('`残り:` の書き方を直した。完了'), null);
-  assert.equal(remainderProblem('残り: Nano の確認（rm a; ls b を実行） → rencon-24/x1'), null);
   assert.match(remainderProblem('残り: Nano の確認 → 。'), /引き受け手の無い件/);
+  assert.match(remainderProblem('PR をマージ。残り:'), /件が無い/);
+});
+
+test('残り: の見出しと区切りは、止まる側に倒して読む', () => {
+  // 見出しの前の文字を問わない。
+  assert.match(remainderProblem('PR をマージ、残り: Nano の確認'), /引き受け手の無い件/);
+  assert.match(remainderProblem('完了残り: Nano の確認'), /引き受け手の無い件/);
+  // ASCII の ; でも割る。
+  assert.match(remainderProblem('残り: A → hub; B の確認'), /「B の確認」/);
+  // 最初の見出しで読むので、後の件の中の語で見出しが動かない。
+  assert.match(remainderProblem('残り: A（未依頼）；B の 残り: 3件 → x'), /「A（未依頼）」/);
+  // -> は引き受け手の印にしない（コマンドや名前の変更に出る）。
+  assert.match(remainderProblem('残り: foo->bar の移行が未完'), /引き受け手の無い件/);
+  // バッククォートの中は伏せる: 語の引用は見出しにならず、中の ; では割らない。
+  assert.equal(remainderProblem('`残り:` の書き方を直した。完了'), null);
+  assert.equal(remainderProblem('`残り:` の書き方を直した。残り: hub の再起動 → hub'), null);
+  assert.equal(remainderProblem('残り: Nano で `rm a; ls b` を流す → rencon-24/x1'), null);
+  assert.equal(remainderProblem('残り: Nano の確認 → `rencon-24/x1`'), null);
 });

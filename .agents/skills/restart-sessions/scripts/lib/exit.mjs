@@ -125,25 +125,25 @@ export function sendMessageProblem(lines, summary = '') {
 
 // 要約の `残り:` の各件に、引き受け手（`→ <引き受け手>`）が書いてあるか。書いてあれば null、無い件があれば理由。
 // 済んでいない手順を、引き受け手の無いまま残して終わらないようにする（exit-self.md「終わる条件」「要約」）。
-// 見出しは、文頭か「。」・空白の後に出た最後の `残り:`（本文が「`残り:`」の語に触れても見出しにしない）。
-// 件は全角の `；` で区切る（件の中のコマンドなどの `;` で割らない）。引き受け手が誰かは判定しない（止まる側にだけ倒す）。
+// 止まる側にだけ倒す: バッククォートの中（コマンド・語の引用）を伏せてから、最初の `残り:` を見出しにし、
+// 件を `；` と `;` で割り、`→` の後に名前の無い件を拾う。引き受け手が誰かは判定しない。
 export function remainderProblem(summary = '') {
-  const heads = [...summary.matchAll(/(?:^|[。\s])残り[:：]/g)];
-  if (heads.length === 0) return null;
-  const head = heads.at(-1);
-  const items = summary
+  const text = summary.replace(/`[^`]*`/g, 'x');
+  const head = /残り[:：]/.exec(text);
+  if (!head) return null;
+  const items = text
     .slice(head.index + head[0].length)
-    .split('；')
+    .split(/[;；]/)
     .map((item) => item.trim())
     .filter(Boolean);
   if (items.length === 0) return '要約の `残り:` に件が無い。残りが無ければ `残り:` ごと消して呼び直す';
-  const missing = items.filter((item) => !/(?:→|->)\s*[^\s。、.,]/.test(item));
+  const missing = items.filter((item) => !/→\s*[^\s。、.,]/.test(item));
   if (missing.length === 0) return null;
-  const brief = (text) => (text.length > 80 ? `${text.slice(0, 80)}…` : text);
+  const brief = (item) => (item.length > 80 ? `${item.slice(0, 80)}…` : item);
   return (
     `要約の \`残り:\` に、引き受け手の無い件がある（${missing.map((item) => `「${brief(item)}」`).join('・')}）。` +
     '1件ずつ、ほかのセッションに渡す・hub に起動を頼む・todo にする・ユーザーにやるかを聞く、のどれかにしてから、' +
-    '`<何が済んでいないか> → <引き受け手>` を全角の `；` で区切って書き、呼び直す（todo にした・やらないと決めた件は書かない）'
+    '`<何が済んでいないか> → <引き受け手>` を `；` で区切って書き、呼び直す（todo にした・やらないと決めた件は書かない。件の中の `;` や `残り:` はバッククォートで囲む）'
   );
 }
 
