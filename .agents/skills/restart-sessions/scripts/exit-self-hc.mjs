@@ -31,6 +31,7 @@ const { config, error: configError } = loadConfig();
 if (configError) skip(configError);
 if (config.hubCwd !== undefined && (typeof config.hubCwd !== 'string' || !config.hubCwd.trim())) skip('config.local.json の hubCwd は空でないパスにすること');
 if (isHubCwd(cwd, homedir(), config.hubCwd)) skip('相談役（hub）のセッションは自分で終わらない');
+const name = info.name || self;
 const sid = sessionOf(info);
 if (!sid) skip(`自分の端末 ${self} のセッションIDを claude agents から引けない（${hcError() || '前景の pid に当たる項目が無い'}）。resume の手がかりが無いまま終わらない`);
 
@@ -45,26 +46,19 @@ if (!args.allowBackground) {
 }
 
 // 会話ログ（lib/transcript.mjs）が見つからない・読めなければ、確かめずに進む。
-const transcript = (() => {
+const transcriptLines = (() => {
   try {
-    return transcriptsOf(sid)[0] ?? null;
+    const transcript = transcriptsOf(sid)[0];
+    return transcript ? readFileSync(transcript, 'utf8').split('\n') : null;
   } catch {
     return null;
   }
 })();
-if (transcript) {
-  let lines = null;
-  try {
-    lines = readFileSync(transcript, 'utf8').split('\n');
-  } catch {
-    // 読めなければ、見つからないときと同じく確かめずに進む。
-  }
-  const problem = lines && sendMessageProblem(lines, args.summary);
-  if (problem) skip(problem);
-}
+const problem = transcriptLines && sendMessageProblem(transcriptLines, args.summary);
+if (problem) skip(problem);
 
 const logPath = path.join(homedir(), '.claude', 'session-exits.log');
-const line = exitLogLine({ name: info.name || self, cwd, sid, summary: args.summary });
+const line = exitLogLine({ name, cwd, sid, summary: args.summary });
 try {
   mkdirSync(path.dirname(logPath), { recursive: true });
   appendFileSync(logPath, line);
@@ -72,7 +66,7 @@ try {
   skip(`終了の記録を ${logPath} に書けない（${error.message}）。記録が残らないので終わらない`);
 }
 
-const failure = { path: logPath, line: exitLogLine({ name: info.name || self, cwd, sid, summary: `CLOSE FAILED: 端末 ${self} が閉じたことを確かめられなかった（前の行の終了は済んでいないかもしれない）` }) };
+const failure = { path: logPath, line: exitLogLine({ name, cwd, sid, summary: `CLOSE FAILED: 端末 ${self} が閉じたことを確かめられなかった（前の行の終了は済んでいないかもしれない）` }) };
 const pid = closeSelfDetached(self, new URL('./lib/hc.mjs', import.meta.url).href, { failure });
 if (!pid) {
   let note = '記録には CLOSE FAILED を追記した';
