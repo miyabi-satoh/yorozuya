@@ -3,7 +3,7 @@
 // usage: exit-self.mjs [--allow-background] <要約（最終報告の1行）>
 //
 // 終えてよい条件（終わらないとき）は exit-self.md。ここで確かめるのは機械的に分かること（hc の claude の端末か・hub でないか・モードラインに処理が出ていないか・会話ログの最後の SendMessage が届いたか）だけ。
-// 要約は ~/.claude/session-exits.log に1行で残す。相談役（hub）がこれを読んでユーザーに知らせる。
+// 要約は ~/.claude/session-exits.log に1行で残す。相談役（hub）は、SendMessage で届かなかった結果と閉じられなかった終了を、これを読んで拾う。
 // /exit は送らない（終了の確認画面が出ることがある）。切り離したプロセスが 2 秒後に hc kill と hc rm をする。セッションIDは resume できる。
 // 終了コード: 0 は閉じる手配を済ませた（この後は何も出力しない）。1 は SKIP（何も変えていない。理由を報告して続ける）。
 
