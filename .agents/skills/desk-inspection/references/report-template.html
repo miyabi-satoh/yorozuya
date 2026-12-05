@@ -129,7 +129,8 @@ blockquote { margin: 0; padding: 8px 14px; border-left: 3px solid var(--line); c
 
 <!--
   机上検査レポートのひな形。{…} を埋め、使わない節は節ごと消す。
-  - 節の順は重い順。節の名前と note は、対象のアプリと時期に合わせて書き換えてよい（SKILL.md「重さの分け方」）。
+  - 節の順は重い順。節の名前と note は、対象のアプリに合わせて書き換えてよい（SKILL.md「重さの分け方」）。直す時期（「次の版の前に」など）は節の名前に入れない。時期は meta の行にだけ書く。
+  - 「理屈の上でだけ起きるもの」は指摘に数えない。上の件数の欄には別に出し、結論の文の件数には入れない。
   - 番号は節ごとの頭文字 + 連番（A1, B1 …）。後で対応の状況を書き足すときに、番号で指せるようにする。
   - 対応の状況のタグ: st-todo 未対応 / st-wip 対応中・後で / st-done 対応済み / st-none 対応不要。対応済みの項目には is-done を付ける。
   - 確かめの度合いのタグ: sure（コードで確認・依存のソースで確認・資料で確認・実機で確認 など、確かめた手段を書く）/ unsure（実機は未確認・量は見積もり など、確かめていない所を書く）。
@@ -155,27 +156,29 @@ blockquote { margin: 0; padding: 8px 14px; border-left: 3px solid var(--line); c
   </dl>
   -->
   <dl class="counts">
-    <div class="count"><dt>{時期}の前に直したい</dt><dd>{n} <small>件</small></dd></div>
+    <div class="count"><dt>作業を失う・戻れない</dt><dd>{n} <small>件</small></dd></div>
     <div class="count"><dt>ふつうの操作で踏む</dt><dd>{n} <small>件</small></dd></div>
     <div class="count"><dt>意地悪をする人がいると踏む</dt><dd>{n} <small>件</small></dd></div>
     <div class="count"><dt>軽いもの</dt><dd>{n} <small>件</small></dd></div>
     <div class="count"><dt>{OS}だけ</dt><dd>{n} <small>件</small></dd></div>
     <div class="count"><dt>マニュアルと文書</dt><dd>{n} <small>件</small></dd></div>
+    <div class="count"><dt>理屈の上でだけ起きる</dt><dd>{n} <small>件</small></dd></div>
   </dl>
   <nav class="toc" aria-label="目次">
-    <a href="#must">{時期}の前に直したい</a>
+    <a href="#must">作業を失う・戻れない</a>
     <a href="#usual">ふつうの操作で踏む</a>
     <a href="#abuse">意地悪をする人がいると踏む</a>
     <a href="#minor">軽いもの</a>
     <a href="#other-os">{OS}だけ</a>
     <a href="#docs">マニュアルと文書</a>
     <a href="#devices">実機で確かめたいこと</a>
+    <a href="#theory">理屈の上でだけ起きるもの</a>
     <a href="#sound">確かめて問題なかったこと</a>
   </nav>
 </header>
 
 <section id="must">
-  <h2>{時期}の前に直したい</h2>
+  <h2>作業を失う・戻れない</h2>
   <p class="note">{この節に入れた基準 (例: データを戻せない・ファイルを失う・止まったまま気づけない・見せないはずの物に届く)}</p>
 
   <article class="finding">
@@ -228,7 +231,7 @@ blockquote { margin: 0; padding: 8px 14px; border-left: 3px solid var(--line); c
 
 <section id="other-os">
   <h2>{OS}だけ</h2>
-  <p class="note">{いつまでに直せばよいか (例: それぞれの OS の版を出す前に)}。断りの無いものはコードで確認済みです。</p>
+  <p class="note">大事な OS 以外でだけ起きるもの。断りの無いものはコードで確認済みです。</p>
   <ul class="rows">
     <li><div class="head"><strong>{何が起きるか}</strong><span class="tag">{OS}</span><span class="tag st-todo">未対応</span></div>
       <span class="where"><code>{path}:{line}</code></span></li>
@@ -251,6 +254,16 @@ blockquote { margin: 0; padding: 8px 14px; border-left: 3px solid var(--line); c
     <li><div class="head"><strong>{番号} {何を確かめるか}</strong><span class="tag st-todo">未確認</span></div>
       <span>{どの環境で何をして、何が見えたらどちらと分かるか}</span></li>
     <!-- 確かめたら: li に is-done、タグを <span class="tag st-done">確認済み</span>、<span class="status">{結果}</span> -->
+  </ul>
+</section>
+
+<section id="theory">
+  <h2>理屈の上でだけ起きるもの</h2>
+  <p class="note">コードの上では起きますが、ふつうの使い方ではその操作をしないか、うまくいかないのが当然なもの。指摘に数えず、直す候補にもしません。疑いが残ったら読み返せるよう、外した理由と場所を残します。</p>
+  <ul class="rows">
+    <li><div class="head"><strong>{コードの上で何が起きるか}</strong></div>
+      <span>{その操作をふつうはしない理由、またはうまくいかないのが当然な理由を1文}</span>
+      <span class="where"><code>{path}:{line}</code></span></li>
   </ul>
 </section>
 

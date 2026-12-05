@@ -29,7 +29,8 @@ Always, in addition:
 - Reachable panics/crashes on user-controlled input; blocking work on an async runtime
 
 ## Not wanted
-Style, naming, refactors, missing tests, purely theoretical issues with no realistic trigger, hardening wishes without a concrete scenario, anything the linters/CI already catch.
+Style, naming, refactors, missing tests, hardening wishes without a concrete scenario, anything the linters/CI already catch.
+Theoretical issues: a reachable code path is not evidence that a user hits it. Report a finding only if a user would do that operation in normal use AND would reasonably expect it to work (e.g. restoring a macOS backup on Windows fails: users do not do that, and nobody expects it to work). List the rest separately as `theory-only` with a one-line reason why the operation is not normal use; do not give them a severity.
 
 ## Constraints
 - Read-only. Do not edit any file. Do not run builds, tests, servers or package managers. grep/sed/cat and the code navigation tool are fine. No browser tools.
