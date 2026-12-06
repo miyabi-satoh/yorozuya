@@ -492,6 +492,17 @@ describe('入力を奪う操作', () => {
     expect(dialog.asked).toHaveLength(0)
   })
 
+  test('未来の時刻の伝えた記録は、伝えたとみなさない', async ($, on) => {
+    const files = new Map<string, string>()
+    const dialog = machine(on, files, 'a')
+    expect(isBrief(await $.tool.call(start()))).toBe(true)
+    const path = '/home/me/.claude/locks/input.briefed.json'
+    const record = JSON.parse(files.get(path) ?? '{}')
+    files.set(path, JSON.stringify({ a: { ...record.a, at: dialog.now + 60000 } }))
+    expect(isBrief(await $.tool.call(start()))).toBe(true)
+    expect(dialog.asked).toHaveLength(0)
+  })
+
   test('問いが答えを得て終わった後の start は、また伝えてから問う', async ($, on) => {
     const dialog = machine(on, new Map(), 'a')
     dialog.reply = 'やめる'

@@ -368,10 +368,12 @@ async function recordApproval($: EngineInterface, session: string, approvedAt: n
 
 // 伝えた文の記録。セッションごとに1つ。古いものは書くときに落とす。
 type Brief = { text: string; at: number }
+// 未来の時刻は、壊れた記録とみなして伝え直す（了承の記録の isFresh と同じ）。
+const isFreshBrief = (at: unknown, now: number) => typeof at === 'number' && now - at >= 0 && now - at < BRIEF_TTL_MS
 async function writeBrief($: EngineInterface, session: string, brief: Brief | undefined) {
   const now = await $.clock.now()
   const path = await recordPath($, 'briefed')
-  const kept = Object.fromEntries(Object.entries(await readRecord<Brief>($, path)).filter(([id, b]) => id !== session && typeof b?.at === 'number' && now - b.at < BRIEF_TTL_MS))
+  const kept = Object.fromEntries(Object.entries(await readRecord<Brief>($, path)).filter(([id, b]) => id !== session && isFreshBrief(b?.at, now)))
   await $.fs.write(path, JSON.stringify(brief === undefined ? kept : { ...kept, [session]: brief }))
 }
 async function takeBrief($: EngineInterface, session: string): Promise<Brief | undefined> {
@@ -556,7 +558,7 @@ async function start($: EngineInterface, input: { what?: unknown; minutes?: unkn
     const brief = await takeBrief($, session)
     // 伝えていない・伝えた後に引数や注意が変わった・伝えてから時間が経ったときは、問わずに伝える文を返す。
     // 1回伝えたら1回だけ問う（takeBrief が記録を消す）。答えがどうであれ、次に問うときはまた伝える。
-    if (brief === undefined || brief.text !== text || now - brief.at >= BRIEF_TTL_MS) {
+    if (brief === undefined || brief.text !== text || !isFreshBrief(brief.at, now)) {
       await writeBrief($, session, { text, at: now })
       return { result: briefResult(text) }
     }
