@@ -95,7 +95,10 @@ describe('入力を奪う操作', () => {
 
   // 同じマシンのセッションどうしが見る鍵ファイルを、テストの中の1つの入れ物で代わりにする。
   // clock を渡すと、時計と待ちは mock.clock が答える（見張りの every を進めるため）。
+  let briefs: string[] = []
+
   function machine(on: any, files: Map<string, string>, session: string, root = '/home/me/Projects/app-a', clock?: { now: () => number }) {
+    briefs = []
     const dialog: Dialog = { reply: '始める', asked: [], now: 0, slept: [], session, shown: { log: [], toast: [], notify: [] } }
     if (clock === undefined) machineClock(on, dialog)
     on('ui.log', ($: any, e: any) => (dialog.shown.log.push(e.text), { value: undefined }))
@@ -138,6 +141,8 @@ describe('入力を奪う操作', () => {
     await $.session.start({ cwd: '/', surface: isInteractive ? 'terminal' : null, isInteractive })
     // start は了承の後に5秒待つので、時計を進めて待ちを終わらせる。
     const started = async () => {
+      const first = (await $.tool.call(start())) as any
+      if (!isBrief(first)) return first
       const call = $.tool.call(start())
       await clock.advance(5000)
       return call
@@ -149,11 +154,21 @@ describe('入力を奪う操作', () => {
   const start = (minutes = 10) => ({ tool: 'mcp__input-takeover__input_takeover', action: 'start', what: 'macos-check', minutes }) as any
   const end = { tool: 'mcp__input-takeover__input_takeover', action: 'end' } as any
 
+  // 了承の要る start は、1回目に伝える文を返し、同じ引数の2回目で問う。伝えた文は briefs に残す（machine が空にする）。
+  const QUESTION = '上に書いた内容で、画面・キーボード・マウスを使い始めてよいですか？'
+  const isBrief = (r: any) => typeof r?.result === 'string' && r.result.startsWith('まだ問わず')
+  const go = async ($: any, input: any) => {
+    const first = (await $.tool.call(input)) as any
+    if (!isBrief(first)) return first
+    briefs.push(first.result)
+    return $.tool.call(input)
+  }
+
   test('鍵を置く前は止め、置いた後は通し、見込みの時間を過ぎたらまた止める', async ($, on) => {
     const dialog = machine(on, new Map(), 'a')
     expect((await $.tool.call(capture) as any).deny).toContain('input-takeover')
 
-    expect((await $.tool.call(start(10)) as any).deny).toBeUndefined()
+    expect((await go($, start(10)) as any).deny).toBeUndefined()
     expect((await $.tool.call(capture) as any).result?.text).toBe('ok')
 
     dialog.now += 11 * 60 * 1000
@@ -166,17 +181,17 @@ describe('入力を奪う操作', () => {
     const denied = (await $.tool.call(capture) as any).deny
     expect(denied).toContain('app-b')
     expect(denied).toContain('あと5分')
-    expect((await $.tool.call(start()) as any).deny).toContain('app-b')
+    expect((await go($, start()) as any).deny).toContain('app-b')
 
     files.set(LOCK, '{}')
-    expect((await $.tool.call(start()) as any).deny).toBeUndefined()
+    expect((await go($, start()) as any).deny).toBeUndefined()
     expect((await $.tool.call(capture) as any).result?.text).toBe('ok')
   })
 
   test('end で外すと、自分の操作もまた止める', async ($, on) => {
     const files = new Map<string, string>()
     machine(on, files, 'a')
-    await $.tool.call(start())
+    await go($, start())
     await $.tool.call(end)
     expect(files.has(LOCK)).toBe(false)
     expect((await $.tool.call(capture) as any).deny).toBeTruthy()
@@ -195,7 +210,7 @@ describe('入力を奪う操作', () => {
     const dialog = machine(on, files, 'new')
     dialog.unknown = new Set(['old'])
     expect((await $.tool.call(capture) as any).deny).toContain('引き継')
-    expect((await $.tool.call(start()) as any).deny).toBeUndefined()
+    expect((await go($, start()) as any).deny).toBeUndefined()
     expect((await $.tool.call(capture) as any).result?.text).toBe('ok')
     await $.tool.call(end)
     expect(files.has(LOCK)).toBe(false)
@@ -205,7 +220,7 @@ describe('入力を奪う操作', () => {
     const held = JSON.stringify({ session: 'old', root: '/home/me/Projects/app-a', what: 'x', until: 60000 })
     const files = new Map([[LOCK, held]])
     const dialog = machine(on, files, 'new')
-    const denied = (await $.tool.call(start()) as any).deny
+    const denied = (await go($, start()) as any).deny
     expect(denied).toContain('操作中')
     expect(denied).not.toContain('引き継')
     expect(dialog.asked).toHaveLength(0)
@@ -216,7 +231,7 @@ describe('入力を奪う操作', () => {
     const files = new Map<string, string>()
     machine(on, files, 'a')
     on('session.end', (_: any, e: any) => ({ sessionId: e.sessionId }))
-    await $.tool.call(start())
+    await go($, start())
     await $.session.end({ reason: 'clear', sessionId: 'a' } as any)
     expect(files.has(LOCK)).toBe(false)
     expect(JSON.parse(files.get(ENDED) ?? '{}').a?.what).toBe('macos-check')
@@ -224,7 +239,7 @@ describe('入力を奪う操作', () => {
 
   test('end で外すと、会話・toast・通知で使ってよいと知らせる', async ($, on) => {
     const dialog = machine(on, new Map(), 'a')
-    await $.tool.call(start())
+    await go($, start())
     expect(JSON.stringify(await $.tool.call(end))).toContain('もう使って大丈夫です')
     for (const shown of [dialog.shown.log, dialog.shown.toast, dialog.shown.notify]) {
       expect(shown).toEqual(['「macos-check」が終わりました。キーボードとマウスを返しました。もう使って大丈夫です。'])
@@ -234,7 +249,7 @@ describe('入力を奪う操作', () => {
   test('見込みの時間を過ぎた後の end でも、鍵を外して知らせる', async ($, on) => {
     const files = new Map<string, string>()
     const dialog = machine(on, files, 'a')
-    await $.tool.call(start(10))
+    await go($, start(10))
     dialog.now += 11 * 60 * 1000
     await $.tool.call(end)
     expect(dialog.shown.notify.at(-1)).toContain('もう使って大丈夫です')
@@ -400,43 +415,116 @@ describe('入力を奪う操作', () => {
   test('有限でない minutes は断る', async ($, on) => {
     const files = new Map<string, string>()
     machine(on, files, 'a')
-    expect((await $.tool.call(start(Infinity)) as any).deny).toContain('minutes')
+    expect((await go($, start(Infinity)) as any).deny).toContain('minutes')
     expect(files.has(LOCK)).toBe(false)
   })
 
   test('壊れた鍵ファイルは無いものとみなす', async ($, on) => {
     machine(on, new Map([[LOCK, 'not json']]), 'a')
-    expect((await $.tool.call(start()) as any).deny).toBeUndefined()
+    expect((await go($, start()) as any).deny).toBeUndefined()
   })
 
-  test('ダイアログで what と分数を問い、「始める」なら置き、ほかの答えや閉じたときは置かない', async ($, on) => {
+  test('伝える文に what と分数を出してから固定の問いで問い、「始める」なら置き、ほかの答えや閉じたときは置かない', async ($, on) => {
     const files = new Map<string, string>()
     const dialog = machine(on, files, 'a')
 
     dialog.reply = 'やめる'
-    expect((await $.tool.call(start()) as any).deny).toContain('やめる')
-    expect(dialog.asked[0]).toContain('macos-check')
-    expect(dialog.asked[0]).toContain('10分')
+    expect((await go($, start()) as any).deny).toContain('やめる')
+    expect(briefs[0]).toContain('macos-check')
+    expect(briefs[0]).toContain('10分')
+    expect(dialog.asked[0]).toBe(QUESTION)
 
     dialog.reply = '30分後にして'
-    expect((await $.tool.call(start()) as any).deny).toContain('30分後にして')
+    expect((await go($, start()) as any).deny).toContain('30分後にして')
 
     dialog.reply = undefined
-    expect((await $.tool.call(start()) as any).deny).toContain('閉じられた')
+    const closed = (await go($, start()) as any).deny
+    expect(closed).toContain('答えのないまま')
+    expect(closed).toContain('閉じた')
     expect(files.has(LOCK)).toBe(false)
 
     expect(dialog.slept).toHaveLength(0)
 
     dialog.reply = '始める'
-    expect((await $.tool.call(start()) as any).deny).toBeUndefined()
+    expect((await go($, start()) as any).deny).toBeUndefined()
     expect(files.has(LOCK)).toBe(true)
     // 了承の後は5秒待ってから返し、その間も鍵が効くよう、待つ分だけ長く置く。
     expect(dialog.slept).toEqual([5000])
     expect(JSON.parse(files.get(LOCK) ?? '{}').until).toBe(5000 + 10 * 60000)
-    expect(dialog.asked.at(-1)).toContain('5秒後')
+    expect(briefs.at(-1)).toContain('5秒後')
   })
 
-  // ダイアログには、占有するマシンと、その間にしてよいこと・いけないことを、マシンと Deskflow の並びから出す。
+  test('了承の要る1回目の start は、伝える文を返すだけで、問わず、鍵を置かず、待たない', async ($, on) => {
+    const files = new Map<string, string>()
+    const dialog = machine(on, files, 'a')
+    const first = (await $.tool.call({ ...start(), notes: ['このアプリの窓に触れない'] })) as any
+    expect(first.deny).toBeUndefined()
+    expect(first.result).toContain('macos-check')
+    expect(first.result).toContain('10分')
+    expect(first.result).toContain('・このマシンのキーボードとマウスに触れない')
+    expect(first.result).toContain('・このアプリの窓に触れない')
+    expect(first.result).toContain(QUESTION)
+    expect(dialog.asked).toHaveLength(0)
+    expect(files.has(LOCK)).toBe(false)
+    expect(dialog.slept).toHaveLength(0)
+    expect((await $.tool.call(capture) as any).deny).toBeTruthy()
+    // 同じ引数の2回目で、固定の問いを1回だけ出して鍵を置く。
+    expect((await $.tool.call({ ...start(), notes: ['このアプリの窓に触れない'] }) as any).deny).toBeUndefined()
+    expect(dialog.asked).toEqual([QUESTION])
+    expect(files.has(LOCK)).toBe(true)
+  })
+
+  test('伝えた後に minutes か notes が変わったら、問わずに伝え直す', async ($, on) => {
+    const dialog = machine(on, new Map(), 'a')
+    expect(isBrief(await $.tool.call(start(10)))).toBe(true)
+    expect(isBrief(await $.tool.call(start(20)))).toBe(true)
+    expect(isBrief(await $.tool.call({ ...start(20), notes: ['窓に触れない'] }))).toBe(true)
+    expect(dialog.asked).toHaveLength(0)
+    expect(isBrief(await $.tool.call({ ...start(20), notes: ['窓に触れない'] }))).toBe(false)
+    expect(dialog.asked).toHaveLength(1)
+  })
+
+  test('伝えてから10分を過ぎたら、問わずに伝え直す', async ($, on) => {
+    const dialog = machine(on, new Map(), 'a')
+    expect(isBrief(await $.tool.call(start()))).toBe(true)
+    dialog.now += 10 * 60 * 1000
+    expect(isBrief(await $.tool.call(start()))).toBe(true)
+    expect(dialog.asked).toHaveLength(0)
+  })
+
+  test('未来の時刻の伝えた記録は、伝えたとみなさない', async ($, on) => {
+    const files = new Map<string, string>()
+    const dialog = machine(on, files, 'a')
+    expect(isBrief(await $.tool.call(start()))).toBe(true)
+    const path = '/home/me/.claude/locks/input.briefed.json'
+    const record = JSON.parse(files.get(path) ?? '{}')
+    files.set(path, JSON.stringify({ a: { ...record.a, at: dialog.now + 60000 } }))
+    expect(isBrief(await $.tool.call(start()))).toBe(true)
+    expect(dialog.asked).toHaveLength(0)
+  })
+
+  test('問いが答えを得て終わった後の start は、また伝えてから問う', async ($, on) => {
+    const dialog = machine(on, new Map(), 'a')
+    dialog.reply = 'やめる'
+    await go($, start())
+    expect(dialog.asked).toHaveLength(1)
+    dialog.reply = '始める'
+    expect(isBrief(await $.tool.call(start()))).toBe(true)
+    expect(dialog.asked).toHaveLength(1)
+  })
+
+  test('ダイアログが答えのないまま終わったら、理由を断りとデバッグの記録に出し、鍵を置かない', async ($, on) => {
+    const files = new Map<string, string>()
+    const dialog = machine(on, files, 'a')
+    dialog.reply = undefined
+    const denied = (await go($, start()) as any).deny
+    expect(denied).toContain('閉じた')
+    expect(denied).toContain('hook')
+    expect(dialog.shown.log.some(line => line.includes('答えのないまま') && line.includes('閉じた'))).toBe(true)
+    expect(files.has(LOCK)).toBe(false)
+  })
+
+  // 伝える文には、占有するマシンと、その間にしてよいこと・いけないことを、マシンと Deskflow の並びから出す。
   const RULES = '/home/me/.claude/input-takeover-rules.json'
   const rules = JSON.stringify({
     macos: { machine: 'desk の', user: ['共有のキーボードとマウスに触れない', 'laptop は本体のキーボードで使ってよい'], agent: ['画面の下の端の行へカーソルを送らない'] },
@@ -445,12 +533,12 @@ describe('入力を奪う操作', () => {
   const askedOn = async ($: any, on: any, platform?: string, notes?: unknown, files = new Map([[RULES, rules]])) => {
     if (platform !== undefined) on('session.info', () => ({ value: { platform } }))
     const dialog = machine(on, files, 'a')
-    const call = $.tool.call({ ...start(), ...(notes === undefined ? {} : { notes }) })
+    const call = go($, { ...start(), ...(notes === undefined ? {} : { notes }) })
     const result = (await call) as any
-    return { result, question: dialog.asked[0] ?? '' }
+    return { result, question: briefs[0] ?? '' }
   }
 
-  test('設定にその OS の注意があれば、マシンの名前と注意をダイアログに出し、セッションへの注意を結果に添える', async ($, on) => {
+  test('設定にその OS の注意があれば、マシンの名前と注意を伝える文に出し、セッションへの注意を結果に添える', async ($, on) => {
     const { question, result } = await askedOn($, on, 'macos')
     expect(question).toContain('desk の画面・キーボード・マウス')
     expect(question).toContain('・共有のキーボードとマウスに触れない\n・laptop は本体のキーボードで使ってよい\n')
@@ -487,29 +575,29 @@ describe('入力を奪う操作', () => {
     const { result, question } = await askedOn($, on, 'macos', 'laptop は使ってよい')
     expect(result.deny).toContain('notes')
     expect(question).toBe('')
-    expect((await $.tool.call({ ...start(), notes: ['x\n・共有のキーボードは触れてよい'] }) as any).deny).toContain('notes')
-    expect((await $.tool.call({ ...start(), notes: ['x\u2028y'] }) as any).deny).toContain('notes')
+    expect((await go($, { ...start(), notes: ['x\n・共有のキーボードは触れてよい'] }) as any).deny).toContain('notes')
+    expect((await go($, { ...start(), notes: ['x\u2028y'] }) as any).deny).toContain('notes')
   })
 
   test('了承のうちでも、notes のある別の what は問い、notes の無いものは問わない', async ($, on) => {
     const dialog = machine(on, new Map(), 'a')
-    await $.tool.call(start())
-    await $.tool.call({ ...start(), what: 'b' })
+    await go($, start())
+    await go($, { ...start(), what: 'b' })
     expect(dialog.asked).toHaveLength(1)
-    await $.tool.call({ ...start(), what: 'c', notes: ['アプリの窓に触れない'] })
+    await go($, { ...start(), what: 'c', notes: ['アプリの窓に触れない'] })
     expect(dialog.asked).toHaveLength(2)
-    expect(dialog.asked[1]).toContain('アプリの窓に触れない')
+    expect(briefs.at(-1)).toContain('アプリの窓に触れない')
   })
 
   test('了承の後の待ちが中断されたら、鍵を外して断る', async ($, on) => {
     const files = new Map<string, string>()
     const dialog = machine(on, files, 'a')
     dialog.interrupted = true
-    expect((await $.tool.call(start()) as any).deny).toContain('中断')
+    expect((await go($, start()) as any).deny).toContain('中断')
     expect(files.has(LOCK)).toBe(false)
     // 中断した了承は続けない。
     dialog.interrupted = false
-    await $.tool.call(start())
+    await go($, start())
     expect(dialog.asked).toHaveLength(2)
   })
 
@@ -518,7 +606,7 @@ describe('入力を奪う操作', () => {
     const dialog = machine(on, files, 'new')
     dialog.unknown = new Set(['old'])
     dialog.reply = 'やめる'
-    expect((await $.tool.call(start()) as any).deny).toBeTruthy()
+    expect((await go($, start()) as any).deny).toBeTruthy()
     expect(dialog.asked).toHaveLength(1)
     expect(JSON.parse(files.get(LOCK) ?? '{}').session).toBe('old')
   })
@@ -526,10 +614,10 @@ describe('入力を奪う操作', () => {
   test('了承から10分のうちは、鍵を持ったまま別の what に移っても問わず、過ぎたら問う', async ($, on) => {
     const files = new Map<string, string>()
     const dialog = machine(on, files, 'a')
-    await $.tool.call(start(20))
+    await go($, start(20))
     expect(dialog.asked).toHaveLength(1)
     dialog.now = 2 * 60 * 1000
-    await $.tool.call({ ...start(20), what: 'e2e' })
+    await go($, { ...start(20), what: 'e2e' })
     expect(dialog.asked).toHaveLength(1)
     // 問わない置き直しでは待たず、待つ分を足さず、了承の時刻も書き換えない（使い続けても延ばさない）。
     expect(dialog.slept).toHaveLength(1)
@@ -537,39 +625,39 @@ describe('入力を奪う操作', () => {
     expect(JSON.parse(files.get('/home/me/.claude/locks/input.approved.json') ?? '{}')).toEqual({ a: 0 })
     // 了承の時から数え、使い続けても延ばさない（了承は 0 秒の時点、ここで 10 分ちょうど）。
     dialog.now = 10 * 60 * 1000
-    await $.tool.call({ ...start(20), what: 'shoot' })
+    await go($, { ...start(20), what: 'shoot' })
     expect(dialog.asked).toHaveLength(2)
   })
 
   test('end で返した後の start は、10分のうちでも同じ what でも問い直す', async ($, on) => {
     const files = new Map<string, string>()
     const dialog = machine(on, files, 'a')
-    await $.tool.call(start(1))
+    await go($, start(1))
     const ended = (await $.tool.call(end)) as any
     expect(ended.result).toContain('返答の文にも')
     dialog.now = 60 * 1000
-    await $.tool.call(start(1))
+    await go($, start(1))
     expect(dialog.asked).toHaveLength(2)
   })
 
   test('外されないまま見込みの時間を過ぎた後の start も、10分のうちでも問い直す', async ($, on) => {
     const dialog = machine(on, new Map(), 'a')
-    await $.tool.call(start(1))
+    await go($, start(1))
     dialog.now = 2 * 60 * 1000
-    await $.tool.call({ ...start(1), what: 'shoot' })
+    await go($, { ...start(1), what: 'shoot' })
     expect(dialog.asked).toHaveLength(2)
   })
 
   test('start の結果は、始めることを返答の文に書くよう促す', async ($, on) => {
     machine(on, new Map(), 'a')
-    expect(((await $.tool.call(start(1))) as any).result).toContain('触らないでください')
+    expect(((await go($, start(1))) as any).result).toContain('触らないでください')
   })
 
   test('自分の鍵が効いている間の同じ what の置き直しは、10分を過ぎても問わない', async ($, on) => {
     const dialog = machine(on, new Map(), 'a')
-    await $.tool.call(start(30))
+    await go($, start(30))
     dialog.now += 20 * 60 * 1000
-    await $.tool.call(start(30))
+    await go($, start(30))
     expect(dialog.asked).toHaveLength(1)
   })
 
@@ -578,21 +666,21 @@ describe('入力を奪う操作', () => {
     files.set(LOCK, JSON.stringify({ session: 'old', root: '/home/me/Projects/app-a', what: 'x', until: 60000 }))
     const dialog = machine(on, files, 'new')
     dialog.unknown = new Set(['old'])
-    await $.tool.call(start())
+    await go($, start())
     expect(dialog.asked).toHaveLength(1)
   })
 
   test('壊れた了承のファイルや、未来の時刻は了承とみなさない', async ($, on) => {
     const files = new Map<string, string>()
     const dialog = machine(on, files, 'a')
-    await $.tool.call(start())
+    await go($, start())
     expect(dialog.asked).toHaveLength(1)
     // 鍵を持ったまま別の what に移るとき、了承のファイルが壊れているか、了承の時刻が未来なら問う。
     files.set('/home/me/.claude/locks/input.approved.json', '[1]')
-    await $.tool.call({ ...start(), what: 'e2e' })
+    await go($, { ...start(), what: 'e2e' })
     expect(dialog.asked).toHaveLength(2)
     files.set('/home/me/.claude/locks/input.approved.json', JSON.stringify({ a: dialog.now + 60000 }))
-    await $.tool.call({ ...start(), what: 'shoot' })
+    await go($, { ...start(), what: 'shoot' })
     expect(dialog.asked).toHaveLength(3)
   })
 
@@ -600,9 +688,9 @@ describe('入力を奪う操作', () => {
     const files = new Map<string, string>()
     const dialog = machine(on, files, 'a')
     dialog.reply = 'やめる'
-    await $.tool.call(start())
+    await go($, start())
     dialog.reply = '始める'
-    await $.tool.call(start())
+    await go($, start())
     expect(dialog.asked).toHaveLength(2)
     expect(JSON.parse(files.get('/home/me/.claude/locks/input.approved.json') ?? '{}')).toEqual({ a: 0 })
   })
@@ -612,7 +700,7 @@ describe('入力を奪う操作', () => {
     const dialog = machine(on, files, 'a')
     const other = JSON.stringify({ session: 'b', root: '/home/me/Projects/app-b', what: 'e2e', until: 60000 })
     dialog.onAsk = () => files.set(LOCK, other)
-    expect((await $.tool.call(start()) as any).deny).toContain('app-b')
+    expect((await go($, start()) as any).deny).toContain('app-b')
     expect(files.get(LOCK)).toBe(other)
     // 断られた了承は残さない。
     expect(files.has('/home/me/.claude/locks/input.approved.json')).toBe(false)
@@ -798,7 +886,7 @@ describe('入力を奪う操作', () => {
     const dialog = machine(on, new Map(), 'a')
     dialog.noLocks = true
     expect((await $.tool.call(capture) as any).deny).toContain('machine-locks')
-    expect((await $.tool.call(start()) as any).deny).toContain('machine-locks')
+    expect((await go($, start()) as any).deny).toContain('machine-locks')
   })
 
   test('PowerShell の SendKeys を止める', async ($, on) => {

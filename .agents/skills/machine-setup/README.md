@@ -63,6 +63,8 @@ Windows では `curl` を `curl.exe` にする。fork したなら、URL の `mi
 
 - `!` で打ったコマンドとは対話できない（公式ドキュメントは、コマンドと出力を会話に取り込み表示する、とだけ書き、入力を受け付けるとは書いていない。2.1.270 で `! sudo -v` が「a terminal is required to read the password」で止まった。制御端末が無く標準入力が `/dev/null` になることは [anthropics/claude-code#92635](https://github.com/anthropics/claude-code/issues/92635) に実測がある）
 - Remote Control の前提になる信頼の確認は、ホームディレクトリでは記録されない（公式ドキュメント）
+- 選択肢で答える問い（AskUserQuestion）は、選択肢が2〜4個で、「他のもの」が自動で付く（2.1.270 の本体の記述）
+- 選択肢で答える問い（AskUserQuestion）に、Remote Control でつないだアプリからも答えられる（2.1.270 で確かめた）
 - Windows で Git for Windows が無いと、コマンドは PowerShell で打たれる（公式ドキュメント。試していない）
 
 **その他**
