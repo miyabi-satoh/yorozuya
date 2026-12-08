@@ -1,0 +1,133 @@
+// セッションの一覧（lib/registry.mjs）を、どのマシンからも同じ呼び方で読み書きする。
+// 一覧のマシン（config の registry.host）ならその場で DB を開き、ほかのマシンなら `hc exec --on <そのマシン>` で向こうの sessions.mjs を呼ぶ。
+// 向こうに届かないとき、書く操作（registry.mjs の SPOOLABLE）は手元のファイルに溜めて、次にこのマシンで呼んだときに順に送る。
+// 一覧のマシンが止まっている間に終わったセッションの最終報告を失わないため。読む操作は溜めず、失敗を返す。
+//
+// 返すのは次のどれか。
+// - { result }: 済んだ（result は操作の結果）。
+// - { queued: true, reason }: 届かなかったので溜めた。
+// - { disabled: true }: config に registry が無い（一覧を使わない環境）。
+// - { error }: 失敗した（読む操作で届かない、設定の誤り、向こうの sessions.mjs が断った）。
+
+import { appendFileSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { loadConfig } from './config.mjs';
+import { execStdout, hc, hcError, hcErrorKind } from './hc.mjs';
+import { applyOp, canonicalHost, openRegistry, SPOOLABLE } from './registry.mjs';
+
+// 一覧のマシンで向こうの sessions.mjs を呼ぶパスの既定（hc exec の作業フォルダーは向こうのホーム）。どのマシンもこの skill を ~/.claude/skills に張っている。
+// skill を別の場所に置くときは config の registry.cli で変える。
+export const REMOTE_CLI = '.claude/skills/restart-sessions/scripts/sessions.mjs';
+
+const expandHome = (p, home) => (p === '~' ? home : p.startsWith('~/') || p.startsWith('~\\') ? path.join(home, p.slice(2)) : p);
+
+// config.local.json の registry を読む。無ければ null（一覧を使わない）。
+export function registryConfig({ config = loadConfig(), home = os.homedir() } = {}) {
+  if (config.error) return { error: config.error };
+  const registry = config.config?.registry;
+  if (registry === undefined) return null;
+  if (!registry || typeof registry.host !== 'string' || !registry.host.trim()) return { error: 'config.local.json の registry.host は空でないマシン名（hc machine ls の host）にすること' };
+  const db = typeof registry.db === 'string' && registry.db.trim() ? registry.db : '~/.claude/session-registry.sqlite';
+  const cli = typeof registry.cli === 'string' && registry.cli.trim() ? registry.cli : REMOTE_CLI;
+  return { host: canonicalHost(registry.host), db: expandHome(db, home), cli };
+}
+
+export const localHost = () => canonicalHost(os.hostname());
+
+export const spoolPath = (home = os.homedir()) => path.join(home, '.claude', 'session-registry-spool.jsonl');
+
+// hc で一覧のマシンの sessions.mjs を呼ぶ。届かないときは { unreachable }、向こうが断ったときは { error }。
+export function hcTransport(host, cli = REMOTE_CLI) {
+  return (op, args) => {
+    const machines = hc(['machine', 'ls'])?.machines;
+    if (!Array.isArray(machines)) return { unreachable: `hc machine ls を読めない（${hcError()}）` };
+    const machine = machines.find((m) => canonicalHost(m?.host) === host);
+    if (!machine) return { error: `一覧のマシン ${host} が hc machine ls に無い` };
+    if (machine.state && machine.state !== 'connected') return { unreachable: `一覧のマシン ${machine.name} は ${machine.state}` };
+    const rpc = Buffer.from(JSON.stringify({ op, args }), 'utf8').toString('base64');
+    const raw = hc(['exec', '--on', machine.name, 'node', cli, '--rpc', rpc]);
+    if (raw === null) {
+      const kind = hcErrorKind();
+      if (kind === 'unreachable' || kind === 'timeout') return { unreachable: `${machine.name} に届かない（${hcError()}）` };
+      return { error: `${machine.name} の sessions.mjs を呼べない（${hcError()}）` };
+    }
+    const out = execStdout(raw);
+    if (out === null) return { error: `${machine.name} の sessions.mjs が断った（${hcError()}）` };
+    try {
+      return { result: JSON.parse(out) };
+    } catch {
+      return { error: `${machine.name} の sessions.mjs の出力を JSON として読めない: ${out.trim().slice(0, 200)}` };
+    }
+  };
+}
+
+// 溜めたものを順に送る。届かないものが出たら、そこから後ろを残す。向こうが断ったものは捨てて先へ進む（溜め続けても通らないため）。
+// 返すのは { sent, dropped: [理由], left }。
+export function flushSpool({ file, transport, fs = { readFileSync, writeFileSync, renameSync } }) {
+  let lines;
+  try {
+    lines = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean);
+  } catch {
+    return { sent: 0, dropped: [], left: 0 };
+  }
+  let sent = 0;
+  const dropped = [];
+  let i = 0;
+  for (; i < lines.length; i += 1) {
+    let item;
+    try {
+      item = JSON.parse(lines[i]);
+    } catch {
+      dropped.push(`読めない行: ${lines[i].slice(0, 80)}`);
+      continue;
+    }
+    const outcome = transport(item.op, item.args);
+    if (outcome.unreachable) break;
+    if (outcome.error) dropped.push(`${item.op}: ${outcome.error}`);
+    else sent += 1;
+  }
+  const rest = lines.slice(i);
+  if (sent || dropped.length) {
+    // 途中で落ちても溜めたものが半端に消えないよう、別のファイルに書いてから置き換える。
+    const tmp = `${file}.tmp`;
+    fs.writeFileSync(tmp, rest.length ? `${rest.join('\n')}\n` : '');
+    fs.renameSync(tmp, file);
+  }
+  return { sent, dropped, left: rest.length };
+}
+
+// 一覧への操作を1つ流す。deps はテストで差し替える。
+export function callRegistry(op, args = {}, deps = {}) {
+  const config = deps.config !== undefined ? deps.config : registryConfig();
+  if (config === null) return { disabled: true };
+  if (config.error) return { error: config.error };
+  const here = deps.localHost ?? localHost();
+  if (here === config.host) {
+    try {
+      const db = (deps.openDb ?? openRegistry)(config.db);
+      try {
+        return { result: applyOp(db, op, args) };
+      } finally {
+        db.close?.();
+      }
+    } catch (error) {
+      return { error: `一覧（${config.db}）への ${op} が失敗した: ${error.message}` };
+    }
+  }
+  const transport = deps.transport ?? hcTransport(config.host, config.cli);
+  const file = deps.spool ?? spoolPath();
+  const append = deps.append ?? appendFileSync;
+  const flushed = flushSpool({ file, transport, fs: deps.fs });
+  const notes = flushed.dropped.map((reason) => `溜めていた操作を送れずに捨てた（${reason}）`);
+  // 溜めたものが残っているうちは、順が入れ替わらないよう、書く操作も後ろに積む。
+  const outcome = flushed.left > 0 ? { unreachable: '先に溜めた操作がまだ届いていない' } : transport(op, args);
+  if (outcome.unreachable) {
+    if (!SPOOLABLE.has(op)) return { error: `一覧のマシンに届かない（${outcome.unreachable}）`, notes };
+    append(file, `${JSON.stringify({ at: new Date().toISOString(), op, args })}\n`);
+    return { queued: true, reason: outcome.unreachable, notes };
+  }
+  if (outcome.error) return { error: outcome.error, notes };
+  return { result: outcome.result, notes };
+}

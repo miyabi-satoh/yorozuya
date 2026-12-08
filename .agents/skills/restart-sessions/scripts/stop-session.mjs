@@ -1,0 +1,67 @@
+#!/usr/bin/env node
+// 自分で終われないセッション（閉じられなかった・止まったまま）を止め、止めたことを一覧に記録する。
+// usage: stop-session.mjs [--force] <端末の address（aero/t5 も可） | 端末の名前 | セッションID>
+//
+// 止めてよいのは、そのセッションの親と、親がいない（親が終わった）か親がユーザーのセッションについての相談役（hub）（exit-self.md「子を止める」）。
+// 画面に問い（選択式の問い・承認）が出ているか、状態が blocked なら止めない。ユーザーの答えを待っているセッションを、答えを読まずに消さないため。
+// --force はこの2つの確かめを飛ばす。ユーザーが止めてよいと答えたときだけ使う。
+// 終了コード: 0 は止めた。1 は SKIP（何も変えていない）。
+
+import { homedir } from 'node:os';
+
+import { reporter, takeFlag } from './lib/cli.mjs';
+import { loadConfig } from './lib/config.mjs';
+import { isHubCwd } from './lib/exit.mjs';
+import { addressOf, liveClaudeTerminals, machineMap, selfWho, splitAddress } from './lib/fleet.mjs';
+import { closeTerminal, hcError, readScreen } from './lib/hc.mjs';
+import { callRegistry } from './lib/registry-client.mjs';
+import { dialogOpen } from './lib/screen.mjs';
+
+const { log, skip } = reporter('stop-session');
+const { on: force, rest } = takeFlag(process.argv.slice(2), '--force');
+const [target] = rest;
+if (!target || rest.length > 1) skip('usage: stop-session.mjs [--force] <端末の address | 端末の名前 | セッションID>');
+
+const map = machineMap();
+if (!map) skip(`hc machine ls を読めない（${hcError()}）`);
+const live = liveClaudeTerminals(map);
+if (!live) skip(`hc の端末の一覧を読めない（${hcError()}）`);
+const found = live.filter((t) => t.address === target || t.name === target || t.sid === target || t.title === target);
+if (found.length > 1) skip(`${target} に当たる端末が複数ある（${found.map((t) => t.address).join('・')}）。address で指す`);
+let terminal = found[0];
+if (!terminal) {
+  // 一覧の行のセッションIDから引く（/clear・再起動の前のIDでも当たる）。
+  const whoami = callRegistry('whoami', { sid: target });
+  const row = whoami.result?.self;
+  const address = row ? addressOf(row, map) : null;
+  terminal = address ? live.find((t) => t.address === address) : undefined;
+}
+if (!terminal) skip(`${target} に当たる、claude が動いている端末が無い`);
+const where = splitAddress(terminal.address, map);
+
+const me = selfWho(map);
+if (me && me.machine === where.machine && me.terminal === where.terminal) skip('自分自身は止めない。仕事が済んだら exit-self.mjs で終わる');
+
+const looked = callRegistry('whoami', { sid: terminal.sid, ...where }).result;
+const row = looked?.self ?? null;
+const parent = looked?.parent ?? null;
+if (!force) {
+  const { config } = loadConfig();
+  const hub = me && isHubCwd(me.cwd, homedir(), config.hubCwd);
+  const mine = me && parent && parent.machine === me.machine && parent.terminal === me.terminal && !parent.ended_at;
+  const parentGone = !row || row.parent == null || !parent || parent.ended_at || parent.vanished_at || parent.stopped_at;
+  if (!mine && !(hub && parentGone)) {
+    skip(`${terminal.title || terminal.address} を止めるのは、その親（${parent ? parent.name || parent.terminal : 'ユーザー'}）か、親がいないときの相談役（hub）。止めるべきなら親に知らせる`);
+  }
+  if (terminal.status === 'blocked' || dialogOpen(readScreen(terminal.address))) {
+    skip(`${terminal.title || terminal.address} は問いを出してユーザーの答えを待っている。'hc read ${terminal.address}' で中身を読み、ユーザーに答えてもらう`);
+  }
+}
+
+if (!closeTerminal(terminal.address)) skip(`${terminal.address} を閉じられなかった（${hcError()}）`);
+const by = me ? { sid: me.sid, machine: me.machine, terminal: me.terminal } : null;
+const recorded = callRegistry('stop', { target: { sid: terminal.sid, ...where }, by });
+for (const note of recorded.notes ?? []) log(note);
+if (recorded.error) log(`止めたが、一覧に記録できなかった（${recorded.error}）`);
+else if (recorded.queued) log(`止めたが、一覧のマシンに届かないので記録を手元に溜めた（${recorded.reason}）`);
+process.stdout.write(`OK\t${terminal.address}\t${terminal.title}\tresume:${terminal.sid}\n`);

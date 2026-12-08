@@ -1,0 +1,82 @@
+// node --test lib/reconcile.test.mjs
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { judge, judgeChildren, rowState } from './reconcile.mjs';
+
+const MAC = 'mac-mini-2020';
+const AERO = 'aero-13be';
+const connected = new Set([MAC, AERO]);
+let next = 1;
+const row = (over = {}) => ({ id: next++, sid: `s${next}`, parent: null, title: '', machine: MAC, terminal: `t${next}`, name: '', cwd: '/w', seen_at: null, ended_at: null, vanished_at: null, stopped_at: null, close_failed_at: null, summary: null, ...over });
+const term = (r, over = {}) => ({ address: r.terminal, machine: r.machine, terminal: r.terminal, sid: r.sid, title: 'x-1/mac', name: r.name, status: 'working', cwd: r.cwd, ...over });
+
+test('行の状態: 生きている・終わった・消えた・分からない・止めた', () => {
+  const live = new Map();
+  const alive = row();
+  live.set(`${alive.machine}\t${alive.terminal}`, term(alive));
+  assert.equal(rowState(alive, live, connected).kind, 'live');
+  assert.deepEqual(rowState(row(), live, connected), { kind: 'vanished', terminal: null, fresh: true });
+  assert.equal(rowState(row({ machine: 'x1-nano-g1' }), live, connected).kind, 'unknown');
+  assert.equal(rowState(row({ stopped_at: 'x' }), live, connected).kind, 'stopped');
+  const ended = rowState(row({ ended_at: 'x', summary: 'PR #1。残り: 返信は未達' }), live, connected);
+  assert.equal(ended.kind, 'ended');
+  assert.equal(ended.undelivered, true);
+  assert.equal(ended.closeFailed, false);
+  const stuck = row({ ended_at: 'x', close_failed_at: 'y', summary: '済んだ' });
+  live.set(`${stuck.machine}\t${stuck.terminal}`, term(stuck));
+  assert.equal(rowState(stuck, live, connected).closeFailed, true);
+});
+
+test('hub の見出し: 消えた・閉じられなかった・親がいない・ユーザーの子と届かなかった結果を出し、hub が受けた結果は出さずに伝えた印だけ付ける', () => {
+  const hub = row({ cwd: '/hub' });
+  const fromHub = row({ parent: hub.id, ended_at: 'x', summary: 'hub へ返した' });
+  const undelivered = row({ parent: hub.id, ended_at: 'x', summary: '済んだ。残り: 返信は未達' });
+  const byUser = row({ ended_at: 'x', summary: 'ユーザーの依頼を済ませた' });
+  const crashed = row({ parent: hub.id });
+  const deadParent = row({ ended_at: 'x', summary: '親の仕事' });
+  const orphan = row({ parent: deadParent.id });
+  const orphanDone = row({ parent: deadParent.id, ended_at: 'x', summary: '親が先に終わった' });
+  const stuck = row({ parent: hub.id, ended_at: 'x', close_failed_at: 'y', summary: '閉じられない' });
+  const childOfLive = row({ parent: orphan.id, ended_at: 'x', summary: '親へ返した' });
+  const elsewhere = row({ machine: 'x1-nano-g1', parent: hub.id });
+  const stopped = row({ parent: hub.id, stopped_at: 'x' });
+  const seen = row({ parent: null, ended_at: 'x', summary: '伝え済み', seen_at: 'x' });
+  const rows = [hub, fromHub, undelivered, byUser, crashed, deadParent, orphan, orphanDone, stuck, childOfLive, elsewhere, stopped, seen];
+  const newcomer = { address: 'aero/t50', machine: AERO, terminal: 't50', sid: 'n', title: 'mugenp-1/aero', name: 'n', status: 'idle', cwd: '/home/m/Projects/mugenp' };
+  const liveTerminals = [term(hub, { sid: 'hub-new' }), term(orphan), term(stuck), newcomer];
+  const { report, apply } = judge({ rows, liveTerminals, connected, hubId: hub.id });
+  const ids = (list) => list.map((entry) => entry.row.id);
+  assert.deepEqual(ids(report.vanished), [crashed.id]);
+  assert.deepEqual(ids(report.closeFailed), [stuck.id]);
+  assert.deepEqual(ids(report.orphans), [orphan.id]);
+  // deadParent はユーザーの子（親が NULL）なので出す。childOfLive は親が生きているので出さない。
+  assert.deepEqual(ids(report.finished).sort(), [undelivered.id, byUser.id, deadParent.id, orphanDone.id].sort());
+  assert.deepEqual(apply.vanished, [crashed.id]);
+  assert.deepEqual(apply.sids, [{ id: hub.id, sid: 'hub-new' }]);
+  assert.deepEqual(apply.ensure, [{ sid: 'n', machine: AERO, terminal: 't50', name: 'n', cwd: '/home/m/Projects/mugenp' }]);
+  const seenIds = new Set(apply.seen);
+  for (const r of [fromHub, childOfLive, stopped, crashed, stuck, orphan, undelivered, byUser, deadParent, orphanDone]) assert.ok(seenIds.has(r.id), `seen ${r.id}`);
+  for (const r of [hub, elsewhere, seen]) assert.ok(!seenIds.has(r.id), `not seen ${r.id}`);
+});
+
+test('つながっていないマシンの親は生きているものとして扱い、子を「親がいない」にしない', () => {
+  const parent = row({ machine: 'x1-nano-g1' });
+  const child = row({ parent: parent.id });
+  const { report } = judge({ rows: [parent, child], liveTerminals: [term(child)], connected, hubId: null });
+  assert.deepEqual(report.orphans, []);
+});
+
+test('子の一覧は伝えた印に関わらず全部の子の状態を返す', () => {
+  const a = row({ parent: 1, seen_at: 'x', ended_at: 'x', summary: '済んだ' });
+  const b = row({ parent: 1 });
+  const judged = judgeChildren({ children: [a, b], liveTerminals: [term(b)], connected });
+  assert.deepEqual(judged.map(({ state }) => state.kind), ['ended', 'live']);
+});
+
+test('消えたと記録した行の端末が見えたら、報告せずに開き直す', () => {
+  const back = row({ vanished_at: 'x' });
+  const { report, apply } = judge({ rows: [back], liveTerminals: [term(back)], connected, hubId: null });
+  assert.deepEqual(report.vanished, []);
+  assert.deepEqual(apply.ensure.map((e) => e.terminal), [back.terminal]);
+});

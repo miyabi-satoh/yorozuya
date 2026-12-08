@@ -112,9 +112,10 @@ Claude Code の更新の知らせ（再起動で反映される）や、放置�
 | `idle-clear.md` | 放置のあとの `/clear` |
 | `restart-self.md` | 呼び出し元のセッション自身の再起動 |
 | `exit-self.md` | 仕事を終えたセッションが記録を残して自分の端末を閉じる（hc のみ） |
+| `sessions.md` | 起動したセッションを親子で記録する一覧と、起動・突き合わせ・停止のスクリプト（hc のみ） |
 | `after-restart.md` | 再起動した先のセッションに渡す進め方 |
 | `config.example.json` | 環境ごとの設定（`config.local.json`）の形。`config.local.json` は git 管理外 |
-| `scripts/` | 後戻りできない連鎖と、コンテキストの見張り（読むだけ） |
+| `scripts/` | 後戻りできない連鎖と、コンテキストの見張り（読むだけ）と、セッションの一覧の読み書き |
 
 スクリプトが外部に呼び出すのは `herdr` か `hc` と、`node` だけ（週次枠のペースを添えるときは、[weekly-pace](../weekly-pace/README.md) を通じて `codex` も）。Claude Code は「読む前に」のとおり別に要る。
 
