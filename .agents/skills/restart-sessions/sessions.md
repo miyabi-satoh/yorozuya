@@ -19,11 +19,12 @@ claude のセッションを起動したセッションが親、起動された�
 ## 起動する: `scripts/launch.mjs`
 
 ```
-launch.mjs --title <作業の題> --cwd <作業フォルダー> [--on <hc のマシン名>] [--name <端末の名前>] [--alongside] -- claude [--model M --effort E] "<依頼>"
+launch.mjs --title <作業の題> --cwd <作業フォルダー> [--on <hc のマシン名>] [--name <端末の名前>] [--alongside] [--parent-user] -- claude [--model M --effort E] "<依頼>"
 ```
 
 - 同じリポジトリ（worktree も含む）で、自分以外の claude のセッションが動いていれば、全マシン分を並べて、起動せずに SKIP する。動いているセッションに渡す・todo にする・`--alongside` を付けて起動する、のどれかをセッションが決める。
 - 起動したら、端末に作業の題を `task` のラベルで付け、呼び出し元を親として一覧に記録する。呼び出し元が claude の端末でなければ、親はユーザー。
+- `--parent-user` を付けると、呼び出し元が claude の端末でも親をユーザーにする。結果を呼び出し元が使わない依頼に限って使う。子は親に返さずに終わり、結果は hub の突き合わせで上がる。乱用すると、子の様子を親が見張れなくなる。
 - 依頼は起動の引数で渡す。子は一覧から親を引くので、依頼に返事の宛名は書かない。
 
 ## 親を引く: `scripts/sessions.mjs parent`

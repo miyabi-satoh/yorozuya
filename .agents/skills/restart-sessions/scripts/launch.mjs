@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // claude のセッションを起動し、起動したセッションを、呼び出し元の子として一覧に記録する。`hc run` を直に使わず、これを通す。
-// usage: launch.mjs --title <作業の題> --cwd <作業フォルダー> [--on <hc のマシン名>] [--name <端末の名前>] [--alongside] -- claude [--model M --effort E] "<依頼>"
+// usage: launch.mjs --title <作業の題> --cwd <作業フォルダー> [--on <hc のマシン名>] [--name <端末の名前>] [--alongside] [--parent-user] -- claude [--model M --effort E] "<依頼>"
 //
 // 1. 同じリポジトリ（worktree も含む）で動いている claude のセッションを、全マシン分並べる。あれば起動せずに SKIP する。
 //    渡す・新しく起動する・todo にするは、呼び出し元のセッションが決める（判断はセッションが持つ）。起動すると決めたら --alongside で流し直す。
@@ -8,6 +8,8 @@
 //    hc は core が起動し直しても program を流し直さないので、同じ会話の claude が2つ動くことは無い。
 //    端末には作業の題を task のラベルで付ける（hc の画面で見分けるため。ラベルは hc rm で消えるので、記録には使わない）。
 // 3. 一覧に、親（呼び出し元。claude の端末でなければユーザー）・作業の題・マシン・端末・セッションIDを記録する。
+//    --parent-user なら、呼び出し元が claude の端末でも親をユーザーにする。結果を呼び出し元が使わない依頼のため。
+//    子は親に返さずに終わり、結果は相談役（hub）が突き合わせ（reconcile.mjs）で拾う。
 //    セッションIDを引けないまま（起動の時のダイアログで止まっているなど）でも記録し、後の突き合わせが埋める。
 // 終了コード: 0 は起動した（一覧に記録できなかったときは stderr に書く）。1 は SKIP（起動していない）か FAIL（起動したが claude がすぐ終わった）。
 
@@ -20,16 +22,17 @@ import { callRegistry } from './lib/registry-client.mjs';
 import { repoKey } from './lib/registry.mjs';
 
 const { log, skip, fail } = reporter('launch');
-const USAGE = 'usage: launch.mjs --title <作業の題> --cwd <作業フォルダー> [--on <マシン>] [--name <端末の名前>] [--alongside] -- claude [引数] "<依頼>"';
+const USAGE = 'usage: launch.mjs --title <作業の題> --cwd <作業フォルダー> [--on <マシン>] [--name <端末の名前>] [--alongside] [--parent-user] -- claude [引数] "<依頼>"';
 
 const argv = process.argv.slice(2);
 const dash = argv.indexOf('--');
 if (dash < 0) skip(USAGE);
 const program = argv.slice(dash + 1);
-const opts = { alongside: false };
+const opts = { alongside: false, parentUser: false };
 for (let i = 0; i < dash; i += 1) {
   const arg = argv[i];
   if (arg === '--alongside') opts.alongside = true;
+  else if (arg === '--parent-user') opts.parentUser = true;
   else if (['--title', '--cwd', '--on', '--name'].includes(arg) && i + 1 < dash) opts[arg.slice(2)] = argv[(i += 1)];
   else skip(`知らない引数 ${arg}。${USAGE}`);
 }
@@ -95,7 +98,7 @@ for (let i = 0; i < 10 && !sid; i += 1) {
 if (!sid) log(`${created} のセッションIDを引けない。後の突き合わせ（reconcile.mjs）で埋まる`);
 
 const where = splitAddress(created, map);
-const parent = me ? { sid: me.sid, machine: me.machine, terminal: me.terminal, name: me.name, cwd: me.cwd } : null;
+const parent = me && !opts.parentUser ? { sid: me.sid, machine: me.machine, terminal: me.terminal, name: me.name, cwd: me.cwd } : null;
 const recorded = callRegistry('register', { sid, ...where, name, cwd: opts.cwd, title: opts.title, parent });
 for (const note of recorded.notes ?? []) log(note);
 if (recorded.disabled) log('config.local.json に registry が無いので、一覧に記録していない');
@@ -108,4 +111,4 @@ for (let i = 0; i < 5 && !/^[^/\s]+-[0-9a-z]+\/[^/\s]+$/.test(title); i += 1) {
   sleep(2);
   title = terminalInfo(created)?.title ?? title;
 }
-process.stdout.write(`OK\t${created}\t${name}\t${title}\tsid:${sid}\tparent:${me ? me.title || me.terminal : 'ユーザー'}\n`);
+process.stdout.write(`OK\t${created}\t${name}\t${title}\tsid:${sid}\tparent:${parent ? me.title || me.terminal : 'ユーザー'}\n`);
