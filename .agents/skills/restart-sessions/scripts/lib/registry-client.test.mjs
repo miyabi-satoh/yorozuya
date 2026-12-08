@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { callRegistry, registryConfig, withLock } from './registry-client.mjs';
+import { callRegistry, flushPending, registryConfig, withLock } from './registry-client.mjs';
 import { openRegistry } from './registry.mjs';
 
 function tmp() {
@@ -174,6 +174,29 @@ test('持ち主の pid が生きていない鍵は、すぐ外して取る', () 
     fs.writeFileSync(`${file}.lock`, String(process.pid));
     assert.equal(withLock(file, (held) => held, { waitMs: 300 }), false);
     fs.rmSync(`${file}.lock`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('flushPending: 一覧のマシンと溜めたものが無いときは何もせず、溜めたものは送って空にする', () => {
+  const dir = tmp();
+  try {
+    const spool = path.join(dir, 'spool.jsonl');
+    const config = { host: 'mac-mini-2020', db: path.join(dir, 'r.sqlite') };
+    const never = () => assert.fail('送らない');
+    assert.deepEqual(flushPending({ config: null }), { disabled: true });
+    assert.deepEqual(flushPending({ config, localHost: 'mac-mini-2020', spool, transport: never }), { sent: 0, dropped: [], left: 0 });
+    assert.deepEqual(flushPending({ config, localHost: 'aero-13be', spool, transport: never }), { sent: 0, dropped: [], left: 0 });
+    fs.writeFileSync(spool, '');
+    assert.deepEqual(flushPending({ config, localHost: 'aero-13be', spool, transport: never }), { sent: 0, dropped: [], left: 0 });
+
+    fs.writeFileSync(spool, `${JSON.stringify({ op: 'notice', args: { machine: 'aero-13be', kind: 'disk-low', text: 'x' } })}\n`);
+    const sent = [];
+    const outcome = flushPending({ config, localHost: 'aero-13be', spool, transport: (op, args) => (sent.push([op, args.kind]), { result: { id: 1 } }) });
+    assert.deepEqual(outcome, { sent: 1, dropped: [], left: 0 });
+    assert.deepEqual(sent, [['notice', 'disk-low']]);
+    assert.equal(fs.readFileSync(spool, 'utf8'), '');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

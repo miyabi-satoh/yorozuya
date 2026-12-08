@@ -35,6 +35,16 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE INDEX IF NOT EXISTS sessions_terminal ON sessions (machine, terminal);
 CREATE INDEX IF NOT EXISTS sessions_sid ON sessions (sid);
 CREATE INDEX IF NOT EXISTS sessions_parent ON sessions (parent);
+CREATE TABLE IF NOT EXISTS notices (
+  id INTEGER PRIMARY KEY,
+  machine TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  text TEXT NOT NULL,
+  at TEXT NOT NULL,
+  recorded_at TEXT NOT NULL,
+  seen_at TEXT
+);
+CREATE INDEX IF NOT EXISTS notices_seen ON notices (seen_at);
 `;
 
 // 終わっていない行（最終報告も、消えたことも、止めたことも記録されていない）。
@@ -194,6 +204,27 @@ export function children(db, id) {
   return db.prepare('SELECT * FROM sessions WHERE parent = ? ORDER BY id').all(id).map(parseRow);
 }
 
+// マシンからの知らせ（ディスクの空きがラインを切った・戻ったなど）。hub が突き合わせで一度だけ伝える。
+// at はマシンが見た時刻（送り手の値）。一覧のマシンに届かずに溜めた知らせは後で届くので、書いた時刻（recorded_at）と分けて持つ。
+export function addNotice(db, { machine, kind, text: body, at } = {}) {
+  if (!text(machine) || !text(kind) || !text(body)) throw new RefusedError('知らせには machine と kind と text が要る');
+  const stamp = now();
+  const result = db
+    .prepare('INSERT INTO notices (machine, kind, text, at, recorded_at) VALUES (?, ?, ?, ?, ?)')
+    .run(text(machine), text(kind), text(body), typeof at === 'string' && at ? at : stamp, stamp);
+  return Number(result.lastInsertRowid);
+}
+
+export function unseenNotices(db) {
+  return db.prepare('SELECT * FROM notices WHERE seen_at IS NULL ORDER BY id').all();
+}
+
+export function markNoticesSeen(db, ids) {
+  const stmt = db.prepare('UPDATE notices SET seen_at = ? WHERE id = ?');
+  const at = now();
+  for (const id of ids) stmt.run(at, id);
+}
+
 // 突き合わせ（reconcile.mjs）に要る行: 終わっていない行と、hub がまだ伝えていない行と、それらの親。
 export function snapshot(db) {
   const rows = db.prepare(`SELECT * FROM sessions WHERE (${OPEN}) OR seen_at IS NULL ORDER BY id`).all().map(parseRow);
@@ -213,7 +244,7 @@ export function list(db, { open = false } = {}) {
 // sessions.mjs（とほかのマシンからの --rpc）が受ける操作。引数も結果も JSON にできる形にする。
 // SPOOLABLE は、一覧のマシンに届かないときに手元に溜めて後で送ってよい操作（行の id を使わず、端末かセッションIDで行を引くので、後で流しても同じ行に当たる）。
 
-export const SPOOLABLE = new Set(['register', 'exit', 'close-failed', 'move', 'stop']);
+export const SPOOLABLE = new Set(['register', 'exit', 'close-failed', 'move', 'stop', 'notice']);
 
 const who = (args) => ({ sid: text(args?.sid), machine: text(args?.machine), terminal: text(args?.terminal), name: text(args?.name), cwd: text(args?.cwd) });
 
@@ -266,15 +297,19 @@ export const OPS = {
     return { self: row, children: row ? children(db, row.id) : [] };
   },
   snapshot(db) {
-    return { rows: snapshot(db) };
+    return { rows: snapshot(db), notices: unseenNotices(db) };
   },
-  // 突き合わせの結果を書く。ensure は一覧に無い生きたセッション（親はユーザー）、reopen は消えたと記録した後に端末が見えた行、sids は今のセッションIDの揃え、vanished は消えた行、seen は伝えた行。
+  notice(db, args) {
+    return { id: addNotice(db, args) };
+  },
+  // 突き合わせの結果を書く。ensure は一覧に無い生きたセッション（親はユーザー）、reopen は消えたと記録した後に端末が見えた行、sids は今のセッションIDの揃え、vanished は消えた行、seen は伝えた行、noticesSeen は伝えた知らせ。
   apply(db, args) {
     const ensured = (args.ensure ?? []).map((item) => ensureRow(db, who(item)).id);
     for (const item of args.reopen ?? []) reopen(db, item.id, who(item));
     for (const { id, sid } of args.sids ?? []) syncSid(db, id, sid);
     for (const id of args.vanished ?? []) recordVanished(db, id);
     markSeen(db, args.seen ?? []);
+    markNoticesSeen(db, args.noticesSeen ?? []);
     return { ensured };
   },
   list(db, args) {

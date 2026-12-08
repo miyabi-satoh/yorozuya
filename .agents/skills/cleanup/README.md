@@ -19,17 +19,17 @@
 5. 空き容量の差を報告する
 ```
 
-調査の間も、呼び出したセッションには別の頼みごとができる。セッションの動いているプロジェクトの成果物は消さず、そのセッションに頼む。スクリプトは持たない。
+調査の間も、呼び出したセッションには別の頼みごとができる。セッションの動いているプロジェクトの成果物は消さず、そのセッションに頼む。スクリプトは空きの見張りだけで、片付けには持たない。
 
-## 空きの見張り（disk-watch の mod）
+## 空きの見張り
 
-`mod/` を Claude Code に読み込ませると（`CLAUDE_CODE_PLUGIN_DIRS` のフォルダーに symlink を置くなど）、各セッションが起動の1分後と10分おきにホームのあるボリュームの空きを測る。ラインを切ると、そのセッションに「自分のリポジトリを片付ける」よう知らせ、セッションは `self-clean.md` に従ってユーザーに聞かずに片付ける。
+`scripts/disk-watch.mjs` を、各マシンの OS の定期の仕組み（macOS は launchd、Linux は systemd の timer、Windows はタスク スケジューラ）から10分ごとに流すと、ホームのあるボリュームの空きを測る。ラインを切った・戻ったときだけ、隣の restart-sessions のセッションの一覧に知らせ（`disk-low`・`disk-recovered`）を1行残す。何も消さない。
 
-- 同じリポジトリ（worktree を含む）を開くセッションが複数あっても、知らせるのは1つ。空きが戻るまでは、前に知らせたときより 2GB 以上減ったとき（前の知らせから1時間たってから）と、1日たったときだけ知らせ直す
-- ラインと、共有のキャッシュ（npm・pnpm など）を片付ける担当のリポジトリは、`config.local.json` の `diskWatch` で決める（`config.example.json`）。既定は 20GB を切ったら知らせ、30GB で戻ったとみる。担当は無し
-- Rust は、14日使っていないプロファイル・ターゲットと incremental を消し、それでも戻らなければ `debug/` を丸ごと消す。node_modules は消さない
-- ユーザーに聞かずに消す。権限の設定で `rm` などが止められた行は、ほかを済ませてから、まとめて1回ユーザーに許可を聞く（Claude Code の `AskUserQuestion`）
-- 実機で確かめたのは macOS（Claude Code 2.1.289）のみ
+- 知らせは、相談役（hub）が突き合わせ（restart-sessions の `reconcile.mjs`）で一度だけ見る。`disk-low` を見た hub は、そのマシンに片付けのセッションを起こし、そのセッションが `machine-clean.md` でマシン全体を片付けて hub に結果を返す。セッションの動いているリポジトリは、そのセッションに `self-clean.md` で片付けてもらう
+- ラインは `config.local.json` の `diskWatch` で決める（`config.example.json`）。既定は 20GB を切ったら知らせ、30GB で戻ったとみる。切ったままなら1日おきに知らせ直す
+- 前に知らせた状態は `~/.claude/disk-watch-state.json` に持つ。一覧のマシンに届かない間の知らせは、restart-sessions の溜める仕組みで後から届く
+- restart-sessions の `config.local.json` に `registry` が無いと、知らせを残せずに終了コード 1 で終わる
+- 実機で確かめたのは macOS・Linux（Omarchy）・Windows 11
 
 ## 使い方
 
@@ -43,6 +43,7 @@
 | `agents/openai.yaml` | Codex で、頼まれただけでは呼ばれないようにする設定 |
 | `references/survey.md` | 調査を任されたサブエージェントの手順と測り方 |
 | `references/catalog.md` | 消してよいものの目録。場所・消し方・失うもの |
-| `self-clean.md` | disk-watch の知らせを受けたセッションが、自分のリポジトリを片付ける手順 |
-| `mod/` | disk-watch の mod。空きを測り、ラインを切ったらセッションに知らせる |
-| `config.example.json` | disk-watch のラインと共有のキャッシュの担当の例 |
+| `machine-clean.md` | 空きの見張りの知らせで起こされたセッションが、マシン全体を片付ける手順 |
+| `self-clean.md` | 片付けのセッションに頼まれた持ち主のセッションが、自分のリポジトリを片付ける手順 |
+| `scripts/disk-watch.mjs` | 空きの見張り。空きを1回測り、ラインを切った・戻ったら知らせを残す |
+| `config.example.json` | 空きの見張りのラインの例 |

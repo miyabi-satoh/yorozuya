@@ -2,6 +2,8 @@
 
 **ここに載っている種類だけを消せる。** 載っていないものは消さない。足すときは、失うものを確かめてから行を足す。
 
+「失うもの」に **（聞いてから）** の印のある行は、取り直しやビルドの時間より大きいものを失う。空きの見張りで起こされた片付け（[../machine-clean.md](../machine-clean.md)）は、印のある行を消さずに結果に書く。足す行の失うものが取り直しやビルドの時間より大きければ、印を付ける。
+
 パスは macOS / Linux の既定。Windows の既定は末尾の表。場所が違えば「場所の引き方」のコマンドで引く。コマンドの書式はバージョンで変わるので、実行前に `--help` で確かめる。
 
 ## パッケージマネージャーのキャッシュ
@@ -17,15 +19,15 @@
 | pip | `pip cache dir` | `pip cache purge` | 同上 |
 | uv | `uv cache dir` | `uv cache clean`（動いている uv の終了を待たされたら、この行は飛ばして失敗にまとめる） | 同上 |
 | Go ビルドキャッシュ | `go env GOCACHE` | `go clean -cache` | 次のビルド時間 |
-| Go モジュール | `go env GOMODCACHE` | `go clean -modcache` | 再ダウンロード。その間オフラインでビルドできない |
-| Cargo レジストリ | `~/.cargo/registry` の `cache/` と `src/` | 削除 | 同上 |
-| Homebrew | `brew --cache` | `brew cleanup --prune=all`（先に `brew cleanup -n` で一覧を見せる） | ダウンロード済みのファイル、**インストール済みの古いバージョン**、使われていないと判断された依存フォーミュラ（autoremove） |
+| Go モジュール | `go env GOMODCACHE` | `go clean -modcache` | **（聞いてから）** 再ダウンロード。その間オフラインでビルドできない |
+| Cargo レジストリ | `~/.cargo/registry` の `cache/` と `src/` | 削除 | **（聞いてから）** 同上 |
+| Homebrew | `brew --cache` | `brew cleanup --prune=all`（先に `brew cleanup -n` で一覧を見せる） | **（聞いてから）** ダウンロード済みのファイル、**インストール済みの古いバージョン**、使われていないと判断された依存フォーミュラ（autoremove） |
 
 ## ツール
 
 | もの | 場所の引き方 | 消し方 | 失うもの |
 | --- | --- | --- | --- |
-| mise の使われていない版 | `mise prune --dry-run` | `mise prune` | 記録に残っていないプロジェクトが使う版と、**その版に入れたグローバルパッケージ**（`npm i -g` など）。そのプロジェクトで再インストールが要る |
+| mise の使われていない版 | `mise prune --dry-run` | `mise prune` | **（聞いてから）** 記録に残っていないプロジェクトが使う版と、**その版に入れたグローバルパッケージ**（`npm i -g` など）。そのプロジェクトで再インストールが要る |
 | Rust の古いツールチェーン（default、`rust-toolchain.toml` / `rust-toolchain` で使われているもの、`rustup override list` に出るものを除く） | `rustup toolchain list` | `rustup toolchain uninstall <name>` | 後でそのバージョンが要ったときの再ダウンロード |
 | Playwright のブラウザー（稼働中のプロジェクトが使っていないとき） | macOS `~/Library/Caches/ms-playwright`、Linux `~/.cache/ms-playwright` | 中の `chromium*` `firefox-*` `webkit-*` `ffmpeg-*` を削除。`mcp-*` は Playwright MCP のログイン状態なので残す | E2E テスト前の再ダウンロード |
 | Puppeteer のブラウザー | `~/.cache/puppeteer` | 削除 | 同上 |
@@ -33,8 +35,8 @@
 | Electron | macOS `~/Library/Caches/electron`、Linux `~/.cache/electron` | 削除 | 再ダウンロード |
 | Xcode DerivedData | `~/Library/Developer/Xcode/DerivedData` | 削除 | 次のビルド時間 |
 | 使えないシミュレーター | `xcrun simctl list` | `xcrun simctl delete unavailable` | 無し |
-| シミュレーターの中身（起動していないもの） | `xcrun simctl list devices`。大きさは `~/Library/Developer/CoreSimulator/Devices/<UDID>` | `xcrun simctl erase <UDID>` | そのシミュレーターに入れたアプリ・データ・設定。シミュレーター自体は残る |
-| iOS DeviceSupport の版ごとのフォルダー | `~/Library/Developer/Xcode/iOS DeviceSupport` の中のフォルダー（親のフォルダーは消さない） | 削除 | その版の実機を次につないだときの取り直し（数GB・数分）。取り直すまでは、その版の実機のクラッシュログをシンボル化できない |
+| シミュレーターの中身（起動していないもの） | `xcrun simctl list devices`。大きさは `~/Library/Developer/CoreSimulator/Devices/<UDID>` | `xcrun simctl erase <UDID>` | **（聞いてから）** そのシミュレーターに入れたアプリ・データ・設定。シミュレーター自体は残る |
+| iOS DeviceSupport の版ごとのフォルダー | `~/Library/Developer/Xcode/iOS DeviceSupport` の中のフォルダー（親のフォルダーは消さない） | 削除 | **（聞いてから）** その版の実機を次につないだときの取り直し（数GB・数分）。取り直すまでは、その版の実機のクラッシュログをシンボル化できない |
 
 ## ビルド成果物
 
@@ -42,25 +44,25 @@
 
 | もの | 探し方 | 消し方 | 失うもの |
 | --- | --- | --- | --- |
-| Rust `target/` | `find <dir> -type d -name target -prune`（隣に `Cargo.toml` があるもの） | `cargo clean` | 次のビルド時間 |
+| Rust `target/` | `find <dir> -type d -name target -prune`（隣に `Cargo.toml` があるもの） | `cargo clean` | **（聞いてから）** 依存から作り直す、次のビルド時間（片付けの中では、下の2行と `self-clean.md` の段を踏む消し方を使う） |
 | Rust `target/<profile>/incremental/` | `target/` の中 | 削除 | ワークスペースのクレートの次のビルド時間（依存は作り直さない） |
 | Rust `target/` の中の `debug` 以外のプロファイル・ターゲット | `target/` 直下のフォルダー | `cargo clean --release`、`cargo clean --profile <名前>`（`dev` は `debug/`）、`cargo clean --target <三つ組>` | そのプロファイル・ターゲットの次のビルド時間。動いているバイナリがあれば、その再起動 |
-| `node_modules/` | `find <dir> -type d -name node_modules -prune`（隣に lockfile があるもの） | 削除 | 次の `install` |
+| `node_modules/` | `find <dir> -type d -name node_modules -prune`（隣に lockfile があるもの） | 削除 | **（聞いてから）** 次の `install`（版を上げても溜まらず、元の大きさに戻るだけ） |
 | `.next/` `.nuxt/` `.svelte-kit/` `.turbo/` | 同上 | 削除 | 次のビルド時間 |
 
 ## Docker
 
 | もの | 場所の引き方 | 消し方 | 失うもの |
 | --- | --- | --- | --- |
-| ビルドキャッシュ | `docker system df` | 一覧を見せてから `docker builder prune -f` | 次のビルド時間。Docker Desktop ではディスクのファイル（`Docker.raw`・`docker_data.vhdx`）が縮まず、空きが増えないことがある |
-| 宙に浮いたイメージ（タグの無いもの） | `docker images -f dangling=true` | 一覧を見せてから `docker image prune -f` | 無し |
+| ビルドキャッシュ | `docker system df` | 一覧を見せてから `docker builder prune -f` | **（聞いてから）** 次のビルド時間。Docker Desktop ではディスクのファイル（`Docker.raw`・`docker_data.vhdx`）が縮まず、空きが増えないことがある |
+| 宙に浮いたイメージ（タグの無いもの） | `docker images -f dangling=true` | 一覧を見せてから `docker image prune -f` | **（聞いてから）** 無し（一覧をユーザーが見てから消す） |
 
 ## OS
 
 | もの | 場所の引き方 | 消し方 | 失うもの |
 | --- | --- | --- | --- |
-| ゴミ箱 | macOS `~/.Trash`、Linux `~/.local/share/Trash`、Windows `C:\$Recycle.Bin` | ユーザーに空にしてもらう | 中身を戻せなくなる |
-| 一時ファイル（Windows） | `%TEMP%` の中で、更新が1日以上前のファイル（Claude Code の一時フォルダーは除く。自分の scratchpad のパスから割り出す） | 削除（消せないものは飛ばす） | 動いているアプリやセッションの一時ファイル。更新日時では使用中か分からず、ロックされていなければ消える |
+| ゴミ箱 | macOS `~/.Trash`、Linux `~/.local/share/Trash`、Windows `C:\$Recycle.Bin` | ユーザーに空にしてもらう | **（聞いてから）** 中身を戻せなくなる |
+| 一時ファイル（Windows） | `%TEMP%` の中で、更新が1日以上前のファイル（Claude Code の一時フォルダーは除く。自分の scratchpad のパスから割り出す） | 削除（消せないものは飛ばす） | **（聞いてから）** 動いているアプリやセッションの一時ファイル。更新日時では使用中か分からず、ロックされていなければ消える |
 
 ## Windows の既定の場所
 

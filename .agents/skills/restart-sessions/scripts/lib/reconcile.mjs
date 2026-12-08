@@ -91,3 +91,16 @@ export function judgeChildren({ children, liveTerminals, connected, unsure = [] 
   const live = new Map(liveTerminals.map((t) => [key(t.machine, t.terminal), t]));
   return children.map((row) => ({ row, state: rowState(row, live, connected, unsureKeys) }));
 }
+
+// 知らせを出したマシンを、hub が片付けのセッションを起こすときに使う形で書く。ほかのマシンは launch.mjs の --on に渡す hc の名前を添える。
+// map は fleet.mjs の machineMap()。名前を引けないマシンは、マシンの名前だけにする。
+export function noticeOn(notice, map) {
+  if (notice.machine === map.local) return null;
+  return map.byHost.get(notice.machine) ?? null;
+}
+
+export function noticeLine(notice, map, when) {
+  const on = noticeOn(notice, map);
+  const label = notice.machine === map.local ? `${notice.machine}（このマシン）` : on ? `${notice.machine}（--on ${on}）` : notice.machine;
+  return `- ${label}: [${notice.kind}] ${notice.text}（${when(notice.at)}）`;
+}
