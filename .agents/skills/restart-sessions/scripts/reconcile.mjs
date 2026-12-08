@@ -87,12 +87,17 @@ const { rows, notices = [] } = call('snapshot', {});
 // hub の行（呼び出し元）。hub が親の子の結果は SendMessage で hub に届いているので、伝え直さない。
 const mine = me ? rows.find((row) => row.machine === me.machine && row.terminal === me.terminal && !row.ended_at && !row.vanished_at && !row.stopped_at) : null;
 const { report, apply } = judge({ rows, liveTerminals: fleet.terminals, unsure: fleet.unsure, connected: map.connected, hubId: mine?.id ?? null });
-call('apply', peek ? { ...apply, seen: [], noticesSeen: [] } : { ...apply, noticesSeen: notices.map((notice) => notice.id) });
+call('apply', peek ? { ...apply, seen: [] } : apply);
+// 知らせは出してから既読にする。出す前に落ちると、片付けのきっかけ（disk-low）を失うため。既読にできずに次も出るほうが害が小さい。
+const markNotices = () => {
+  if (!peek && notices.length) call('apply', { noticesSeen: notices.map((notice) => notice.id) });
+};
 
 if (json) {
   const plain = Object.fromEntries(Object.entries(report).map(([k, list]) => [k, list.map(({ row, state, parent }) => ({ ...row, state, parent: parent?.id ?? null }))]));
   plain.notices = notices.map((notice) => ({ ...notice, on: noticeOn(notice, map) }));
   process.stdout.write(`${JSON.stringify(plain)}\n`);
+  markNotices();
   process.exit(0);
 }
 
@@ -105,3 +110,4 @@ const sections = [
 const noticeLines = notices.length ? ['## マシンの知らせ', ...notices.map((notice) => noticeLine(notice, map, when))] : [];
 const lines = [...noticeLines, ...sections.filter(([, list]) => list.length).flatMap(([head, list, line]) => [`## ${head}`, ...list.map(line)])];
 process.stdout.write(lines.length ? `${lines.join('\n')}\n` : '変わりなし\n');
+markNotices();
