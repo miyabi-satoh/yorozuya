@@ -132,6 +132,11 @@ test('鍵は1つだけ取れ、外せば次が取れる。古い鍵は外して�
     const old = new Date(Date.now() - 10 * 60_000);
     fs.utimesSync(`${file}.lock`, old, old);
     assert.equal(withLock(file, (held) => held, { waitMs: 1000 }), true);
+    // 持ち主が生きていれば、古くても外さない。
+    fs.writeFileSync(`${file}.lock`, String(process.pid));
+    fs.utimesSync(`${file}.lock`, old, old);
+    assert.equal(withLock(file, (held) => held, { waitMs: 300 }), false);
+    fs.rmSync(`${file}.lock`);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
