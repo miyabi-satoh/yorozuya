@@ -2,22 +2,26 @@
 // 仕事を終えた呼び出し元自身のセッションが、記録を残して自分の hc の端末を閉じる。
 // usage: exit-self.mjs [--allow-background] <要約（最終報告の1行）>
 //
-// 終えてよい条件（終わらないとき）は exit-self.md。ここで確かめるのは機械的に分かること（hc の claude の端末か・hub でないか・モードラインに処理が出ていないか・会話ログの最後の SendMessage が届いたか）だけ。
-// 要約は ~/.claude/session-exits.log に1行で残す。相談役（hub）は、SendMessage で届かなかった結果と閉じられなかった終了を、これを読んで拾う。
+// 終えてよい条件（終わらないとき）は exit-self.md。ここで確かめるのは機械的に分かること（hc の claude の端末か・hub でないか・モードラインに処理が出ていないか・
+// 動いている子がいないか・会話ログの最後の SendMessage が届いたか）だけ。
+// 要約はセッションの一覧（lib/registry.mjs）に最終報告として残す。相談役（hub）は、ユーザーが起動したセッションの結果と、届かなかった結果と、
+// 閉じられなかった終了を、突き合わせ（reconcile.mjs）でここから拾う。
 // /exit は送らない（終了の確認画面が出ることがある）。切り離したプロセスが 2 秒後に hc kill と hc rm をする。セッションIDは resume できる。
 // 終了コード: 0 は閉じる手配を済ませた（この後は何も出力しない）。1 は SKIP（何も変えていない。理由を報告して続ける）。
 
-import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import path from 'node:path';
 
 import { loadConfig } from './lib/config.mjs';
 import { reporter } from './lib/cli.mjs';
-import { closeSelfDetached, exitLogLine, isHubCwd, parseExitArgs, sendMessageProblem } from './lib/exit.mjs';
+import { closeSelfDetached, isHubCwd, parseExitArgs, sendMessageProblem } from './lib/exit.mjs';
+import { liveClaudeTerminals, machineMap } from './lib/fleet.mjs';
+import { judgeChildren } from './lib/reconcile.mjs';
+import { callRegistry, localHost } from './lib/registry-client.mjs';
 import { backgroundWorkHint, cwdOf, hcError, isClaude, selfId, sessionOf, terminalInfo } from './lib/hc.mjs';
 import { transcriptsOf } from './lib/transcript.mjs';
 
-const { skip } = reporter('exit-self');
+const { log, skip } = reporter('exit-self');
 
 const args = parseExitArgs(process.argv.slice(2));
 if (!args) skip('usage: exit-self.mjs [--allow-background] <要約（最終報告の1行）>。要約は必須');
@@ -57,24 +61,42 @@ const transcriptLines = (() => {
 const problem = transcriptLines && sendMessageProblem(transcriptLines, args.summary);
 if (problem) skip(problem);
 
-const logPath = path.join(homedir(), '.claude', 'session-exits.log');
-const line = exitLogLine({ name, cwd, sid, summary: args.summary });
-try {
-  mkdirSync(path.dirname(logPath), { recursive: true });
-  appendFileSync(logPath, line);
-} catch (error) {
-  skip(`終了の記録を ${logPath} に書けない（${error.message}）。記録が残らないので終わらない`);
+const me = { sid, machine: localHost(), terminal: self, name, cwd };
+
+// 動いている子が残っていれば終わらない。子の結果を受けてから親へ返すため（exit-self.md「子に頼んだあと」）。
+// 一覧のマシンに届かないなど、確かめられないときは止めずに進む（一覧のマシンが止まっている間も終われるように）。
+const kids = callRegistry('children', me);
+for (const note of kids.notes ?? []) log(note);
+if (kids.result?.children?.length) {
+  const map = machineMap();
+  const fleet = map ? liveClaudeTerminals(map) : null;
+  if (!map || !fleet) log(`子が生きているかを確かめられない（${hcError()}）。確かめずに進む`);
+  else {
+    // 中身を読めなかった子の端末（unsure）も、生きているものとして止まる側に倒す。
+    const unsure = new Set(fleet.unsure.map((t) => `${t.machine}\t${t.terminal}`));
+    const running = judgeChildren({ children: kids.result.children, liveTerminals: fleet.terminals, unsure: fleet.unsure, connected: map.connected }).filter(
+      ({ row, state }) => state.terminal || (!row.ended_at && !row.stopped_at && unsure.has(`${row.machine}\t${row.terminal}`)),
+    );
+    if (running.length) {
+      const names = running.map(({ row, state }) => `${state.terminal?.title || state.terminal?.address || `${row.machine}/${row.terminal}`}${row.title ? `「${row.title}」` : ''}`).join('・');
+      skip(`子のセッションが動いている（${names}）。結果を受けるか、stop-session.mjs で止めてから呼び直す`);
+    }
+  }
+} else if (kids.error) {
+  log(`子がいるかを確かめられない（${kids.error}）。確かめずに進む`);
 }
 
-const failure = { path: logPath, line: exitLogLine({ name, cwd, sid, summary: `CLOSE FAILED: 端末 ${self} が閉じたことを確かめられなかった（前の行の終了は済んでいないかもしれない）` }) };
+const recorded = callRegistry('exit', { ...me, summary: args.summary });
+for (const note of recorded.notes ?? []) log(note);
+if (recorded.error) skip(`最終報告を一覧に記録できない（${recorded.error}）。記録が残らないので終わらない`);
+if (recorded.disabled) log('config.local.json に registry が無いので、最終報告を一覧に記録していない');
+if (recorded.queued) log(`一覧のマシンに届かないので、最終報告を手元に溜めた（${recorded.reason}）`);
+
+const failure = recorded.disabled ? undefined : { moduleUrl: new URL('./lib/registry-client.mjs', import.meta.url).href, args: me };
 const pid = closeSelfDetached(self, new URL('./lib/hc.mjs', import.meta.url).href, { failure });
 if (!pid) {
-  let note = '記録には CLOSE FAILED を追記した';
-  try {
-    appendFileSync(logPath, failure.line);
-  } catch (error) {
-    note = `記録への CLOSE FAILED の追記も失敗した（${error.message}）。${logPath} の最後の行は終わったと読めるので、手で直す`;
-  }
+  const noted = recorded.disabled ? null : callRegistry('close-failed', me);
+  const note = !noted ? '' : noted.error ? `一覧への CLOSE FAILED の記録も失敗した（${noted.error}）。一覧では終わったと読めるので、手で直す` : '一覧には閉じられなかったと記録した';
   skip(`端末を閉じるプロセスを起動できない。端末は閉じていない（${note}）。終わらずに続ける`);
 }
 process.stdout.write(`OK\t${self}\t${info.name ?? ''}\tresume:${sid}\n`);

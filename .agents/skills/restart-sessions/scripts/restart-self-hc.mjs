@@ -35,6 +35,7 @@ import {
   waitForStart,
 } from './lib/hc.mjs';
 import { paceNote } from './lib/pace.mjs';
+import { moveRow } from './lib/fleet.mjs';
 import { attachGuide, selfRestartRequest, selfRestartSteps } from './lib/prompts.mjs';
 
 const { on: allowBackground, rest } = takeFlag(process.argv.slice(2), '--allow-background');
@@ -45,6 +46,7 @@ if (!handoff) {
 }
 
 const { log, skip, fail } = reporter('restart-self');
+const noteMove = (message) => message && log(message);
 
 // --- 何かを変える前に、確かめられることは全部ここで確かめる ---
 
@@ -115,6 +117,8 @@ const started = waitForStart(created);
 if (started.result === 'exited') {
   fail(`新しい端末 ${created} の claude がすぐに終わった（終了コード ${started.info?.exit_code ?? '不明'}）。'hc read ${created}' で理由を見て、'hc rm ${created}' で外してから呼び直す。旧セッションはそのまま`);
 }
+// 一覧の行を新しい端末へ移す（親子のつながりと作業の題を、立て直した後のセッションへ引き継ぐ）。記録できなくても立て直しは進める。
+noteMove(moveRow({ from: self, to: created, sid, name }));
 if (started.result === 'blocked') {
   fail(
     `新しい端末 ${created} がダイアログで止まっている。端末で答えれば資料を読み始め、読み終えたら旧の端末を閉じる。呼び直さない（端末が増える）。` +
