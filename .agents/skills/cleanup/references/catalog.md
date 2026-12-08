@@ -54,8 +54,8 @@
 
 | もの | 場所の引き方 | 消し方 | 失うもの |
 | --- | --- | --- | --- |
-| ビルドキャッシュ | `docker system df` | 一覧を見せてから `docker builder prune -f` | 次のビルド時間。Docker Desktop ではディスクのファイル（`Docker.raw`・`docker_data.vhdx`）が縮まず、空きが増えないことがある |
-| 宙に浮いたイメージ（タグの無いもの） | `docker images -f dangling=true` | 一覧を見せてから `docker image prune -f` | 無し |
+| ビルドキャッシュ | `docker system df` | 一覧を見せてから `docker builder prune -f` | **（聞いてから）** 次のビルド時間。Docker Desktop ではディスクのファイル（`Docker.raw`・`docker_data.vhdx`）が縮まず、空きが増えないことがある |
+| 宙に浮いたイメージ（タグの無いもの） | `docker images -f dangling=true` | 一覧を見せてから `docker image prune -f` | **（聞いてから）** 無し（一覧をユーザーが見てから消す） |
 
 ## OS
 
