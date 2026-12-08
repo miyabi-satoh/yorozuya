@@ -10,7 +10,6 @@ import { test } from 'node:test';
 import {
   claudeBinOf,
   claudeFlagsOf,
-  claudeTerminalsFrom,
   cwdOf,
   draftAfterProbe,
   draftFromHcScreen,
@@ -118,15 +117,6 @@ test('入力欄は色の無い画面から読む。案内（Try "…"）だけ�
   assert.equal(draftFromHcScreen(screen('書きかけ')), '書きかけ');
   assert.equal(draftFromHcScreen('枠の無い画面'), null);
   assert.equal(draftFromHcScreen(null), null);
-});
-
-test('見張りの一覧は claude の端末だけ。名前が無ければ address を見出しにする', () => {
-  const shell = claudeInfo({ address: 't4', foreground: { pid: 5, name: 'bash', argv: ['bash'], cwd: '/w' } });
-  const unnamed = claudeInfo({ address: 't5', name: null, title: '' });
-  assert.deepEqual(claudeTerminalsFrom([claudeInfo(), shell, unnamed, null], agents), [
-    { id: 't3', name: 'knowledge-4b', label: 'knowledge-4b', sid: SID, cwd: '/Users/me/Projects/knowledge', status: 'idle' },
-    { id: 't5', name: '', label: 't5', sid: SID, cwd: '/Users/me/Projects/knowledge', status: 'idle' },
-  ]);
 });
 
 test('ほかのマシンの端末（machine/t7）は、このマシンの端末に数えない', () => {
@@ -355,12 +345,12 @@ test('中身の要らない keys は出力が空でも成功、中身の要る r
 test('道具は HC_TERMINAL_ID を一番先に見る（hc の端末は core を起動した環境の HERDR_ENV=1 を引き継ぐ）', () => {
   const mux = new URL('./mux.mjs', import.meta.url).href;
   const which = (env) =>
-    spawnSync(process.execPath, ['--input-type=module', '-e', `import { backend, label } from ${JSON.stringify(mux)}; console.log(String(backend()), label());`], {
+    spawnSync(process.execPath, ['--input-type=module', '-e', `import { backend } from ${JSON.stringify(mux)}; console.log(String(backend()));`], {
       encoding: 'utf8',
       env: { PATH: process.env.PATH, ...env },
     }).stdout.trim();
-  assert.equal(which({ HC_TERMINAL_ID: 't3', HERDR_ENV: '1', HERDR_PANE_ID: 'w1:p284' }), 'hc hc');
-  assert.equal(which({ HC_TERMINAL_ID: '', HERDR_ENV: '1' }), 'herdr Herdr');
+  assert.equal(which({ HC_TERMINAL_ID: 't3', HERDR_ENV: '1', HERDR_PANE_ID: 'w1:p284' }), 'hc');
+  assert.equal(which({ HC_TERMINAL_ID: '', HERDR_ENV: '1' }), 'herdr');
 });
 
 test('起動の --model・--effort だけを前景の argv から拾う（空白区切りと = の両方）', () => {

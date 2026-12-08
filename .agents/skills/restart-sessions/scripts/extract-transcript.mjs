@@ -45,7 +45,7 @@ const jsonlPath = matches[0];
 // 誰の発言かを決める。null は落とす。user の行は origin.kind で見分ける（2.1.2xx の JSONL で実測）。
 // - human: ユーザーの入力
 // - peer・coordinator: 他のセッションやサブエージェントからのメッセージ
-// - task-notification: バックグラウンドの処理の知らせ（見張りの OVER など）
+// - task-notification: バックグラウンドの処理の知らせ（Monitor の出力など）
 // - 無し: tool_result（text を持たない）、skill の本文（isMeta）、/model などのローカルコマンドの記録。
 //   skill の本文は大きく、ユーザーの発言として渡すと新セッションが手順をやり直しかねないので落とす。
 function speaker(record) {
@@ -125,8 +125,8 @@ for (const entry of entries) {
 
 // 2. 「Monitor が何事もなく期限切れになった」通知＋その定型の張り直し返信の組。
 //    通知は「変化なし」しか言っておらず、返信も張り直した事実だけなので、両方削っても
-//    「何が話されたか」は減らない。OVER・IDLE・WARN など中身のある通知は対象外
-//    （<event> に "OVER"/"IDLE"/"WARN" を含む行があれば残す）。
+//    「何が話されたか」は減らない。以前の見張りの OVER・IDLE・WARN のように中身のある通知は対象外
+//    （<event> に "OVER"/"IDLE"/"WARN" を含む行があれば残す。古い会話ログにはまだ出てくる）。
 const isEmptyMonitorExpiry = (text) => {
   const eventMatch = text.match(/<event>([\s\S]*?)<\/event>/);
   if (!eventMatch) return false;
@@ -177,7 +177,7 @@ const LABELS = {
 // 前の資料をつなぐ。再起動や /clear の後のセッションは、最初の発言で前の資料を `@<パス>` で読んでいる。
 // `@` の添付はツールの実行結果の扱いで上の抜き出しから外れるので、そのままでは前の経緯が次の資料に入らない。
 // 前の資料もそのまた前をつないでいるので、つなぐたびに膨らむ。PREV_LIMIT 文字に収める。
-// 資料が大きいと、読ませただけで新セッションの使用率が上がり、次の OVER・IDLE までが短くなる（2026-09-30 に 224KB まで育った）。
+// 資料が大きいと、読ませただけで新セッションのコンテキストが埋まり、次の圧縮や立て直しまでが短くなる（2026-09-30 に 224KB まで育った）。
 const PREV_LIMIT = 20000;
 // 前の資料そのものの節（状態メモ＋そのセッションの会話ログ）が上限を超えたときに、頭から残す分。状態メモを落とさないため。
 const PREV_HEAD = 3000;
