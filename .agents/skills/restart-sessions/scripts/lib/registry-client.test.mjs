@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { callRegistry, registryConfig } from './registry-client.mjs';
+import { callRegistry, registryConfig, withLock } from './registry-client.mjs';
 import { openRegistry } from './registry.mjs';
 
 function tmp() {
@@ -114,6 +114,24 @@ test('openRegistry はフォルダーを作る', () => {
     const db = openRegistry(path.join(dir, 'a', 'b', 'r.sqlite'));
     db.close();
     assert.ok(fs.existsSync(path.join(dir, 'a', 'b', 'r.sqlite')));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('鍵は1つだけ取れ、外せば次が取れる。古い鍵は外して取る', () => {
+  const dir = tmp();
+  try {
+    const file = path.join(dir, 'spool.jsonl');
+    withLock(file, (held) => {
+      assert.equal(held, true);
+      assert.equal(withLock(file, (inner) => inner, { waitMs: 300 }), false);
+    });
+    assert.equal(withLock(file, (held) => held), true);
+    fs.writeFileSync(`${file}.lock`, '');
+    const old = new Date(Date.now() - 10 * 60_000);
+    fs.utimesSync(`${file}.lock`, old, old);
+    assert.equal(withLock(file, (held) => held, { waitMs: 1000 }), true);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

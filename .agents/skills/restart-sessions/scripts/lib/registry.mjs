@@ -117,14 +117,12 @@ export function ensureRow(db, who) {
   const row = findRow(db, who);
   const elsewhere = row && who.machine && who.terminal && (row.machine !== who.machine || row.terminal !== who.terminal);
   if (row && isOpenRow(row)) {
-    if (who.sid) syncSid(db, row.id, who.sid);
+    // 別の端末で見つかった行（立て直しの間、旧の端末がまだ生きている）は、そちらのセッションIDに戻さない。
+    if (who.sid && !elsewhere) syncSid(db, row.id, who.sid);
     return getRow(db, row.id);
   }
   if (row && row.vanished_at && !row.ended_at && !row.stopped_at) {
-    if (who.machine && who.terminal) {
-      db.prepare('UPDATE sessions SET machine = ?, terminal = ?, vanished_at = NULL WHERE id = ?').run(who.machine, who.terminal, row.id);
-    }
-    if (who.sid) syncSid(db, row.id, who.sid);
+    reopen(db, row.id, who);
     return getRow(db, row.id);
   }
   if (row && !elsewhere) return row;
@@ -132,6 +130,13 @@ export function ensureRow(db, who) {
 }
 
 export const isOpenRow = (row) => !row.ended_at && !row.vanished_at && !row.stopped_at;
+
+// 消えたと記録した行を、生きている端末で開き直す。伝えた印も外し、後でまた消えたときに伝わるようにする。
+export function reopen(db, id, { machine, terminal, sid } = {}) {
+  if (machine && terminal) db.prepare('UPDATE sessions SET machine = ?, terminal = ? WHERE id = ?').run(machine, terminal, id);
+  db.prepare('UPDATE sessions SET vanished_at = NULL, seen_at = NULL WHERE id = ?').run(id);
+  if (sid) syncSid(db, id, sid);
+}
 
 // 今のセッションIDを揃える。変わっていれば、前のものを past_sids に残す。
 export function syncSid(db, id, sid) {
@@ -143,10 +148,18 @@ export function syncSid(db, id, sid) {
 }
 
 // 立て直し（restart）で、行が新しい端末へ移った。セッションIDは、新しい端末のものが分かったときに syncSid で揃える。
+// 立て直しの間（旧の端末が閉じて、新しい端末が動き出すまで）に突き合わせが走ると、行は「消えた」と記録されうる。
+// そうなった行も移し、消えた印を外して開き直す（終わった・止めた行は移さない）。
 export function move(db, { from, to }) {
-  const row = findRow(db, from);
-  if (!row) return null;
+  const live = (row) => row && !row.ended_at && !row.stopped_at;
+  let row = null;
+  if (from.machine && from.terminal) {
+    row = parseRow(db.prepare('SELECT * FROM sessions WHERE machine = ? AND terminal = ? AND ended_at IS NULL AND stopped_at IS NULL ORDER BY id DESC LIMIT 1').get(from.machine, from.terminal));
+  }
+  if (!row && from.sid) row = findRow(db, { sid: from.sid });
+  if (!live(row)) return null;
   db.prepare('UPDATE sessions SET machine = ?, terminal = ?, name = ? WHERE id = ?').run(to.machine, to.terminal, text(to.name || row.name), row.id);
+  if (row.vanished_at) reopen(db, row.id, {});
   if (to.sid) syncSid(db, row.id, to.sid);
   return row.id;
 }
@@ -161,7 +174,7 @@ export function recordCloseFailed(db, id) {
 }
 
 export function recordVanished(db, id) {
-  db.prepare(`UPDATE sessions SET vanished_at = ? WHERE id = ? AND ${OPEN}`).run(now(), id);
+  db.prepare(`UPDATE sessions SET vanished_at = ?, seen_at = NULL WHERE id = ? AND ${OPEN}`).run(now(), id);
 }
 
 export function recordStop(db, id, by = null) {
@@ -207,6 +220,14 @@ export const OPS = {
     const child = who(args);
     if (!child.machine || !child.terminal) throw new Error('register には machine と terminal が要る');
     const parent = args.parent && (args.parent.terminal || args.parent.sid) ? ensureRow(db, who(args.parent)) : null;
+    // 起動から記録までの間に、突き合わせが親をユーザーとして足していたり、子の最終報告が先に届いていたりすれば、その行に親と題を入れる（行を二重にしない）。
+    const found = findRow(db, child);
+    const same = found && found.machine === child.machine && found.terminal === child.terminal;
+    if (same) {
+      db.prepare('UPDATE sessions SET parent = ?, title = ?, name = ?, cwd = ? WHERE id = ?').run(parent?.id ?? null, text(args.title), child.name || found.name, child.cwd || found.cwd, found.id);
+      if (child.sid) syncSid(db, found.id, child.sid);
+      return { id: found.id, parent: parent?.id ?? null };
+    }
     const id = add(db, { ...child, title: text(args.title), parent: parent?.id ?? null });
     return { id, parent: parent?.id ?? null };
   },
@@ -244,9 +265,10 @@ export const OPS = {
   snapshot(db) {
     return { rows: snapshot(db) };
   },
-  // 突き合わせの結果を書く。ensure は一覧に無い生きたセッション（親はユーザー）、sids は今のセッションIDの揃え、vanished は消えた行、seen は伝えた行。
+  // 突き合わせの結果を書く。ensure は一覧に無い生きたセッション（親はユーザー）、reopen は消えたと記録した後に端末が見えた行、sids は今のセッションIDの揃え、vanished は消えた行、seen は伝えた行。
   apply(db, args) {
     const ensured = (args.ensure ?? []).map((item) => ensureRow(db, who(item)).id);
+    for (const item of args.reopen ?? []) reopen(db, item.id, who(item));
     for (const { id, sid } of args.sids ?? []) syncSid(db, id, sid);
     for (const id of args.vanished ?? []) recordVanished(db, id);
     markSeen(db, args.seen ?? []);

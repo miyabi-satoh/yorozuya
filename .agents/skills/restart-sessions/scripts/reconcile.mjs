@@ -38,8 +38,8 @@ const call = (op, args) => {
 
 const map = machineMap();
 if (!map) skip(`hc machine ls を読めない（${hcError()}）`);
-const liveTerminals = liveClaudeTerminals(map);
-if (!liveTerminals) skip(`hc の端末の一覧を読めない（${hcError()}）`);
+const fleet = liveClaudeTerminals(map);
+if (!fleet) skip(`hc の端末の一覧を読めない（${hcError()}）`);
 const me = selfWho(map);
 
 const when = (iso) => (iso ? new Date(iso).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', hour12: false }) : '');
@@ -57,7 +57,7 @@ if (childrenMode) {
     process.stdout.write(json ? '[]\n' : '子はいない（自分が一覧に無い）\n');
     process.exit(0);
   }
-  const judged = judgeChildren({ children, liveTerminals, connected: map.connected });
+  const judged = judgeChildren({ children, liveTerminals: fleet.terminals, unsure: fleet.unsure, connected: map.connected });
   if (json) {
     process.stdout.write(`${JSON.stringify(judged.map(({ row, state }) => ({ ...row, state })))}\n`);
     process.exit(0);
@@ -85,7 +85,7 @@ if (!peek && !(me && isHubCwd(me.cwd, homedir(), config.hubCwd))) skip('伝え�
 const { rows } = call('snapshot', {});
 // hub の行（呼び出し元）。hub が親の子の結果は SendMessage で hub に届いているので、伝え直さない。
 const mine = me ? rows.find((row) => row.machine === me.machine && row.terminal === me.terminal && !row.ended_at && !row.vanished_at && !row.stopped_at) : null;
-const { report, apply } = judge({ rows, liveTerminals, connected: map.connected, hubId: mine?.id ?? null });
+const { report, apply } = judge({ rows, liveTerminals: fleet.terminals, unsure: fleet.unsure, connected: map.connected, hubId: mine?.id ?? null });
 call('apply', peek ? { ...apply, seen: [] } : apply);
 
 if (json) {

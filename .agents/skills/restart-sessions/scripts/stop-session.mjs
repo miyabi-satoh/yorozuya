@@ -24,8 +24,9 @@ if (!target || rest.length > 1) skip('usage: stop-session.mjs [--force] <端末�
 
 const map = machineMap();
 if (!map) skip(`hc machine ls を読めない（${hcError()}）`);
-const live = liveClaudeTerminals(map);
-if (!live) skip(`hc の端末の一覧を読めない（${hcError()}）`);
+const fleet = liveClaudeTerminals(map);
+if (!fleet) skip(`hc の端末の一覧を読めない（${hcError()}）`);
+const live = fleet.terminals;
 const found = live.filter((t) => t.address === target || t.name === target || t.sid === target || t.title === target);
 if (found.length > 1) skip(`${target} に当たる端末が複数ある（${found.map((t) => t.address).join('・')}）。address で指す`);
 let terminal = found[0];

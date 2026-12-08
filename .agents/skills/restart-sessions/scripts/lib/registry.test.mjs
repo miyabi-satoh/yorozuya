@@ -155,3 +155,49 @@ test('知らない操作は投げる', () => {
     assert.throws(() => applyOp(db, 'nope', {}), /知らない操作/);
   });
 });
+
+test('立て直しの間に消えたと記録された行も、move で新しい端末へ移り、消えた印と伝えた印が外れる', () => {
+  withDb((db) => {
+    const { id } = applyOp(db, 'register', { ...mac('t2', 'a'), title: 'x', parent: mac('t1', 'hub') });
+    applyOp(db, 'apply', { vanished: [id], seen: [id] });
+    assert.equal(applyOp(db, 'move', { from: mac('t2', 'a'), to: { ...mac('t9'), name: 'x-2' } }).id, id);
+    const row = getRow(db, id);
+    assert.equal(row.terminal, 't9');
+    assert.equal(row.vanished_at, null);
+    assert.equal(row.seen_at, null);
+    assert.ok(applyOp(db, 'whoami', mac('t9', 'c')).parent);
+  });
+});
+
+test('起動から記録までの間に足された行や先に届いた報告の行があれば、register はその行に親と題を入れる', () => {
+  withDb((db) => {
+    const { ensured } = applyOp(db, 'apply', { ensure: [mac('t2', 'a')] });
+    const { id, parent } = applyOp(db, 'register', { ...mac('t2', 'a'), title: '題', parent: mac('t1', 'hub') });
+    assert.equal(id, ensured[0]);
+    assert.equal(getRow(db, id).parent, parent);
+    assert.equal(getRow(db, id).title, '題');
+    assert.equal(applyOp(db, 'list', {}).rows.filter((row) => row.terminal === 't2').length, 1);
+  });
+});
+
+test('消えたと記録すると伝えた印が外れ、開き直しても外れる', () => {
+  withDb((db) => {
+    const { id } = applyOp(db, 'register', { ...mac('t2', 'a'), title: 'x' });
+    applyOp(db, 'seen', { ids: [id] });
+    applyOp(db, 'apply', { vanished: [id] });
+    assert.equal(getRow(db, id).seen_at, null);
+    applyOp(db, 'seen', { ids: [id] });
+    applyOp(db, 'apply', { reopen: [{ id, ...mac('t2', 'a') }] });
+    assert.equal(getRow(db, id).vanished_at, null);
+    assert.equal(getRow(db, id).seen_at, null);
+  });
+});
+
+test('開いた行が別の端末で見つかったときは、セッションIDを戻さない', () => {
+  withDb((db) => {
+    const { id } = applyOp(db, 'register', { ...mac('t2', 'old'), title: 'x' });
+    applyOp(db, 'move', { from: mac('t2', 'old'), to: mac('t9', 'new') });
+    assert.equal(ensureRow(db, mac('t2', 'old')).id, id);
+    assert.equal(getRow(db, id).sid, 'new');
+  });
+});

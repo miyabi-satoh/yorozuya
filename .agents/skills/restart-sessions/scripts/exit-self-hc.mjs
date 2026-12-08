@@ -69,12 +69,16 @@ const kids = callRegistry('children', me);
 for (const note of kids.notes ?? []) log(note);
 if (kids.result?.children?.length) {
   const map = machineMap();
-  const live = map ? liveClaudeTerminals(map) : null;
-  if (!map || !live) log(`子が生きているかを確かめられない（${hcError()}）。確かめずに進む`);
+  const fleet = map ? liveClaudeTerminals(map) : null;
+  if (!map || !fleet) log(`子が生きているかを確かめられない（${hcError()}）。確かめずに進む`);
   else {
-    const running = judgeChildren({ children: kids.result.children, liveTerminals: live, connected: map.connected }).filter(({ state }) => state.terminal);
+    // 中身を読めなかった子の端末（unsure）も、生きているものとして止まる側に倒す。
+    const unsure = new Set(fleet.unsure.map((t) => `${t.machine}\t${t.terminal}`));
+    const running = judgeChildren({ children: kids.result.children, liveTerminals: fleet.terminals, unsure: fleet.unsure, connected: map.connected }).filter(
+      ({ row, state }) => state.terminal || (!row.ended_at && !row.stopped_at && unsure.has(`${row.machine}\t${row.terminal}`)),
+    );
     if (running.length) {
-      const names = running.map(({ row, state }) => `${state.terminal.title || state.terminal.address}${row.title ? `「${row.title}」` : ''}`).join('・');
+      const names = running.map(({ row, state }) => `${state.terminal?.title || state.terminal?.address || `${row.machine}/${row.terminal}`}${row.title ? `「${row.title}」` : ''}`).join('・');
       skip(`子のセッションが動いている（${names}）。結果を受けるか、stop-session.mjs で止めてから呼び直す`);
     }
   }

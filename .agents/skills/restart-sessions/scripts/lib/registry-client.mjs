@@ -9,12 +9,12 @@
 // - { disabled: true }: config に registry が無い（一覧を使わない環境）。
 // - { error }: 失敗した（読む操作で届かない、設定の誤り、向こうの sessions.mjs が断った）。
 
-import { appendFileSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 import { loadConfig } from './config.mjs';
-import { execStdout, hc, hcError, hcErrorKind } from './hc.mjs';
+import { execStdout, hc, hcError, hcErrorKind, sleep } from './hc.mjs';
 import { applyOp, canonicalHost, openRegistry, SPOOLABLE } from './registry.mjs';
 
 // 一覧のマシンで向こうの sessions.mjs を呼ぶパスの既定（hc exec の作業フォルダーは向こうのホーム）。どのマシンもこの skill を ~/.claude/skills に張っている。
@@ -38,23 +38,24 @@ export const localHost = () => canonicalHost(os.hostname());
 
 export const spoolPath = (home = os.homedir()) => path.join(home, '.claude', 'session-registry-spool.jsonl');
 
-// hc で一覧のマシンの sessions.mjs を呼ぶ。届かないときは { unreachable }、向こうが断ったときは { error }。
+// hc で一覧のマシンの sessions.mjs を呼ぶ。向こうが中身を断った（sessions.mjs が SKIP で終了コード 1）ときだけ { error }、
+// ほかの失敗（届かない・時間切れ・一覧のファイルが混んでいる・node を起動できない）は { unreachable }。
+// 溜めた書き込みは error のものだけを捨てるので、一時の失敗で最終報告を失わないよう、分からない失敗は unreachable に寄せる。
 export function hcTransport(host, cli = REMOTE_CLI) {
   return (op, args) => {
     const machines = hc(['machine', 'ls'])?.machines;
     if (!Array.isArray(machines)) return { unreachable: `hc machine ls を読めない（${hcError()}）` };
     const machine = machines.find((m) => canonicalHost(m?.host) === host);
-    if (!machine) return { error: `一覧のマシン ${host} が hc machine ls に無い` };
+    if (!machine) return { unreachable: `一覧のマシン ${host} が hc machine ls に無い` };
     if (machine.state && machine.state !== 'connected') return { unreachable: `一覧のマシン ${machine.name} は ${machine.state}` };
     const rpc = Buffer.from(JSON.stringify({ op, args }), 'utf8').toString('base64');
     const raw = hc(['exec', '--on', machine.name, 'node', cli, '--rpc', rpc]);
-    if (raw === null) {
-      const kind = hcErrorKind();
-      if (kind === 'unreachable' || kind === 'timeout') return { unreachable: `${machine.name} に届かない（${hcError()}）` };
-      return { error: `${machine.name} の sessions.mjs を呼べない（${hcError()}）` };
-    }
+    if (raw === null) return { unreachable: `${machine.name} の sessions.mjs を呼べない（${hcErrorKind() || 'hc'}: ${hcError()}）` };
     const out = execStdout(raw);
-    if (out === null) return { error: `${machine.name} の sessions.mjs が断った（${hcError()}）` };
+    if (out === null) {
+      if (raw.code === 1) return { error: `${machine.name} の sessions.mjs が断った（${hcError()}）` };
+      return { unreachable: `${machine.name} の sessions.mjs が終わらなかった（${hcError()}）` };
+    }
     try {
       return { result: JSON.parse(out) };
     } catch {
@@ -98,6 +99,42 @@ export function flushSpool({ file, transport, fs = { readFileSync, writeFileSync
   return { sent, dropped, left: rest.length };
 }
 
+// 溜めたファイルを読む・送る・書き直す・足す間は、同じマシンのほかのセッションと入れ替わらないよう、鍵のファイル（O_EXCL で作る）で1つに絞る。
+// 絞らないと、同じ操作を二重に送ったり、書き直しの間に足した行を消したりする。鍵を作ったプロセスが落ちて残った鍵は、古ければ外す。
+// 待っても取れなければ（ほかのセッションが溜めたものを長く送っている）、鍵なしで fn を流す（足した行を失うおそれより、止まり続けるほうを避ける）。
+const LOCK_STALE_MS = 5 * 60_000;
+export function withLock(file, fn, { waitMs = 60_000 } = {}) {
+  const lock = `${file}.lock`;
+  const started = Date.now();
+  let held = false;
+  while (!held) {
+    try {
+      closeSync(openSync(lock, 'wx'));
+      held = true;
+    } catch (error) {
+      if (error.code !== 'EEXIST') break;
+      try {
+        if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) unlinkSync(lock);
+      } catch {
+        // 外した・ほかが外したなら、次の回で作り直す。
+      }
+      if (Date.now() - started > waitMs) break;
+      sleep(0.2);
+    }
+  }
+  try {
+    return fn(held);
+  } finally {
+    if (held) {
+      try {
+        unlinkSync(lock);
+      } catch {
+        // 消えていれば何もしない。
+      }
+    }
+  }
+}
+
 // 一覧への操作を1つ流す。deps はテストで差し替える。
 export function callRegistry(op, args = {}, deps = {}) {
   const config = deps.config !== undefined ? deps.config : registryConfig();
@@ -119,8 +156,13 @@ export function callRegistry(op, args = {}, deps = {}) {
   const transport = deps.transport ?? hcTransport(config.host, config.cli);
   const file = deps.spool ?? spoolPath();
   const append = deps.append ?? appendFileSync;
-  const flushed = flushSpool({ file, transport, fs: deps.fs });
-  const notes = flushed.dropped.map((reason) => `溜めていた操作を送れずに捨てた（${reason}）`);
+  return withLock(file, (held) => remoteCall({ op, args, transport, file, append, fs: deps.fs, held }));
+}
+
+function remoteCall({ op, args, transport, file, append, fs, held }) {
+  const flushed = flushSpool({ file, transport, fs });
+  const lockNote = held ? [] : ['溜めたファイルの鍵を取れなかった（ほかのセッションが送っている）ので、鍵なしで進めた'];
+  const notes = [...lockNote, ...flushed.dropped.map((reason) => `溜めていた操作を向こうが断ったので捨てた（${reason}）`)];
   // 溜めたものが残っているうちは、順が入れ替わらないよう、書く操作も後ろに積む。
   const outcome = flushed.left > 0 ? { unreachable: '先に溜めた操作がまだ届いていない' } : transport(op, args);
   if (outcome.unreachable) {

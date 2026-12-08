@@ -51,16 +51,25 @@ export function selfWho(map) {
 }
 
 // 全マシンの、生きていて claude が前に出ている端末。hc ls はつながっているほかのマシンの端末も並べる（`aero/t5`）。
-// セッションIDは、マシンごとに claude agents を1回だけ引いて当てる。取れなければ null（理由は hcError()）。
+// セッションIDは、マシンごとに claude agents を1回だけ引いて当てる。
+// 返すのは { terminals, unsure }。unsure は、hc ls に claude の端末として載っていたのに中身（hc get）を読めなかった端末で、
+// 一時の失敗（ほかのマシンの時間切れなど）で、生きているセッションを「消えた」と読まないために分けて返す。hc ls を読めなければ null（理由は hcError()）。
 export function liveClaudeTerminals(map) {
-  const terminals = hc(['ls'])?.terminals;
-  if (!Array.isArray(terminals)) return null;
-  const infos = terminals
-    .filter((t) => t?.state === 'live' && t.agent === 'claude-code')
-    .map((t) => terminalInfo(t.address))
-    .filter((info) => info && isClaude(info));
+  const listed = hc(['ls'])?.terminals;
+  if (!Array.isArray(listed)) return null;
+  const unsure = [];
+  const infos = [];
+  for (const t of listed.filter((t) => t?.state === 'live' && t.agent === 'claude-code')) {
+    const info = terminalInfo(t.address);
+    if (info) {
+      if (isClaude(info)) infos.push(info);
+    } else {
+      const where = splitAddress(t.address, map);
+      if (where) unsure.push({ address: t.address, ...where });
+    }
+  }
   const agentsBy = new Map();
-  const out = [];
+  const terminals = [];
   for (const info of infos) {
     const where = splitAddress(info.address, map);
     if (!where) continue;
@@ -69,7 +78,7 @@ export function liveClaudeTerminals(map) {
       const windows = machineName ? /^[A-Za-z]:/.test(cwdOf(info)) : undefined;
       agentsBy.set(machineName, claudeAgents(machineName, { windows, bin: claudeBinOf(info) }));
     }
-    out.push({
+    terminals.push({
       address: info.address,
       ...where,
       sid: sessionIdOf(info, agentsBy.get(machineName)),
@@ -80,7 +89,7 @@ export function liveClaudeTerminals(map) {
       task: info.labels?.task ?? '',
     });
   }
-  return out;
+  return { terminals, unsure };
 }
 
 // 立て直し（restart）で、一覧の行を旧の端末から新しい端末へ移す。from・to は hc の address。

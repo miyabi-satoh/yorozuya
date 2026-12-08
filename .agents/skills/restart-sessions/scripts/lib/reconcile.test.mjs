@@ -78,5 +78,12 @@ test('消えたと記録した行の端末が見えたら、報告せずに開�
   const back = row({ vanished_at: 'x' });
   const { report, apply } = judge({ rows: [back], liveTerminals: [term(back)], connected, hubId: null });
   assert.deepEqual(report.vanished, []);
-  assert.deepEqual(apply.ensure.map((e) => e.terminal), [back.terminal]);
+  assert.deepEqual(apply.reopen.map((e) => e.id), [back.id]);
+});
+
+test('hc get で読めなかった端末の行は、消えたとせず分からないにする', () => {
+  const r = row();
+  const { report, apply } = judge({ rows: [r], liveTerminals: [], unsure: [{ machine: r.machine, terminal: r.terminal }], connected, hubId: null });
+  assert.deepEqual(report.vanished, []);
+  assert.deepEqual(apply.vanished, []);
 });

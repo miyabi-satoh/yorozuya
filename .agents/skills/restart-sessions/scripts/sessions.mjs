@@ -7,6 +7,7 @@
 // `parent` だけはこのマシンで組み立てる: 呼び出し元の端末の行から親を引き、親の今の端末の名前（ListAgents に出る形）と生死を返す。
 // 仕事を終えた子が、最終報告を返す宛名を引くのに使う（exit-self.md「親へ結果を返す」）。
 //   {"kind":"user"}（親はユーザー。SendMessage は送らない）
+//   {"kind":"unknown"}（自分が一覧に無い。依頼文に宛名があればそこへ返す）
 //   {"kind":"session","name":"hub-23","live":true,"title":…,"sid":…}（name は SendMessage の宛名。live が false なら、親は終わっている）
 // 結果は JSON を標準出力に1行で出す。失敗は SKIP で終了コード 1。届かずに溜めた書き込みは {"queued":true} で終了コード 0。
 //
@@ -37,6 +38,12 @@ if (argv[0] === '--rpc') {
     db = openRegistry(config.db);
     process.stdout.write(`${JSON.stringify(applyOp(db, request?.op, request?.args ?? {}))}\n`);
   } catch (error) {
+    // 一覧のファイルが混んでいる（busy_timeout を過ぎた）のは一時の失敗なので、断った（終了コード 1）と区別して 75 で返す。
+    // 呼んだ側は 1 のときだけ溜めた操作を捨てる（lib/registry-client.mjs）。
+    if (/database is locked|SQLITE_BUSY/i.test(String(error.message))) {
+      process.stderr.write(`[sessions] 一覧のファイルが混んでいる: ${error.message}\n`);
+      process.exit(75);
+    }
     skip(`${request?.op} が失敗した: ${error.message}`);
   } finally {
     db?.close();
@@ -54,7 +61,12 @@ if (op === 'parent') {
   for (const note of outcome.notes ?? []) log(note);
   if (outcome.disabled) skip('config.local.json に registry が無いので、一覧から親を引けない。依頼文に書かれた宛名に返す');
   if (outcome.error) skip(`一覧から親を引けない（${outcome.error}）。依頼文に書かれた宛名に返すか、無ければ要約の 残り: に「返信は未達」と書く`);
-  const parent = outcome.result?.parent;
+  if (!outcome.result?.self) {
+    // 自分の行が無い: 起動の記録がまだ届いていない（溜めたまま）か、記録できなかった。親がユーザーとは限らない。
+    process.stdout.write('{"kind":"unknown"}\n');
+    process.exit(0);
+  }
+  const parent = outcome.result.parent;
   if (!parent) {
     process.stdout.write('{"kind":"user"}\n');
     process.exit(0);

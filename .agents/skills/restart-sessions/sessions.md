@@ -28,7 +28,7 @@ launch.mjs --title <作業の題> --cwd <作業フォルダー> [--on <hc のマ
 
 ## 親を引く: `scripts/sessions.mjs parent`
 
-呼び出し元の親を返す。`{"kind":"user"}` なら親はユーザー。`{"kind":"session","name":…,"live":…}` なら、`name` が SendMessage の宛名（同じマシンなら `/<マシン>` 無し）で、`live` が false なら親は終わっている。
+呼び出し元の親を返す。`{"kind":"user"}` なら親はユーザー。`{"kind":"unknown"}` なら自分が一覧に無い（起動の記録がまだ届いていないなど）。`{"kind":"session","name":…,"live":…}` なら、`name` が SendMessage の宛名（同じマシンなら `/<マシン>` 無し）で、`live` が false なら親は終わっている。
 
 ## 子を見る・止める
 

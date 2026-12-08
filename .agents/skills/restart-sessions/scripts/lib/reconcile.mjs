@@ -11,14 +11,15 @@ const key = (machine, terminal) => `${machine}\t${terminal}`;
 // - stopped: 親か hub が止めた。
 // - vanished: 報告の無いまま端末が消えた（fresh は今回見つけたもの。記録する）。
 // - unknown: 端末のマシンにつながっていないので分からない。
-export function rowState(row, live, connected) {
+// unsure は hc ls に生きた端末として載っていたが、中身（hc get）を読めなかった端末（マシン・端末の key）。消えたとは言わない。
+export function rowState(row, live, connected, unsure = new Set()) {
   const terminal = live.get(key(row.machine, row.terminal)) ?? null;
   if (row.ended_at) {
     return { kind: 'ended', terminal, undelivered: /返信は未達/.test(row.summary ?? ''), closeFailed: Boolean(row.close_failed_at) && terminal !== null };
   }
   if (row.stopped_at) return { kind: 'stopped', terminal };
   if (row.vanished_at) return { kind: 'vanished', terminal, fresh: false };
-  if (!connected.has(row.machine)) return { kind: 'unknown', terminal: null };
+  if (!connected.has(row.machine) || unsure.has(key(row.machine, row.terminal))) return { kind: 'unknown', terminal: null };
   if (terminal) return { kind: 'live', terminal };
   return { kind: 'vanished', terminal: null, fresh: true };
 }
@@ -32,13 +33,14 @@ function parentAlive(parent, states) {
 
 // rows は一覧の行（snapshot）、liveTerminals は liveClaudeTerminals の結果、hubId は hub の行の id。
 // 返すのは、行ごとの状態と、hub の見出しごとの行と、一覧へ書くこと（apply の引数）。
-export function judge({ rows, liveTerminals, connected, hubId = null }) {
+export function judge({ rows, liveTerminals, connected, hubId = null, unsure = [] }) {
+  const unsureKeys = new Set(unsure.map((t) => key(t.machine, t.terminal)));
   const live = new Map(liveTerminals.map((t) => [key(t.machine, t.terminal), t]));
   const byId = new Map(rows.map((row) => [row.id, row]));
-  const states = new Map(rows.map((row) => [row.id, rowState(row, live, connected)]));
+  const states = new Map(rows.map((row) => [row.id, rowState(row, live, connected, unsureKeys)]));
   // 行のある端末は足さない（閉じられずに残った、終わった行の端末も含む）。伝え済みで材料に無い行の端末は、一覧の側（ensureRow）がセッションIDで見つけて足さない。
   const known = new Set(rows.map((row) => key(row.machine, row.terminal)));
-  const apply = { ensure: [], sids: [], vanished: [], seen: [] };
+  const apply = { ensure: [], reopen: [], sids: [], vanished: [], seen: [] };
   const report = { vanished: [], closeFailed: [], orphans: [], finished: [] };
 
   for (const t of liveTerminals) {
@@ -50,7 +52,7 @@ export function judge({ rows, liveTerminals, connected, hubId = null }) {
     if (state.kind === 'vanished' && state.fresh) apply.vanished.push(row.id);
     // 消えたと記録した後に端末が見えた（マシンとのつながりが一時切れていた）なら、一覧の側で開き直す。
     if (state.kind === 'vanished' && !state.fresh && state.terminal) {
-      apply.ensure.push({ sid: state.terminal.sid, machine: row.machine, terminal: row.terminal, name: state.terminal.name, cwd: state.terminal.cwd });
+      apply.reopen.push({ id: row.id, sid: state.terminal.sid, machine: row.machine, terminal: row.terminal });
       continue;
     }
     if (row.seen_at) continue;
@@ -80,7 +82,8 @@ export function judge({ rows, liveTerminals, connected, hubId = null }) {
 }
 
 // 子の一覧（--children）。親が自分の子の様子を見るためのもので、伝えたかどうかは見ない。
-export function judgeChildren({ children, liveTerminals, connected }) {
+export function judgeChildren({ children, liveTerminals, connected, unsure = [] }) {
+  const unsureKeys = new Set(unsure.map((t) => key(t.machine, t.terminal)));
   const live = new Map(liveTerminals.map((t) => [key(t.machine, t.terminal), t]));
-  return children.map((row) => ({ row, state: rowState(row, live, connected) }));
+  return children.map((row) => ({ row, state: rowState(row, live, connected, unsureKeys) }));
 }

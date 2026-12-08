@@ -44,8 +44,8 @@ const targetHost = opts.on ? map.byName.get(opts.on) : map.local;
 if (!targetHost) skip(`hc のマシン ${opts.on} が無い（hc machine ls）`);
 if (!map.connected.has(targetHost)) skip(`マシン ${opts.on} につながっていない`);
 
-const live = liveClaudeTerminals(map);
-if (!live) skip(`hc の端末の一覧を読めない（${hcError()}）`);
+const fleet = liveClaudeTerminals(map);
+if (!fleet) skip(`hc の端末の一覧を読めない（${hcError()}）`);
 
 // 名前: 渡されなければ作業の題から、題が英字を含まなければフォルダーの名前から作る。生きた端末の名前と重ねない。
 const name = opts.name ?? (slugName(opts.title) || slugName(basename(opts.cwd.replace(/[\\/]+$/, '').replace(/\\/g, '/'))));
@@ -57,6 +57,7 @@ if (name && taken.includes(name)) skip(`端末の名前 ${name} はそのマシ�
 // 呼び出し元自身は並べない（自分の作業は自分が知っている）。
 const me = selfWho(map);
 const repo = repoKey(opts.cwd);
+const live = fleet.terminals;
 const running = live.filter((t) => repoKey(t.cwd) === repo && !(me && t.machine === me.machine && t.terminal === me.terminal));
 if (running.length && !opts.alongside) {
   const listed = callRegistry('list', { open: true });
