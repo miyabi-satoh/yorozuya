@@ -36,7 +36,7 @@ export function parseHcError(stderr) {
   }
 }
 
-// core が応えないときに、見張りや再起動が止まり続けないよう打ち切る。ふだんは1回が数十ミリ秒（実測）。
+// core が応えないときに、再起動が止まり続けないよう打ち切る。ふだんは1回が数十ミリ秒（実測）。
 // send は人の書きかけがあると最後のキーから60秒まで待つ（hc send --help）ので、その分を足す。
 const TIMEOUT_MS = 15_000;
 const NO_PAYLOAD = new Set(['kill', 'rm', 'send', 'keys', 'label']);
@@ -64,7 +64,7 @@ function runCli(program, argv, { env, timeout, payload }) {
   const run = spawnSync(program, argv, {
     encoding: 'utf8',
     maxBuffer: 16 * 1024 * 1024,
-    // Windows では、コンソールを持たない親（idle-clear-self.mjs が detached で起こす --send の子）から呼ぶと、hc ごとにコンソールの窓が開くため。
+    // Windows では、コンソールを持たない親（detached で起こす子）から呼ぶと、hc ごとにコンソールの窓が開くため。
     windowsHide: true,
     env: env ?? hcEnv(),
     timeout: timeout ?? TIMEOUT_MS,
