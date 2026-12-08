@@ -10,7 +10,7 @@ skill は、決まったコマンドを順に叩くスクリプトではなく�
 
 | skill | できること | 要るもの・実機確認 |
 | --- | --- | --- |
-| [restart-sessions](.agents/skills/restart-sessions/README.md) | [Herdr](https://herdr.dev)・herdr-core（`hc`）上のセッションを、会話ログを引き継いで再起動する。SessionStart の hook を置いたプロジェクトで起動すると、コンテキストの使用率を見張り、知らせの出たセッションを確認なしで再起動する | Herdr か hc。見張りには、使用率を出すステータスラインと `config.local.json`。実機確認は Herdr が macOS・Windows 11、hc は macOS で部品まで |
+| [restart-sessions](.agents/skills/restart-sessions/README.md) | [Herdr](https://herdr.dev)・herdr-core（`hc`）上のセッションを、会話ログを引き継いで再起動する。仕事を終えたセッションが記録を残して自分の端末を閉じる | Herdr か hc。実機確認は Herdr が macOS・Windows 11、hc は macOS で部品まで |
 | [weekly-pace](.agents/skills/weekly-pace/README.md) | Claude と Codex の週次枠の使用ペースを概算する。restart-sessions が、Claude がハイペースのとき再起動した先に Codex へ作業を回すよう書き添えるのに使う | Claude 側は Claude Code のログイン（使用量 API を読む）。Codex 側は `codex` CLI |
 | [heavy-task](.agents/skills/heavy-task/README.md) | hook が CPU の厳しいときと、ほかのセッションが重い処理を始めて60秒のうちに重いコマンドを止め（通したら始める瞬間の鍵を置く）、mod が始めてよくなったらセッションに知らせる。hook が拾わない重い処理は、始める前に CPU の空きを測る手順で、始めるか待つかを決める。hc の端末と Herdr の中では重い処理を別のタブで流し、ログと終了コードを残す | 何が重いかを足す、使う側の `.claude/heavy-commands.json`（無ければ既定だけを見る）。hook と mod は Claude Code 用（mod は 2.1.289 の function hooks）。止めて知らせるところまでの実機確認は macOS のみ |
 | [machine-locks](.agents/skills/machine-locks/README.md) | 同じマシンのセッションどうしで、資源（キーボードとマウス・CPU）の鍵を1つずつ取り合う土台。持ち主が落ちた鍵は、見込みの時刻か、Claude Code のプロセスが無くなったことで外れる。input-takeover と heavy-task が使う | Node.js。持ち主が落ちたかを見るのは Claude Code のセッションだけ。実機確認は macOS のみ |

@@ -322,30 +322,8 @@ export function prompt(t, text) {
 
 // --- 端末の一覧 ---
 
-// このマシンの端末か。ほかのマシンの端末（`aero/t5`）も hc ls に並ぶが、見張りはマシンごとに走るので、二重に知らせないよう外す。
+// このマシンの端末か。ほかのマシンの端末（`aero/t5`）も hc ls に並ぶ。
 export const isLocal = (address) => typeof address === 'string' && address !== '' && !address.includes('/');
-
-// 見張り（watch-context.mjs）が読む形の claude の一覧。取れなければ null。
-// ls には前景とラベルが載らないので、このマシンの生きた端末ごとに get で引く。
-export function claudeTerminals() {
-  const terminals = hc(['ls'])?.terminals;
-  if (!Array.isArray(terminals)) return null;
-  const infos = terminals.filter((t) => t?.state === 'live' && isLocal(t.address)).map((t) => terminalInfo(t.address));
-  return claudeTerminalsFrom(infos, claudeAgents('', { bin: infos.map(claudeBinOf).find(Boolean) }));
-}
-
-export function claudeTerminalsFrom(infos, agents) {
-  return infos
-    .filter((info) => isClaude(info))
-    .map((info) => ({
-      id: info.address,
-      name: info.name ?? '',
-      label: info.name || info.title || info.address,
-      sid: sessionIdOf(info, agents),
-      cwd: cwdOf(info),
-      status: statusOf(info),
-    }));
-}
 
 // --- 名前 ---
 
