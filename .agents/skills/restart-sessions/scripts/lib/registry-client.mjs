@@ -110,21 +110,34 @@ export function flushSpool({ file, transport, fs = { readFileSync, writeFileSync
 }
 
 // 溜めたファイルを読む・送る・書き直す・足す間は、同じマシンのほかのセッションと入れ替わらないよう、鍵のファイル（O_EXCL で作る）で1つに絞る。
-// 絞らないと、同じ操作を二重に送ったり、書き直しの間に足した行を消したりする。鍵を作ったプロセスが落ちて残った鍵は、古ければ外す。
+// 絞らないと、同じ操作を二重に送ったり、書き直しの間に足した行を消したりする。鍵を作ったプロセスが落ちて残った鍵は、持ち主の pid が生きていないか、古ければ外す。
 // 待っても取れなければ（ほかのセッションが溜めたものを長く送っている）、鍵なしで fn を流す（足した行を失うおそれより、止まり続けるほうを避ける）。
 const LOCK_STALE_MS = 5 * 60_000;
+// 鍵の持ち主（鍵のファイルに書いた pid）が生きているか。書き終える前に読んだ（空）・読めないときは生きているものとして扱う。
+function ownerAlive(text) {
+  const pid = Number.parseInt(String(text).trim(), 10);
+  if (!Number.isInteger(pid) || pid <= 0) return true;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code !== 'ESRCH';
+  }
+}
 export function withLock(file, fn, { waitMs = 60_000 } = {}) {
   const lock = `${file}.lock`;
   const started = Date.now();
   let held = false;
   while (!held) {
     try {
-      closeSync(openSync(lock, 'wx'));
+      const fd = openSync(lock, 'wx');
+      writeFileSync(fd, String(process.pid));
+      closeSync(fd);
       held = true;
     } catch (error) {
       if (error.code !== 'EEXIST') break;
       try {
-        if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) unlinkSync(lock);
+        if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS || !ownerAlive(readFileSync(lock, 'utf8'))) unlinkSync(lock);
       } catch {
         // 外した・ほかが外したなら、次の回で作り直す。
       }

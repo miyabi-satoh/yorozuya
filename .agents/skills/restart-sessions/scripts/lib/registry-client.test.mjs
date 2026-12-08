@@ -154,3 +154,17 @@ test('送っている間に足された行は、書き直しで落とさない',
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('持ち主の pid が生きていない鍵は、すぐ外して取る', () => {
+  const dir = tmp();
+  try {
+    const file = path.join(dir, 'spool.jsonl');
+    fs.writeFileSync(`${file}.lock`, '999999999');
+    assert.equal(withLock(file, (held) => held, { waitMs: 500 }), true);
+    fs.writeFileSync(`${file}.lock`, String(process.pid));
+    assert.equal(withLock(file, (held) => held, { waitMs: 300 }), false);
+    fs.rmSync(`${file}.lock`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
