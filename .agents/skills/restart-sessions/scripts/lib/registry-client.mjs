@@ -9,7 +9,7 @@
 // - { disabled: true }: config に registry が無い（一覧を使わない環境）。
 // - { error }: 失敗した（読む操作で届かない、設定の誤り、向こうの sessions.mjs が断った）。
 
-import { appendFileSync, closeSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, openSync, readFileSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -70,7 +70,7 @@ export function hcTransport(host, cli = REMOTE_CLI) {
 
 // 溜めたものを順に送る。届かないものが出たら、そこから後ろを残す。向こうが断ったものは捨てて先へ進む（溜め続けても通らないため）。
 // 返すのは { sent, dropped: [理由], left }。
-export function flushSpool({ file, transport, fs = { readFileSync, writeFileSync, renameSync } }) {
+export function flushSpool({ file, transport, fs = { readFileSync, writeFileSync, renameSync }, touch = () => {} }) {
   let lines;
   try {
     lines = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean);
@@ -88,6 +88,7 @@ export function flushSpool({ file, transport, fs = { readFileSync, writeFileSync
       dropped.push(`読めない行: ${lines[i].slice(0, 80)}`);
       continue;
     }
+    touch();
     const outcome = transport(item.op, item.args);
     if (outcome.unreachable) break;
     if (outcome.error) dropped.push(`${item.op}: ${outcome.error}`);
@@ -110,14 +111,15 @@ export function flushSpool({ file, transport, fs = { readFileSync, writeFileSync
 }
 
 // 溜めたファイルを読む・送る・書き直す・足す間は、同じマシンのほかのセッションと入れ替わらないよう、鍵のファイル（O_EXCL で作る）で1つに絞る。
-// 絞らないと、同じ操作を二重に送ったり、書き直しの間に足した行を消したりする。鍵を作ったプロセスが落ちて残った鍵は、持ち主の pid が生きていなければ外す。
+// 絞らないと、同じ操作を二重に送ったり、書き直しの間に足した行を消したりする。
+// 持ち主は、溜めたものを1件送るごとに鍵の時刻を新しくする（fn に渡す touch）。鍵は、持ち主の pid が生きていないか、
+// LOCK_STALE_MS のあいだ新しくならなければ外す（落ちた持ち主の pid がほかのプロセスに使い回されても、鍵が残り続けないため）。
 // 待っても取れなければ（ほかのセッションが溜めたものを長く送っている）、鍵なしで fn を流す（足した行を失うおそれより、止まり続けるほうを避ける）。
 const LOCK_STALE_MS = 5 * 60_000;
-// 鍵の持ち主（鍵のファイルに書いた pid）が生きているか。持ち主が生きている間は、送るのに長くかかっていても外さない。
-// pid を読めない（書き終える前に読んだ・壊れた）ときは、LOCK_STALE_MS を過ぎるまで生きているものとして扱う。
 function ownerAlive(text, ageMs) {
+  if (ageMs > LOCK_STALE_MS) return false;
   const pid = Number.parseInt(String(text).trim(), 10);
-  if (!Number.isInteger(pid) || pid <= 0) return ageMs <= LOCK_STALE_MS;
+  if (!Number.isInteger(pid) || pid <= 0) return true;
   try {
     process.kill(pid, 0);
     return true;
@@ -146,8 +148,17 @@ export function withLock(file, fn, { waitMs = 60_000 } = {}) {
       sleep(0.2);
     }
   }
+  const touch = () => {
+    if (!held) return;
+    try {
+      const at = new Date();
+      utimesSync(lock, at, at);
+    } catch {
+      // 外されていれば、次に鍵を取る側に任せる。
+    }
+  };
   try {
-    return fn(held);
+    return fn(held, touch);
   } finally {
     if (held) {
       try {
@@ -180,12 +191,12 @@ export function callRegistry(op, args = {}, deps = {}) {
   const transport = deps.transport ?? hcTransport(config.host, config.cli);
   const file = deps.spool ?? spoolPath();
   const append = deps.append ?? appendFileSync;
-  return withLock(file, (held) => remoteCall({ op, args, transport, file, append, fs: deps.fs, held }));
+  return withLock(file, (held, touch) => remoteCall({ op, args, transport, file, append, fs: deps.fs, held, touch }));
 }
 
 // 鍵を取れなかったときは、溜めたものを送らない（持ち主が送っている）。書く操作は後ろに足し、持ち主が書き直しの前に読み直して拾う。
-function remoteCall({ op, args, transport, file, append, fs, held }) {
-  const flushed = held ? flushSpool({ file, transport, fs }) : { sent: 0, dropped: [], left: SPOOLABLE.has(op) ? 1 : 0 };
+function remoteCall({ op, args, transport, file, append, fs, held, touch }) {
+  const flushed = held ? flushSpool({ file, transport, fs, touch }) : { sent: 0, dropped: [], left: SPOOLABLE.has(op) ? 1 : 0 };
   const lockNote = held ? [] : ['溜めたファイルの鍵を取れなかった（ほかのセッションが送っている）ので、送らずに進めた'];
   const notes = [...lockNote, ...flushed.dropped.map((reason) => `溜めていた操作を向こうが断ったので捨てた（${reason}）`)];
   // 溜めたものが残っているうちは、順が入れ替わらないよう、書く操作も後ろに積む。
