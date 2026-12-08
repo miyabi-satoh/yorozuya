@@ -16,37 +16,48 @@
 import { reporter } from './lib/cli.mjs';
 import { addressOf, machineMap, selfWho } from './lib/fleet.mjs';
 import { hcError, isClaude, terminalInfo } from './lib/hc.mjs';
-import { callRegistry, localHost, registryConfig } from './lib/registry-client.mjs';
-import { applyOp, openRegistry } from './lib/registry.mjs';
+import { callRegistry, localHost, REFUSED, registryConfig } from './lib/registry-client.mjs';
+import { applyOp, openRegistry, RefusedError } from './lib/registry.mjs';
 
 const { log, skip } = reporter('sessions');
 const argv = process.argv.slice(2);
 
+// --rpc で中身を断るとき（引数の誤り・知らない操作）だけ、REFUSED の印を付けて終了コード 1 で返す。呼んだ側は、この印のあるものだけを
+// 溜めた操作から捨てる（lib/registry-client.mjs）。設定・ホスト・一覧のファイルを開けない・混んでいるなど、環境の失敗は印を付けずに 75 で返し、
+// 溜めたまま残させる。直れば通るものを捨てて、最終報告を失わないため。
+const refuse = (message) => {
+  process.stderr.write(`[sessions] ${REFUSED}: ${message}\n`);
+  process.exit(1);
+};
+const tempfail = (message) => {
+  process.stderr.write(`[sessions] ${message}\n`);
+  process.exit(75);
+};
+
 if (argv[0] === '--rpc') {
   const config = registryConfig();
-  if (config === null) skip('config.local.json に registry が無い');
-  if (config.error) skip(config.error);
-  if (localHost() !== config.host) skip(`--rpc は一覧のマシン（${config.host}）でだけ受ける。ここは ${localHost()}`);
+  if (config === null) tempfail('config.local.json に registry が無い');
+  if (config.error) tempfail(config.error);
+  if (localHost() !== config.host) tempfail(`--rpc は一覧のマシン（${config.host}）でだけ受ける。ここは ${localHost()}`);
   let request;
   try {
     request = JSON.parse(Buffer.from(argv[1] ?? '', 'base64').toString('utf8'));
   } catch (error) {
-    skip(`--rpc の中身を読めない（${error.message}）`);
+    refuse(`--rpc の中身を読めない（${error.message}）`);
   }
   let db;
   try {
     db = openRegistry(config.db);
+  } catch (error) {
+    tempfail(`一覧のファイル（${config.db}）を開けない: ${error.message}`);
+  }
+  try {
     process.stdout.write(`${JSON.stringify(applyOp(db, request?.op, request?.args ?? {}))}\n`);
   } catch (error) {
-    // 一覧のファイルが混んでいる（busy_timeout を過ぎた）のは一時の失敗なので、断った（終了コード 1）と区別して 75 で返す。
-    // 呼んだ側は 1 のときだけ溜めた操作を捨てる（lib/registry-client.mjs）。
-    if (/database is locked|SQLITE_BUSY/i.test(String(error.message))) {
-      process.stderr.write(`[sessions] 一覧のファイルが混んでいる: ${error.message}\n`);
-      process.exit(75);
-    }
-    skip(`${request?.op} が失敗した: ${error.message}`);
+    if (error instanceof RefusedError) refuse(`${request?.op}: ${error.message}`);
+    tempfail(`${request?.op} が失敗した: ${error.message}`);
   } finally {
-    db?.close();
+    db.close();
   }
   process.exit(0);
 }
@@ -61,8 +72,10 @@ if (op === 'parent') {
   for (const note of outcome.notes ?? []) log(note);
   if (outcome.disabled) skip('config.local.json に registry が無いので、一覧から親を引けない。依頼文に書かれた宛名に返す');
   if (outcome.error) skip(`一覧から親を引けない（${outcome.error}）。依頼文に書かれた宛名に返すか、無ければ要約の 残り: に「返信は未達」と書く`);
-  if (!outcome.result?.self) {
-    // 自分の行が無い: 起動の記録がまだ届いていない（溜めたまま）か、記録できなかった。親がユーザーとは限らない。
+  // 自分の行が無い、または launch.mjs で起動した（task のラベルがある）のに題が無い: 起動の記録がまだ届いておらず（溜めたまま）、
+  // 突き合わせが親をユーザーとして足しただけかもしれない。親がユーザーとは限らない。
+  const self = outcome.result?.self;
+  if (!self || (self.parent == null && !self.title && me.info.labels?.task)) {
     process.stdout.write('{"kind":"unknown"}\n');
     process.exit(0);
   }

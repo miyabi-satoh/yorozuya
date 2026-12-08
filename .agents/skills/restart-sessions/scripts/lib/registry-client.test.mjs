@@ -136,3 +136,21 @@ test('鍵は1つだけ取れ、外せば次が取れる。古い鍵は外して�
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('送っている間に足された行は、書き直しで落とさない', () => {
+  const dir = tmp();
+  try {
+    const spool = path.join(dir, 'spool.jsonl');
+    fs.writeFileSync(spool, `${JSON.stringify({ op: 'exit', args: { n: 1 } })}\n`);
+    const transport = (op, args) => {
+      if (args.n === 1) fs.appendFileSync(spool, `${JSON.stringify({ op: 'exit', args: { n: 2 } })}\n`);
+      return args.n === 1 ? { result: {} } : { unreachable: '切れた' };
+    };
+    const deps = { config: { host: 'mac-mini-2020', db: '' }, localHost: 'aero-13be', transport, spool };
+    assert.equal(callRegistry('stop', { n: 3 }, deps).queued, true);
+    const left = fs.readFileSync(spool, 'utf8').trim().split('\n').map((line) => JSON.parse(line).args.n);
+    assert.deepEqual(left, [2, 3]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -51,8 +51,12 @@ export function judge({ rows, liveTerminals, connected, hubId = null, unsure = [
     if (state.kind === 'live' && state.terminal.sid && state.terminal.sid !== row.sid) apply.sids.push({ id: row.id, sid: state.terminal.sid });
     if (state.kind === 'vanished' && state.fresh) apply.vanished.push(row.id);
     // 消えたと記録した後に端末が見えた（マシンとのつながりが一時切れていた）なら、一覧の側で開き直す。
+    // 同じ端末で別のセッション（違うセッションID）が起動したなら、開き直さずに新しい行にする（無関係のセッションを親として生き返らせないため）。
     if (state.kind === 'vanished' && !state.fresh && state.terminal) {
-      apply.reopen.push({ id: row.id, sid: state.terminal.sid, machine: row.machine, terminal: row.terminal });
+      const sid = state.terminal.sid;
+      const same = !sid || sid === row.sid || row.past_sids?.includes(sid);
+      if (same) apply.reopen.push({ id: row.id, sid, machine: row.machine, terminal: row.terminal });
+      else apply.ensure.push({ sid, machine: row.machine, terminal: row.terminal, name: state.terminal.name, cwd: state.terminal.cwd });
       continue;
     }
     if (row.seen_at) continue;

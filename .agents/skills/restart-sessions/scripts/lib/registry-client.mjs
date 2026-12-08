@@ -38,7 +38,10 @@ export const localHost = () => canonicalHost(os.hostname());
 
 export const spoolPath = (home = os.homedir()) => path.join(home, '.claude', 'session-registry-spool.jsonl');
 
-// hc で一覧のマシンの sessions.mjs を呼ぶ。向こうが中身を断った（sessions.mjs が SKIP で終了コード 1）ときだけ { error }、
+// 向こうの sessions.mjs が中身を断ったときに stderr に付ける印。
+export const REFUSED = 'REFUSED';
+
+// hc で一覧のマシンの sessions.mjs を呼ぶ。向こうが中身を断った（stderr に REFUSED の印）ときだけ { error }、
 // ほかの失敗（届かない・時間切れ・一覧のファイルが混んでいる・node を起動できない）は { unreachable }。
 // 溜めた書き込みは error のものだけを捨てるので、一時の失敗で最終報告を失わないよう、分からない失敗は unreachable に寄せる。
 export function hcTransport(host, cli = REMOTE_CLI) {
@@ -53,7 +56,8 @@ export function hcTransport(host, cli = REMOTE_CLI) {
     if (raw === null) return { unreachable: `${machine.name} の sessions.mjs を呼べない（${hcErrorKind() || 'hc'}: ${hcError()}）` };
     const out = execStdout(raw);
     if (out === null) {
-      if (raw.code === 1) return { error: `${machine.name} の sessions.mjs が断った（${hcError()}）` };
+      const stderr = typeof raw.stderr === 'string' ? Buffer.from(raw.stderr, 'base64').toString('utf8') : '';
+      if (raw.code === 1 && stderr.includes(`] ${REFUSED}:`)) return { error: `${machine.name} の sessions.mjs が断った（${hcError()}）` };
       return { unreachable: `${machine.name} の sessions.mjs が終わらなかった（${hcError()}）` };
     }
     try {
@@ -91,6 +95,12 @@ export function flushSpool({ file, transport, fs = { readFileSync, writeFileSync
   }
   const rest = lines.slice(i);
   if (sent || dropped.length) {
+    // 送っている間に足された行（鍵を待ちきれずに鍵なしで足したもの）を落とさないよう、読み直して後ろに付ける。
+    try {
+      rest.push(...fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).slice(lines.length));
+    } catch {
+      // 読めなければ、最初に読んだ分だけで書き直す。
+    }
     // 途中で落ちても溜めたものが半端に消えないよう、別のファイルに書いてから置き換える。
     const tmp = `${file}.tmp`;
     fs.writeFileSync(tmp, rest.length ? `${rest.join('\n')}\n` : '');
@@ -159,9 +169,10 @@ export function callRegistry(op, args = {}, deps = {}) {
   return withLock(file, (held) => remoteCall({ op, args, transport, file, append, fs: deps.fs, held }));
 }
 
+// 鍵を取れなかったときは、溜めたものを送らない（持ち主が送っている）。書く操作は後ろに足し、持ち主が書き直しの前に読み直して拾う。
 function remoteCall({ op, args, transport, file, append, fs, held }) {
-  const flushed = flushSpool({ file, transport, fs });
-  const lockNote = held ? [] : ['溜めたファイルの鍵を取れなかった（ほかのセッションが送っている）ので、鍵なしで進めた'];
+  const flushed = held ? flushSpool({ file, transport, fs }) : { sent: 0, dropped: [], left: SPOOLABLE.has(op) ? 1 : 0 };
+  const lockNote = held ? [] : ['溜めたファイルの鍵を取れなかった（ほかのセッションが送っている）ので、送らずに進めた'];
   const notes = [...lockNote, ...flushed.dropped.map((reason) => `溜めていた操作を向こうが断ったので捨てた（${reason}）`)];
   // 溜めたものが残っているうちは、順が入れ替わらないよう、書く操作も後ろに積む。
   const outcome = flushed.left > 0 ? { unreachable: '先に溜めた操作がまだ届いていない' } : transport(op, args);

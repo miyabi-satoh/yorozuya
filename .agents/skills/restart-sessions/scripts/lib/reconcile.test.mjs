@@ -87,3 +87,10 @@ test('hc get で読めなかった端末の行は、消えたとせず分から�
   assert.deepEqual(report.vanished, []);
   assert.deepEqual(apply.vanished, []);
 });
+
+test('消えた行の端末で別のセッションIDが動いていれば、開き直さずに新しい行にする', () => {
+  const back = row({ vanished_at: 'x', past_sids: [] });
+  const { apply } = judge({ rows: [back], liveTerminals: [term(back, { sid: 'other' })], connected, hubId: null });
+  assert.deepEqual(apply.reopen, []);
+  assert.deepEqual(apply.ensure.map((e) => e.sid), ['other']);
+});

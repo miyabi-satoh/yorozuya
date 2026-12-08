@@ -40,6 +40,9 @@ CREATE INDEX IF NOT EXISTS sessions_parent ON sessions (parent);
 // 終わっていない行（最終報告も、消えたことも、止めたことも記録されていない）。
 const OPEN = 'ended_at IS NULL AND vanished_at IS NULL AND stopped_at IS NULL';
 
+// 操作の中身の誤り（知らない操作・要る引数が無い）。送り直しても通らないので、溜めた操作からは捨ててよい（sessions.mjs の --rpc）。
+export class RefusedError extends Error {}
+
 export function openRegistry(file) {
   mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
@@ -102,7 +105,7 @@ export function findRow(db, { sid, machine, terminal } = {}) {
 }
 
 export function add(db, { sid = '', parent = null, title = '', machine, terminal, name = '', cwd = '' }) {
-  if (!machine || !terminal) throw new Error('行には machine と terminal が要る');
+  if (!machine || !terminal) throw new RefusedError('行には machine と terminal が要る');
   const result = db
     .prepare('INSERT INTO sessions (sid, parent, title, machine, terminal, name, cwd, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
     .run(text(sid), parent ?? null, text(title), machine, terminal, text(name), text(cwd), now());
@@ -218,7 +221,7 @@ export const OPS = {
   // 起動した子を足す。親は端末かセッションIDで引き、無ければ親をユーザーとして足す。親が渡されなければ、子の親はユーザー。
   register(db, args) {
     const child = who(args);
-    if (!child.machine || !child.terminal) throw new Error('register には machine と terminal が要る');
+    if (!child.machine || !child.terminal) throw new RefusedError('register には machine と terminal が要る');
     const parent = args.parent && (args.parent.terminal || args.parent.sid) ? ensureRow(db, who(args.parent)) : null;
     // 起動から記録までの間に、突き合わせが親をユーザーとして足していたり、子の最終報告が先に届いていたりすれば、その行に親と題を入れる（行を二重にしない）。
     const found = findRow(db, child);
@@ -285,6 +288,6 @@ export const OPS = {
 
 export function applyOp(db, op, args = {}) {
   const fn = OPS[op];
-  if (!fn) throw new Error(`知らない操作: ${op}`);
+  if (!fn) throw new RefusedError(`知らない操作: ${op}`);
   return fn(db, args ?? {});
 }
