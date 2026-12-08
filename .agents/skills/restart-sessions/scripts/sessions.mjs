@@ -2,7 +2,7 @@
 // セッションの一覧（lib/registry.mjs）を読み書きする唯一の入口。
 // usage: sessions.mjs <操作> ['<引数の JSON>']
 //        sessions.mjs --rpc <base64 の {op, args}>   （ほかのマシンの lib/registry-client.mjs が hc exec で呼ぶ形）
-// 操作は lib/registry.mjs の OPS（register・exit・close-failed・move・stop・whoami・children・snapshot・apply・list・seen）。
+// 操作は lib/registry.mjs の OPS（register・exit・close-failed・move・stop・whoami・children・snapshot・notice・apply・list・seen）。
 // 人が見るのは `list`（全部の行）と `list '{"open":true}'`（終わっていない行）くらいで、ほかはスクリプトが呼ぶ。
 // `parent` だけはこのマシンで組み立てる: 呼び出し元の端末の行から親を引き、親の今の端末の名前（ListAgents に出る形）と生死を返す。
 // 仕事を終えた子が、最終報告を返す宛名を引くのに使う（exit-self.md「親へ結果を返す」）。

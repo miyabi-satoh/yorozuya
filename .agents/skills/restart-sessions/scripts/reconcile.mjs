@@ -4,6 +4,7 @@
 //        reconcile.mjs --children [--json]  親が、自分の子の様子を見る
 //
 // hub の形では、まだ伝えていない分だけを見出しごとに出し、出した分は伝えたものとして記録する（--peek なら記録しない）。
+// マシンからの知らせ（ディスクの空きの見張りなど。lib/registry.mjs の notices）も、同じく一度だけ出す。
 // 報告なしで消えた（落ちた・ユーザーが閉じた・マシンが止まった）セッションは、最終報告が残らないので、端末の生死から拾う。
 // 一覧に無い生きた claude の端末は、親をユーザーとして一覧に足す（ユーザーが直に起動したセッションを、以後追うため）。
 // 再起動・/clear で変わったセッションIDも、ここで今のものに揃える。
@@ -16,7 +17,7 @@ import { loadConfig } from './lib/config.mjs';
 import { isHubCwd } from './lib/exit.mjs';
 import { liveClaudeTerminals, machineMap, selfWho } from './lib/fleet.mjs';
 import { hcError } from './lib/hc.mjs';
-import { judge, judgeChildren } from './lib/reconcile.mjs';
+import { judge, judgeChildren, noticeLine, noticeOn } from './lib/reconcile.mjs';
 import { callRegistry } from './lib/registry-client.mjs';
 
 const { log, skip } = reporter('reconcile');
@@ -82,14 +83,15 @@ if (childrenMode) {
 const { config } = loadConfig();
 if (!peek && !(me && isHubCwd(me.cwd, homedir(), config.hubCwd))) skip('伝えたものとして記録するのは相談役（hub）だけ。ほかのセッションは --children か --peek で見る');
 
-const { rows } = call('snapshot', {});
+const { rows, notices = [] } = call('snapshot', {});
 // hub の行（呼び出し元）。hub が親の子の結果は SendMessage で hub に届いているので、伝え直さない。
 const mine = me ? rows.find((row) => row.machine === me.machine && row.terminal === me.terminal && !row.ended_at && !row.vanished_at && !row.stopped_at) : null;
 const { report, apply } = judge({ rows, liveTerminals: fleet.terminals, unsure: fleet.unsure, connected: map.connected, hubId: mine?.id ?? null });
-call('apply', peek ? { ...apply, seen: [] } : apply);
+call('apply', peek ? { ...apply, seen: [], noticesSeen: [] } : { ...apply, noticesSeen: notices.map((notice) => notice.id) });
 
 if (json) {
   const plain = Object.fromEntries(Object.entries(report).map(([k, list]) => [k, list.map(({ row, state, parent }) => ({ ...row, state, parent: parent?.id ?? null }))]));
+  plain.notices = notices.map((notice) => ({ ...notice, on: noticeOn(notice, map) }));
   process.stdout.write(`${JSON.stringify(plain)}\n`);
   process.exit(0);
 }
@@ -100,5 +102,6 @@ const sections = [
   ['親がいない（止めるか引き取る）', report.orphans, ({ row, state, parent }) => `- ${label(row, state)}（${where(row)}、${state.terminal?.status || '状態不明'}、親 ${parentLabel(parent)} は終わった）`],
   ['終わった', report.finished, ({ row, parent }) => `- ${label(row)}（${where(row)}、親 ${parentLabel(parent)}、${when(row.ended_at)}）: ${row.summary}`],
 ];
-const lines = sections.filter(([, list]) => list.length).flatMap(([head, list, line]) => [`## ${head}`, ...list.map(line)]);
+const noticeLines = notices.length ? ['## マシンの知らせ', ...notices.map((notice) => noticeLine(notice, map, when))] : [];
+const lines = [...noticeLines, ...sections.filter(([, list]) => list.length).flatMap(([head, list, line]) => [`## ${head}`, ...list.map(line)])];
 process.stdout.write(lines.length ? `${lines.join('\n')}\n` : '変わりなし\n');

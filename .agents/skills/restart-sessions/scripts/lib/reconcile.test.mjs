@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { judge, judgeChildren, rowState } from './reconcile.mjs';
+import { judge, judgeChildren, noticeLine, rowState } from './reconcile.mjs';
 
 const MAC = 'mac-mini-2020';
 const AERO = 'aero-13be';
@@ -93,4 +93,13 @@ test('消えた行の端末で別のセッションIDが動いていれば、開
   const { apply } = judge({ rows: [back], liveTerminals: [term(back, { sid: 'other' })], connected, hubId: null });
   assert.deepEqual(apply.reopen, []);
   assert.deepEqual(apply.ensure.map((e) => e.sid), ['other']);
+});
+
+test('知らせの行: このマシン・--on の名前・名前を引けないマシン', () => {
+  const map = { local: MAC, byHost: new Map([[AERO, 'aero']]) };
+  const when = (iso) => `@${iso}`;
+  const notice = (machine) => ({ id: 1, machine, kind: 'disk-low', text: '空きが 18.0GB で、20GB を切った', at: 'T' });
+  assert.equal(noticeLine(notice(MAC), map, when), `- ${MAC}（このマシン）: [disk-low] 空きが 18.0GB で、20GB を切った（@T）`);
+  assert.equal(noticeLine(notice(AERO), map, when), `- ${AERO}（--on aero）: [disk-low] 空きが 18.0GB で、20GB を切った（@T）`);
+  assert.equal(noticeLine(notice('x1-nano-g1'), map, when), '- x1-nano-g1: [disk-low] 空きが 18.0GB で、20GB を切った（@T）');
 });

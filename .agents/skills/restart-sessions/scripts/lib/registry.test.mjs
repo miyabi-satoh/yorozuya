@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { applyOp, canonicalHost, children, ensureRow, findRow, getRow, openRegistry, repoKey, snapshot } from './registry.mjs';
+import { applyOp, canonicalHost, children, ensureRow, findRow, getRow, openRegistry, RefusedError, repoKey, snapshot, SPOOLABLE } from './registry.mjs';
 
 function withDb(fn) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'registry-test-'));
@@ -200,4 +200,25 @@ test('開いた行が別の端末で見つかったときは、セッションID
     assert.equal(ensureRow(db, mac('t2', 'old')).id, id);
     assert.equal(getRow(db, id).sid, 'new');
   });
+});
+
+test('知らせは伝えるまで snapshot に出て、apply の noticesSeen で消える', () => {
+  withDb((db) => {
+    const { id } = applyOp(db, 'notice', { machine: 'aero-13be', kind: 'disk-low', text: '空きが 18.0GB で、20GB を切った', at: '2026-12-08T01:00:00.000Z' });
+    const first = applyOp(db, 'snapshot', {});
+    assert.equal(first.notices.length, 1);
+    assert.equal(first.notices[0].id, id);
+    assert.equal(first.notices[0].at, '2026-12-08T01:00:00.000Z');
+    applyOp(db, 'apply', { noticesSeen: [id] });
+    assert.deepEqual(applyOp(db, 'snapshot', {}).notices, []);
+  });
+});
+
+test('知らせは machine・kind・text が無ければ断り、届かないときは溜めてよい', () => {
+  withDb((db) => {
+    assert.throws(() => applyOp(db, 'notice', { machine: 'aero-13be', kind: 'disk-low' }), RefusedError);
+    assert.throws(() => applyOp(db, 'notice', { kind: 'disk-low', text: 'x' }), RefusedError);
+    assert.throws(() => applyOp(db, 'notice', { machine: 'aero-13be', text: 'x' }), RefusedError);
+  });
+  assert.ok(SPOOLABLE.has('notice'));
 });

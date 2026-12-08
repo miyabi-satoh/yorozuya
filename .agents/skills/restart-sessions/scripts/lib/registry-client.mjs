@@ -194,6 +194,25 @@ export function callRegistry(op, args = {}, deps = {}) {
   return withLock(file, (held, touch) => remoteCall({ op, args, transport, file, append, fs: deps.fs, held, touch }));
 }
 
+// 溜めたものだけを送る（新しい操作は足さない）。一覧をめったに呼ばないもの（ディスクの空きの見張り）が、溜めた知らせを次の呼び出しまで抱えないため。
+// 返すのは callRegistry と同じ disabled・error か、flushSpool の結果。一覧のマシン・溜めたものが無いときは何もしない。鍵を取れなければ busy（ほかが送っている）。
+export function flushPending(deps = {}) {
+  const config = deps.config !== undefined ? deps.config : registryConfig();
+  if (config === null) return { disabled: true };
+  if (config.error) return { error: config.error };
+  const none = { sent: 0, dropped: [], left: 0 };
+  if ((deps.localHost ?? localHost()) === config.host) return none;
+  const file = deps.spool ?? spoolPath();
+  const fs = deps.fs ?? { readFileSync, writeFileSync, renameSync };
+  try {
+    if (!fs.readFileSync(file, 'utf8').trim()) return none;
+  } catch {
+    return none;
+  }
+  const transport = deps.transport ?? hcTransport(config.host, config.cli);
+  return withLock(file, (held, touch) => (held ? flushSpool({ file, transport, fs, touch }) : { ...none, busy: true }));
+}
+
 // 鍵を取れなかったときは、溜めたものを送らない（持ち主が送っている）。書く操作は後ろに足し、持ち主が書き直しの前に読み直して拾う。
 function remoteCall({ op, args, transport, file, append, fs, held, touch }) {
   const flushed = held ? flushSpool({ file, transport, fs, touch }) : { sent: 0, dropped: [], left: SPOOLABLE.has(op) ? 1 : 0 };
