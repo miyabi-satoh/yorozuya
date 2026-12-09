@@ -228,7 +228,11 @@ export function cwdForMachine(cwd, { localHome, localWindows, targetHome, target
 // hc exec は、--cwd のフォルダーが無いと spawn_failed で「cannot start folder <パス>: …」を返す（hc 0.1.21 で実測）。
 export function folderExists(machine, folder, windows) {
   const result = hc(['exec', '--on', machine, '--cwd', folder, ...shellArgv(windows, { ps: 'exit 0', sh: ':' })]);
-  if (result) return result.code === 0 ? true : null;
+  if (result) {
+    if (result.code === 0) return true;
+    lastError = `確かめのシェルが終了コード ${result.code ?? '不明'} で終わった`;
+    return null;
+  }
   return lastKind === 'spawn_failed' && lastError.includes(folder) ? false : null;
 }
 

@@ -53,14 +53,17 @@ if (!targetHost) skip(`hc のマシン ${opts.on} が無い（hc machine ls）`)
 if (!map.connected.has(targetHost)) skip(`マシン ${opts.on} につながっていない`);
 
 if (opts.on) {
+  // ホームを引けなければ（時間切れなど）、読み替えも確かめもせずに起動する。前は引かずに起動していて、相手の形で渡されたパスなら通るため。
   const target = machineHome(opts.on);
-  if (!target) skip(`${opts.on} のホームを引けない（${hcError()}）。--cwd をそのマシンの形で渡す`);
-  const cwd = cwdForMachine(opts.cwd, { localHome: os.homedir(), localWindows: process.platform === 'win32', targetHome: target.home, targetWindows: target.windows });
-  if (cwd !== opts.cwd) log(`--cwd を ${opts.on} のホームに合わせた: ${cwd}`);
-  opts.cwd = cwd;
-  const exists = folderExists(opts.on, opts.cwd, target.windows);
-  if (exists === false) skip(`${opts.on} に ${opts.cwd} が無い。そのマシンにある作業フォルダーを --cwd に渡す。何も変えていない`);
-  if (exists === null) log(`${opts.on} に ${opts.cwd} があるかを確かめられない（${hcError()}）。そのまま起動する`);
+  if (!target) log(`${opts.on} のホームを引けない（${hcError()}）。--cwd を読み替えずに起動する`);
+  else {
+    const cwd = cwdForMachine(opts.cwd, { localHome: os.homedir(), localWindows: process.platform === 'win32', targetHome: target.home, targetWindows: target.windows });
+    if (cwd !== opts.cwd) log(`--cwd を ${opts.on} のホームに合わせた: ${cwd}`);
+    opts.cwd = cwd;
+    const exists = folderExists(opts.on, opts.cwd, target.windows);
+    if (exists === false) skip(`${opts.on} に ${opts.cwd} が無い。そのマシンにある作業フォルダーを --cwd に渡す。何も変えていない`);
+    if (exists === null) log(`${opts.on} に ${opts.cwd} があるかを確かめられない（${hcError()}）。そのまま起動する`);
+  }
 } else if (!fs.existsSync(opts.cwd)) {
   skip(`${opts.cwd} が無い。このマシンにある作業フォルダーを --cwd に渡す。何も変えていない`);
 }
