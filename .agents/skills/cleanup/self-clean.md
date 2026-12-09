@@ -11,7 +11,7 @@
 
 ## 手順
 
-1. **空きを記録する。** ホームのあるボリュームを測る。macOS / Linux は `df -h ~`、Windows は `(Get-Item ~).PSDrive`。
+1. **空きを記録する。** 頼みに書かれた場所（`~` はホーム。書かれていなければホーム）のボリュームを測る。macOS / Linux は `df -h <場所>`、Windows は `(Get-Item '<場所>').PSDrive`。
 2. **片付ける場所を挙げる。** 元の clone（頼みに書かれたパス）と、`git worktree list` に出る worktree の、`Cargo.toml` の隣にある `target/`。
 3. **使用中のものを外す。** `ps -Ao pid,command`（Windows は `Get-CimInstance Win32_Process | Select-Object ProcessId,CommandLine`）で、コマンドラインにリポジトリのパスを含むプロセスを見る。リポジトリがシンボリックリンクやジャンクションなら、実体のパス（Windows は `(Get-Item -LiteralPath '<パス>').Target`）でも探す。コマンドラインには実体のパスが出るため。`cargo` 自身のコマンドラインにはパスが出ないが、ビルド中は子の `rustc` の引数に `target/` のパスが出る。Windows ではこの方法で作業フォルダを読めないので、使用中か迷うフォルダは見送る。
    - ビルド（`cargo`・`rustc`）や開発サーバーが、その `target/` のある場所で動いていれば、その場所は今回は飛ばす。エディターの `rust-analyzer` は数えない。
@@ -19,7 +19,7 @@
 4. **消す。** 1件ずつ実行し、1件失敗しても残りを続ける。
    1. 日々の開発で使わないプロファイルとターゲット: `target/` 直下の `debug` 以外のフォルダーのうち、中に14日以内に更新されたファイルが無いもの（`find target/<名前> -type f -mtime -14 -print -quit` が何も出さない）。`release` は `cargo clean --release`、ほかのプロファイルは `cargo clean --profile <名前>`、ターゲットの三つ組（`x86_64-pc-windows-msvc` など）は `cargo clean --target <三つ組>`。`--manifest-path` で場所を指す。
    2. incremental: `target/<profile>/incremental/` を削除する（`rm -rf` に絶対パスで、1件ずつ）。作り直すのはワークスペースのクレートだけで、依存は作り直さない。
-   3. ここまでで空きが戻ったとみるライン（`config.local.json` の `diskWatch.recoverGB`、既定 30GB）に届かなければ、このリポジトリの `target/` ごとに `cargo clean --profile dev` する（手順3で飛ばした場所は除く）。依存の版を上げた後の古い成果物は、これでしか消えない（cargo の target の GC は 2026-10 の時点で nightly のみ）。次のビルドは依存から作り直しになる。
+   3. ここまでで、手順1で測ったボリュームの空きが戻ったとみるライン（`config.local.json` の `diskWatch.recoverGB`、既定 30GB）に届かなければ、このリポジトリの `target/` ごとに `cargo clean --profile dev` する（手順3で飛ばした場所は除く）。依存の版を上げた後の古い成果物は、これでしか消えない（cargo の target の GC は 2026-10 の時点で nightly のみ）。次のビルドは依存から作り直しになる。
 5. **止められた行の許可を聞く。** 権限の判定で止められた行があれば、ほかの行を全部済ませてから、まとめて1回だけユーザーに許可を聞く。Claude Code なら `AskUserQuestion` のダイアログに、消すパス・大きさ・失うものを書く。許可が出たら消し、断られたら報告に書く。ダイアログを出せないエージェントは、聞かずに報告に書く。
 6. **頼んだセッションに返す。** 空きの前後、消したもの、飛ばしたもの（理由）を返す（Claude Code なら SendMessage）。
 
