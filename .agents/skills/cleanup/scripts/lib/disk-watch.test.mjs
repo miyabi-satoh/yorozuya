@@ -1,23 +1,31 @@
 // node --test lib/disk-watch.test.mjs
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import { test } from 'node:test';
 
 import { configOf, decide, GB, locationState, RENOTIFY_AFTER_MS, stateOf } from './disk-watch.mjs';
 
-const config = { minFreeGB: 20, recoverGB: 30, paths: [] };
+const config = { minFreeGB: 20, recoverGB: 30, paths: [], ignored: [] };
 const T = 1_000_000_000;
 
 test('設定: 無い・読めない値は既定、戻りのラインは切るラインより下げない', () => {
-  assert.deepEqual(configOf(undefined), { minFreeGB: 20, recoverGB: 30, paths: [] });
-  assert.deepEqual(configOf('not json'), { minFreeGB: 20, recoverGB: 30, paths: [] });
-  assert.deepEqual(configOf('{"diskWatch":{"minFreeGB":-1,"recoverGB":"x","sharedCachesRepo":"knowledge"}}'), { minFreeGB: 20, recoverGB: 30, paths: [] });
-  assert.deepEqual(configOf('{"diskWatch":{"minFreeGB":50,"recoverGB":40}}'), { minFreeGB: 50, recoverGB: 50, paths: [] });
-  assert.deepEqual(configOf('{"diskWatch":{"minFreeGB":10,"recoverGB":15}}'), { minFreeGB: 10, recoverGB: 15, paths: [] });
+  assert.deepEqual(configOf(undefined), { minFreeGB: 20, recoverGB: 30, paths: [], ignored: [] });
+  assert.deepEqual(configOf('not json'), { minFreeGB: 20, recoverGB: 30, paths: [], ignored: [] });
+  assert.deepEqual(configOf('{"diskWatch":{"minFreeGB":-1,"recoverGB":"x","sharedCachesRepo":"knowledge"}}'), { minFreeGB: 20, recoverGB: 30, paths: [], ignored: [] });
+  assert.deepEqual(configOf('{"diskWatch":{"minFreeGB":50,"recoverGB":40}}'), { minFreeGB: 50, recoverGB: 50, paths: [], ignored: [] });
+  assert.deepEqual(configOf('{"diskWatch":{"minFreeGB":10,"recoverGB":15}}'), { minFreeGB: 10, recoverGB: 15, paths: [], ignored: [] });
 });
 
 test('設定: paths は文字列の配列だけを読み、空と重なりを落とす', () => {
   assert.deepEqual(configOf('{"diskWatch":{"paths":"D:\\\\"}}').paths, []);
-  assert.deepEqual(configOf('{"diskWatch":{"paths":["D:\\\\", "", "  ", 3, null, "D:\\\\", "E:\\\\"]}}').paths, ['D:\\', 'E:\\']);
+  const win = configOf('{"diskWatch":{"paths":["D:\\\\", "", "  ", 3, null, "D:\\\\", "E:\\\\"]}}', path.win32.isAbsolute);
+  assert.deepEqual(win.paths, ['D:\\', 'E:\\']);
+});
+
+test('設定: 絶対パスでないもの（~ を含む）は測らずに ignored に回す', () => {
+  const posix = configOf('{"diskWatch":{"paths":["~", "~/repos", "repos", "/mnt/data", "D:\\\\"]}}', path.posix.isAbsolute);
+  assert.deepEqual(posix.paths, ['/mnt/data']);
+  assert.deepEqual(posix.ignored, ['~', '~/repos', 'repos', 'D:\\']);
 });
 
 test('状態: 場所ごとに読み、読めない場所は、ラインを切っていないもの', () => {
@@ -25,6 +33,8 @@ test('状態: 場所ごとに読み、読めない場所は、ラインを切っ
   assert.deepEqual(stateOf('{"low":"yes"}'), {});
   assert.deepEqual(stateOf('{"volumes":{"~":{"low":true,"at":5,"free":7},"D:\\\\":{"low":"x"}}}'), { '~': { low: true, at: 5, free: 7 } });
   assert.deepEqual(locationState({}, 'D:\\'), { low: false, at: 0, free: null });
+  assert.deepEqual(locationState({}, 'constructor'), { low: false, at: 0, free: null });
+  assert.deepEqual(stateOf('{"volumes":{"__proto__":{"low":true,"at":5,"free":7}}}'), {});
   assert.deepEqual(locationState({ '~': { low: true, at: 5, free: 7 } }, '~'), { low: true, at: 5, free: 7 });
 });
 

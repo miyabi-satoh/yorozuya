@@ -2,6 +2,6 @@
   "diskWatch": {
     "minFreeGB": 20,
     "recoverGB": 30,
-    "paths": ["D:\\"]
+    "paths": []
   }
 }

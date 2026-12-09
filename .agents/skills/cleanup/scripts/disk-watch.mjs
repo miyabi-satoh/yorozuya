@@ -32,6 +32,7 @@ try {
   configText = undefined;
 }
 const config = configOf(configText);
+for (const p of config.ignored) say(`diskWatch.paths の ${p} は絶対パスでないので測らない`);
 
 // 前の回までに溜めた知らせを先に送る（溜めたまま次の知らせを待つと、hub に届くのが遅れる）。失敗しても測るのは続ける。
 const flushed = flushPending();
@@ -57,7 +58,7 @@ const seenDevices = new Map();
 for (const { label, path: where } of locations) {
   const previous = locationState(states, label);
   // 測れなかった・知らせを残せなかった場所は、前の状態のまま残す（次の回で知らせ直すため）。
-  if (states[label]) nextStates[label] = states[label];
+  if (Object.hasOwn(states, label)) nextStates[label] = states[label];
   let free;
   try {
     // 同じボリュームの場所を2回測ると、同じ空きで知らせが2つ出る。前の場所と同じボリュームなら測らない。
