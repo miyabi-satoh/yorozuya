@@ -64,8 +64,8 @@ if (opts.on) {
     if (exists === false) skip(`${opts.on} に ${opts.cwd} が無い。そのマシンにある作業フォルダーを --cwd に渡す。何も変えていない`);
     if (exists === null) log(`${opts.on} に ${opts.cwd} があるかを確かめられない（${hcError()}）。そのまま起動する`);
   }
-} else if (!fs.existsSync(opts.cwd)) {
-  skip(`${opts.cwd} が無い。このマシンにある作業フォルダーを --cwd に渡す。何も変えていない`);
+} else if (!fs.statSync(opts.cwd, { throwIfNoEntry: false })?.isDirectory()) {
+  skip(`${opts.cwd} というフォルダーが無い。このマシンにある作業フォルダーを --cwd に渡す。何も変えていない`);
 }
 
 const fleet = liveClaudeTerminals(map);
