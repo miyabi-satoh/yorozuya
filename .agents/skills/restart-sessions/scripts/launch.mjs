@@ -2,6 +2,9 @@
 // claude のセッションを起動し、起動したセッションを、呼び出し元の子として一覧に記録する。`hc run` を直に使わず、これを通す。
 // usage: launch.mjs --title <作業の題> --cwd <作業フォルダー> [--on <hc のマシン名>] [--name <端末の名前>] [--alongside] [--parent-user] -- claude [--model M --effort E] "<依頼>"
 //
+// 0. --cwd を起動先のマシンの形にする。呼び出し元は自分のマシンの形で書く（シェルが ~ を自分のホームに展開する）が、ホームは OS ごとに違う
+//    （/Users・/home・C:\Users）ので、呼び出し元のホームの下のパスは相手のホームの下に読み替える。起動先にフォルダーが無ければ SKIP する。
+//    hc run は cwd が無いと「cannot start "claude"」と program が無いような文で落ち、読み違えるため（2026-12-09 に Aero で起きた）。
 // 1. 同じリポジトリ（worktree も含む）で動いている claude のセッションを、全マシン分並べる。あれば起動せずに SKIP する。
 //    渡す・新しく起動する・todo にするは、呼び出し元のセッションが決める（判断はセッションが持つ）。起動すると決めたら --alongside で流し直す。
 // 2. 起動は `hc run --bg --no-parent`。--no-parent は、呼び出し元の program が終わっても道連れにしないため（親が先に終わることもある）。
@@ -13,11 +16,13 @@
 //    セッションIDを引けないまま（起動の時のダイアログで止まっているなど）でも記録し、後の突き合わせが埋める。
 // 終了コード: 0 は起動した（一覧に記録できなかったときは stderr に書く）。1 は SKIP（起動していない）か FAIL（起動したが claude がすぐ終わった）。
 
+import fs from 'node:fs';
+import os from 'node:os';
 import { basename } from 'node:path';
 
 import { reporter } from './lib/cli.mjs';
 import { liveClaudeTerminals, machineMap, selfWho, splitAddress } from './lib/fleet.mjs';
-import { hc, hcError, NAME_PATTERN, sessionOf, sleep, slugName, terminalInfo, waitForStart } from './lib/hc.mjs';
+import { cwdForMachine, folderExists, hc, hcError, machineHome, NAME_PATTERN, sessionOf, sleep, slugName, terminalInfo, waitForStart } from './lib/hc.mjs';
 import { callRegistry } from './lib/registry-client.mjs';
 import { repoKey } from './lib/registry.mjs';
 
@@ -46,6 +51,19 @@ if (!map) skip(`hc machine ls を読めない（${hcError()}）`);
 const targetHost = opts.on ? map.byName.get(opts.on) : map.local;
 if (!targetHost) skip(`hc のマシン ${opts.on} が無い（hc machine ls）`);
 if (!map.connected.has(targetHost)) skip(`マシン ${opts.on} につながっていない`);
+
+if (opts.on) {
+  const target = machineHome(opts.on);
+  if (!target) skip(`${opts.on} のホームを引けない（${hcError()}）。--cwd をそのマシンの形で渡す`);
+  const cwd = cwdForMachine(opts.cwd, { localHome: os.homedir(), localWindows: process.platform === 'win32', targetHome: target.home, targetWindows: target.windows });
+  if (cwd !== opts.cwd) log(`--cwd を ${opts.on} のホームに合わせた: ${cwd}`);
+  opts.cwd = cwd;
+  const exists = folderExists(opts.on, opts.cwd, target.windows);
+  if (exists === false) skip(`${opts.on} に ${opts.cwd} が無い。そのマシンにある作業フォルダーを --cwd に渡す。何も変えていない`);
+  if (exists === null) log(`${opts.on} に ${opts.cwd} があるかを確かめられない（${hcError()}）。そのまま起動する`);
+} else if (!fs.existsSync(opts.cwd)) {
+  skip(`${opts.cwd} が無い。このマシンにある作業フォルダーを --cwd に渡す。何も変えていない`);
+}
 
 const fleet = liveClaudeTerminals(map);
 if (!fleet) skip(`hc の端末の一覧を読めない（${hcError()}）`);

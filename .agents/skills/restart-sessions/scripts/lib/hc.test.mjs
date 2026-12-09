@@ -10,6 +10,7 @@ import { test } from 'node:test';
 import {
   claudeBinOf,
   claudeFlagsOf,
+  cwdForMachine,
   cwdOf,
   draftAfterProbe,
   draftFromHcScreen,
@@ -178,7 +179,11 @@ case "$1" in
   rm) echo '{"removed":"t9"}' ;;
   ls) echo '{"terminals":[],"hidden_finished":0,"machines":[]}' ;;
   keys) ;;
+  spawnfail) echo '{"error":{"hint":"check the program name and cwd","kind":"spawn_failed","message":"cannot start \\"claude\\": No such file or directory (os error 2)"}}' >&2; exit 1 ;;
   exec)
+    # bin/nosh があれば sh を起動できないマシン（Windows）。--cwd が /missing なら、そのフォルダーが無い。
+    if [ -e '${bin}/nosh' ] && printf '%s\n' "$@" | grep -qx /bin/sh; then echo '{"error":{"kind":"spawn_failed","message":"cannot start \\"/bin/sh\\": No such file or directory (os error 2)"}}' >&2; exit 1; fi
+    if printf '%s\n' "$@" | grep -qx /missing; then echo '{"error":{"kind":"spawn_failed","message":"cannot start folder /missing: No such file or directory (os error 2)"}}' >&2; exit 1; fi
     # bin/nopath があれば、名前の claude を起動できない core（spawn_failed）になる。ホームは /h（--on の先）。
     if [ -e '${bin}/nopath' ] && printf '%s\n' "$@" | grep -qx claude; then echo '{"error":{"kind":"spawn_failed","message":"cannot start claude"}}' >&2; exit 1; fi
     case "$*" in *'printf %s'*|*USERPROFILE*) printf '{"code":0,"stdout":"%s"}\n' "$(printf '/h' | base64)"; exit 0 ;; esac
@@ -376,4 +381,43 @@ test('起動し直す claude には、引き継いだ flags を依頼の前に�
     'rencon handover run t1b -- --json --bg --no-parent --cwd /w --name k -- claude --model sonnet --effort high r',
     't3|unsetunset|run --json --bg --no-parent --cwd /w --name k -- claude --model sonnet --effort high r',
   ]);
+});
+
+test('呼び出し元のホームの下の --cwd を、起動先のマシンのホームの下に読み替える', () => {
+  const mac = { localHome: '/Users/masayuki', localWindows: false };
+  const win = { localHome: 'C:\\Users\\masayuki', localWindows: true };
+  const toLinux = { targetHome: '/home/masayuki', targetWindows: false };
+  const toWin = { targetHome: 'C:\\Users\\masayuki', targetWindows: true };
+  const toMac = { targetHome: '/Users/masayuki/', targetWindows: false };
+  assert.equal(cwdForMachine('/Users/masayuki/Projects/mawok', { ...mac, ...toLinux }), '/home/masayuki/Projects/mawok');
+  assert.equal(cwdForMachine('/Users/masayuki/Projects/mawok/', { ...mac, ...toWin }), 'C:\\Users\\masayuki\\Projects\\mawok');
+  assert.equal(cwdForMachine('/Users/masayuki', { ...mac, ...toLinux }), '/home/masayuki');
+  // Windows の呼び出し元は、大文字小文字と区切りの違い（Git Bash が渡す C:/…）を問わない
+  assert.equal(cwdForMachine('c:\\users\\masayuki\\Projects\\x', { ...win, ...toMac }), '/Users/masayuki/Projects/x');
+  assert.equal(cwdForMachine('C:/Users/masayuki/Projects/x', { ...win, ...toLinux }), '/home/masayuki/Projects/x');
+  assert.equal(cwdForMachine('/home/masayuki/Projects/x', { localHome: '/home/masayuki/', localWindows: false, ...toMac }), '/Users/masayuki/Projects/x');
+  // ホームの外と、名前の頭だけが同じフォルダーは読み替えない（相手の形で書かれたパスもそのまま）
+  assert.equal(cwdForMachine('/tmp/x', { ...mac, ...toLinux }), '/tmp/x');
+  assert.equal(cwdForMachine('/Users/masayukix/p', { ...mac, ...toLinux }), '/Users/masayukix/p');
+  assert.equal(cwdForMachine('/Users/masayuki/Projects/knowledge', { ...win, ...toMac }), '/Users/masayuki/Projects/knowledge');
+});
+
+test('hc のエラーの hint を、失敗の理由に残す（run の spawn_failed は cwd が無いことを hint にしか書かない）', { skip: process.platform === 'win32' }, (t) => {
+  const { call } = fakeHc(t);
+  const result = call(`console.log(hc.hc(['spawnfail']), hc.hcError(), hc.hcErrorKind());`);
+  assert.equal(result.stdout.trim(), 'null cannot start "claude": No such file or directory (os error 2)（check the program name and cwd） spawn_failed');
+});
+
+test('ほかのマシンのホームは sh で引き、sh を起動できなければ PowerShell で引いて Windows とする', { skip: process.platform === 'win32' }, (t) => {
+  const { call, seen, bin } = fakeHc(t);
+  assert.equal(call(`console.log(JSON.stringify(hc.machineHome('aero')));`).stdout.trim(), '{"home":"/h","windows":false}');
+  fs.writeFileSync(path.join(bin, 'nosh'), '');
+  assert.equal(call(`console.log(JSON.stringify(hc.machineHome('nano')));`).stdout.trim(), '{"home":"/h","windows":true}');
+  assert.match(seen().at(-1), /exec --json --on nano powershell .*USERPROFILE/);
+});
+
+test('ほかのマシンのフォルダーの有無を、hc exec --cwd で見る', { skip: process.platform === 'win32' }, (t) => {
+  const { call, seen } = fakeHc(t);
+  assert.equal(call(`console.log(hc.folderExists('aero', '/w', false), hc.folderExists('aero', '/missing', false));`).stdout.trim(), 'true false');
+  assert.equal(seen()[0], 't3|unsetunset|exec --json --on aero --cwd /w /bin/sh -c :');
 });
