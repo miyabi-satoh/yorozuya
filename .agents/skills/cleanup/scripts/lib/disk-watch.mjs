@@ -1,13 +1,13 @@
 // ディスクの空きの見張り（../disk-watch.mjs）の判断。測る・読む・書くは呼び出し側が持ち、ここは値だけを扱う。
 
+import path from 'node:path';
+
 export const GB = 1024 ** 3;
 const DEFAULT_MIN_FREE_GB = 20;
 const DEFAULT_RECOVER_GB = 30;
 // ラインを切ったままなら、1日おきに知らせ直す。片付けても戻らなかったことを、hub が知って次の手（ユーザーが選んで消す）に進めるため。
 // 短くすると、戻らないままのマシンに片付けのセッションが何度も起きる。
 export const RENOTIFY_AFTER_MS = 24 * 60 * 60 * 1000;
-
-import path from 'node:path';
 
 // 設定は config.local.json の diskWatch。無い・読めない値は既定値。recoverGB は minFreeGB より小さくしない。
 // paths は、ホームのほかに見張る場所（リポジトリを別のドライブに置くマシンの、そのドライブなど）。ラインは全部の場所で共通。
