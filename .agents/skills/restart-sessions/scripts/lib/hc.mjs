@@ -93,7 +93,8 @@ function runCli(program, argv, { env, timeout, payload }) {
   }
   const error = parseHcError(run.stderr ?? '');
   lastKind = error?.kind ?? '';
-  lastError = error?.message ?? (run.stderr || run.stdout || `hc の終了コード ${run.status}`);
+  // hint は残す。run の spawn_failed は message が program の名前しか言わず、cwd が無いことは hint にしか出ないため。
+  lastError = error?.message ? `${error.message}${error.hint ? `（${error.hint}）` : ''}` : run.stderr || run.stdout || `hc の終了コード ${run.status}`;
   return null;
 }
 
@@ -190,13 +191,49 @@ export function claudeBinOf(info) {
   return typeof argv0 === 'string' && /^(\/|[A-Za-z]:[\\/]|\\\\)/.test(argv0) && CLAUDE_NAME.test(argv0) ? argv0 : '';
 }
 
-// そのマシンのホームフォルダー。引けなければ ''。Windows 以外は、PATH が足りなくても起動できるよう sh をパスで呼ぶ。
+// ほかのマシンで流す小さなシェル。Windows 以外は、PATH が足りなくても起動できるよう sh をパスで呼ぶ。
+const shellArgv = (windows, script) =>
+  windows ? ['powershell', '-NoProfile', '-NonInteractive', '-Command', script.ps] : ['/bin/sh', '-c', script.sh];
+const HOME_SCRIPT = { ps: 'try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}; $env:USERPROFILE', sh: 'printf %s "$HOME"' };
+
+// そのマシンのホームフォルダー。引けなければ ''。
 function homeOf(machine, windows) {
   if (!machine) return os.homedir();
-  const argv = windows
-    ? ['powershell', '-NoProfile', '-NonInteractive', '-Command', 'try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}; $env:USERPROFILE']
-    : ['/bin/sh', '-c', 'printf %s "$HOME"'];
-  return execStdout(hc(['exec', '--on', machine, ...argv]))?.trim() ?? '';
+  return execStdout(hc(['exec', '--on', machine, ...shellArgv(windows, HOME_SCRIPT)]))?.trim() ?? '';
+}
+
+// ほかのマシンのホームと、Windows か。OS は hc machine ls に出ないので、sh を起動できず（spawn_failed）PowerShell で引けたら Windows とする。
+// 引けなければ null（理由は hcError()）。
+export function machineHome(machine) {
+  const home = homeOf(machine, false);
+  if (home) return { home, windows: false };
+  if (lastKind !== 'spawn_failed') return null;
+  const winHome = homeOf(machine, true);
+  return winHome ? { home: winHome, windows: true } : null;
+}
+
+// 呼び出し元のホームの下のパスを、相手のマシンのホームの下に読み替える。ホームの外のパスはそのまま返す。
+// 呼び出し元は自分のマシンの形でパスを書く（シェルが ~ を自分のホームに展開する）が、ホームは OS ごとに違う（/Users・/home・C:\Users）ため。
+export function cwdForMachine(cwd, { localHome, localWindows, targetHome, targetWindows }) {
+  const trim = (p) => p.replace(/[\\/]+$/, '');
+  const norm = (p) => (localWindows ? trim(p).replace(/\//g, '\\').toLowerCase() : trim(p));
+  const from = norm(localHome);
+  const path = norm(cwd);
+  if (!from || (path !== from && !path.startsWith(`${from}${localWindows ? '\\' : '/'}`))) return cwd;
+  const rest = trim(cwd).slice(trim(localHome).length).split(/[\\/]+/).filter(Boolean);
+  return [trim(targetHome), ...rest].join(targetWindows ? '\\' : '/');
+}
+
+// ほかのマシンにそのフォルダーがあるか。true・false、分からなければ null（理由は hcError()）。
+// hc exec は、--cwd のフォルダーが無いと spawn_failed で「cannot start folder <パス>: …」を返す（hc 0.1.21 で実測）。
+export function folderExists(machine, folder, windows) {
+  const result = hc(['exec', '--on', machine, '--cwd', folder, ...shellArgv(windows, { ps: 'exit 0', sh: ':' })]);
+  if (result) {
+    if (result.code === 0) return true;
+    lastError = `確かめのシェルが終了コード ${result.code ?? '不明'} で終わった`;
+    return null;
+  }
+  return lastKind === 'spawn_failed' && lastError.includes(folder) ? false : null;
 }
 
 // 端末の今のセッションID。引けなければ ''。Windows のマシンかは、作業フォルダーにドライブ文字があるかで見る。
