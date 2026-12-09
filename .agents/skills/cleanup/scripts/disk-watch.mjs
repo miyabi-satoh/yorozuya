@@ -68,16 +68,13 @@ for (const { label, path: where } of locations) {
       delete nextStates[label];
       continue;
     }
-    seenDevices.set(device, label);
     const stats = statfsSync(where);
     free = Number(stats.bavail) * Number(stats.bsize);
+    if (!Number.isFinite(free)) throw new Error('空きが数でない');
+    // 測れた場所だけをそのボリュームの代表にする。測れなかった場所で塞ぐと、同じボリュームの後の場所も測られないため。
+    seenDevices.set(device, label);
   } catch (error) {
     say(`${label} の空きを測れない: ${error.message}`);
-    failed = true;
-    continue;
-  }
-  if (!Number.isFinite(free)) {
-    say(`${label} の空きを測れない`);
     failed = true;
     continue;
   }

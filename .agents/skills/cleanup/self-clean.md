@@ -12,7 +12,7 @@
 ## 手順
 
 1. **空きを記録する。** 頼みに書かれた場所（`~` はホーム。書かれていなければホーム）のボリュームを測る。macOS / Linux は `df -h <場所>`、Windows は `(Get-Item '<場所>').PSDrive`。
-2. **片付ける場所を挙げる。** 元の clone（頼みに書かれたパス）と、`git worktree list` に出る worktree の、`Cargo.toml` の隣にある `target/`。
+2. **片付ける場所を挙げる。** 元の clone（頼みに書かれたパス）と、`git worktree list` に出る worktree の、`Cargo.toml` の隣にある `target/`。手順1で測ったボリュームの外にあるもの（シンボリックリンクやジャンクションの先が別のドライブのものを含む）は除く。消しても、ラインを切ったボリュームの空きは戻らないため。
 3. **使用中のものを外す。** `ps -Ao pid,command`（Windows は `Get-CimInstance Win32_Process | Select-Object ProcessId,CommandLine`）で、コマンドラインにリポジトリのパスを含むプロセスを見る。リポジトリがシンボリックリンクやジャンクションなら、実体のパス（Windows は `(Get-Item -LiteralPath '<パス>').Target`）でも探す。コマンドラインには実体のパスが出るため。`cargo` 自身のコマンドラインにはパスが出ないが、ビルド中は子の `rustc` の引数に `target/` のパスが出る。Windows ではこの方法で作業フォルダを読めないので、使用中か迷うフォルダは見送る。
    - ビルド（`cargo`・`rustc`）や開発サーバーが、その `target/` のある場所で動いていれば、その場所は今回は飛ばす。エディターの `rust-analyzer` は数えない。
    - `target/<profile>/` のバイナリが動いていれば（常駐させているアプリなど）、そのプロファイルは消さない。
