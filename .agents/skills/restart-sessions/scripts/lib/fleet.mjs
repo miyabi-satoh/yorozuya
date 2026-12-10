@@ -42,10 +42,10 @@ export function addressOf(row, map) {
   return name ? `${name}/${row.terminal}` : null;
 }
 
-// 呼び出し元自身（HC_TERMINAL_ID の端末で claude が動いているとき）。claude の端末でなければ null。
-export function selfWho(map) {
+// 呼び出し元自身（HC_TERMINAL_ID の端末で claude が動いているとき）。claude の端末でなければ null。map は local だけを使う。
+export function selfWho(map, { timeout } = {}) {
   const self = selfId();
-  const info = self ? terminalInfo(self) : null;
+  const info = self ? terminalInfo(self, { timeout }) : null;
   if (!info || !isClaude(info)) return null;
   return { sid: sessionOf(info), machine: map.local, terminal: self, name: info.name ?? '', cwd: cwdOf(info), title: info.title ?? '', info };
 }

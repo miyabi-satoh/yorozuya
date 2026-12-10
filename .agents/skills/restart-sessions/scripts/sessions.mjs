@@ -107,8 +107,9 @@ if (op === 'claim' || op === 'release') {
 }
 if (op === 'claims') {
   // 効いている着手の印。呼び出し元を引ければ、各項目に mine が付く。一覧のマシンに届かなければ、待たずに SKIP。
-  const map = machineMap();
-  const me = map ? selfWho(map) : null;
+  // 呼び出し元は、hc machine ls を使わず（selfWho が使うのはこのマシンの名前だけ）、hc get 1回を短い時間切れで引く。
+  // 一覧への呼び出し（lib/registry-client.mjs の QUICK）と合わせて、呼ぶ側の待ち時間に収めるため。
+  const me = selfWho({ local: localHost() }, { timeout: 3_000 });
   const outcome = callRegistry('claims', me ? { sid: me.sid, machine: me.machine, terminal: me.terminal } : {});
   for (const note of outcome.notes ?? []) log(note);
   if (outcome.disabled) skip('config.local.json に registry が無いので、着手の印を読めない');
