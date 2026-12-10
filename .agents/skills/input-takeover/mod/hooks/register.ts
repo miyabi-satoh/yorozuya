@@ -249,14 +249,11 @@ const effectiveLock = async ($: EngineInterface) => (await lockStatus($)).lock ?
 // 鍵を置く前に、ユーザーに AskUserQuestion のダイアログで了承を取る（input-takeover skill の手順1）。画面とフォーカスを奪うので、ユーザーが手を離せる時機をユーザーが決める。
 // 返答の文で問うのでなくダイアログにするのは、答えを mod が自分で受け取れるため（セッションが了承を得たと言うだけでは確かめられない）と、ダイアログなら通知が飛び、席を外していても気づけるため。
 // 問いは start の中で出すので、伝えた操作（what）と了承がずれず、ほかのセッションの知らせを了承と取り違えることもない。
-// 了承の要る start は2回に分ける。1回目は、何をするかと注意（briefing）を返すだけで、セッションがそれを返答の地の文でユーザーに伝える。2回目に、同じ引数なら、固定の短い問い（QUESTION）をダイアログで出す。
-// ADR: 問いを固定の短い1文にし、中身は先に地の文で伝える。$.ui.ask は AskUserQuestion の呼び出しとしてセッションの PreToolUse の hook を通り、長い問いを断る hook があると、ダイアログが出ないまま断られるため（2026-12-06 に実際に起き、了承がすべて断られた）。長い問いは、スマホの画面で選択肢を外へ押し出すため。
+// 了承の要る start は、何をするかと注意（briefing）を問いの文に入れたダイアログを、その場で出す。
+// ADR: 何に了承するかは、セッションの地の文でなく問いの文に入れる。ターンの途中でセッションが道具の前に書いた長い文は、Claude Code が短い要約に置き換えて表示し、ユーザーに届かないため。注意が多いとスマホの画面で選択肢が下へ押し出されるが、何に了承するかを欠かせないので受け入れる。$.ui.ask は AskUserQuestion の呼び出しとして PreToolUse の hook を通るので、問いの形を絞る hook を置くなら、見出し「入力の占有」と選択肢「始める」「やめる」でこのダイアログを見分けて通す。
 const APPROVE = '始める'
-const QUESTION = '上に書いた内容で、画面・キーボード・マウスを使い始めてよいですか？'
-// 伝えてから問うまでの間。過ぎたら伝え直させる（伝えた文がユーザーの目に入る所から流れていくため）。
-const BRIEF_TTL_MS = 10 * 60 * 1000
-// 1回目の start の結果の目印。
-const BRIEF_MARK = 'まだ問わず、鍵も置いていません。'
+const HEADER = '入力の占有'
+const ASK_LINE = '画面・キーボード・マウスを使い始めてよいですか？'
 
 // 了承してから始まるまでの間。ダイアログに答えた手を離す時間を取る。
 // $.clock の待ちは hook の持ち時間（10秒）に数えられ、超えると start が打ち切られるので、それより短くする。
@@ -298,14 +295,8 @@ const briefing = (what: string, minutes: number, rules: MachineRules, notes: str
   [
     `「${what}」で、${rules.machine}画面・キーボード・マウスを${minutes}分ほど使います（了承から${GRACE_MS / 1000}秒後に始めます）。その間:`,
     ...[...rules.user, ...notes].map(rule => `・${rule}`),
-    `この後、ダイアログで「${QUESTION}」と聞きます。始めると、返すまでの${APPROVAL_TTL_MS / 60000}分のうちは、別の操作に移るときも聞きません。返した後・時間切れの後と、作業に限った注意があるときは聞きます。`,
-  ].join('\n')
-
-const briefResult = (text: string) =>
-  [
-    `${BRIEF_MARK}次の文を、そのまま返答の地の文でユーザーに伝えてください。伝えたら、ほかの道具を1つ呼び（Bash の true など。ダイアログと同じ応答の文は、ダイアログに答えるまで会話の記録に書かれないことがあるため）、次の応答で、同じ引数の start だけを呼び直してください。そのときダイアログで「${QUESTION}」と聞きます。返答の文では了承を問いません（ダイアログが了承なので、二度聞きになるため）。`,
-    '---',
-    text,
+    `了承から${APPROVAL_TTL_MS / 60000}分は、別の操作に移るときも聞きません。`,
+    ASK_LINE,
   ].join('\n')
 
 async function platformOf($: EngineInterface): Promise<Platform> {
@@ -329,9 +320,9 @@ async function homeDir($: EngineInterface) {
   return home.replace(/\\/g, '/').replace(/\/+$/, '')
 }
 
-// 鍵の隣に置く、この mod だけが使う記録（了承・終わったセッションの鍵・伝えた文）と、土台が書く知らせの札（claims）。
-// 了承・終わり・伝えた文の記録は、読んでから書くまでにほかのセッションに消されても、問い直す・伝え直すか、終わりの hook の書き直しで済む。
-async function recordPath($: EngineInterface, name: 'approved' | 'ended' | 'claims' | 'briefed') {
+// 鍵の隣に置く、この mod だけが使う記録（了承・終わったセッションの鍵）と、土台が書く知らせの札（claims）。
+// 了承・終わりの記録は、読んでから書くまでにほかのセッションに消されても、問い直すか、終わりの hook の書き直しで済む。
+async function recordPath($: EngineInterface, name: 'approved' | 'ended' | 'claims') {
   return `${await homeDir($)}/.claude/locks/input.${name}.json`
 }
 
@@ -364,23 +355,6 @@ async function recordApproval($: EngineInterface, session: string, approvedAt: n
   } catch {
     // 上のとおり。
   }
-}
-
-// 伝えた文の記録。セッションごとに1つ。古いものは書くときに落とす。
-type Brief = { text: string; at: number }
-// 未来の時刻は、壊れた記録とみなして伝え直す（了承の記録の isFresh と同じ）。
-const isFreshBrief = (at: unknown, now: number) => typeof at === 'number' && now - at >= 0 && now - at < BRIEF_TTL_MS
-async function writeBrief($: EngineInterface, session: string, brief: Brief | undefined) {
-  const now = await $.clock.now()
-  const path = await recordPath($, 'briefed')
-  const kept = Object.fromEntries(Object.entries(await readRecord<Brief>($, path)).filter(([id, b]) => id !== session && isFreshBrief(b?.at, now)))
-  await $.fs.write(path, JSON.stringify(brief === undefined ? kept : { ...kept, [session]: brief }))
-}
-async function takeBrief($: EngineInterface, session: string): Promise<Brief | undefined> {
-  const brief = (await readRecord<Brief>($, await recordPath($, 'briefed')))[session]
-  if (brief === undefined) return undefined
-  await writeBrief($, session, undefined)
-  return typeof brief?.text === 'string' && typeof brief.at === 'number' ? brief : undefined
 }
 
 // 鍵が外れたら・切れたら、すぐユーザーに知らせる。ユーザーは、いつ手元の操作に戻ってよいかを自分では知れないため。
@@ -554,17 +528,9 @@ async function start($: EngineInterface, input: { what?: unknown; minutes?: unkn
   let approvedAt = 0
   if (asks) {
     const text = briefing(what, minutes, rules, (notes as string[] | undefined) ?? [])
-    const now = await $.clock.now()
-    const brief = await takeBrief($, session)
-    // 伝えていない・伝えた後に引数や注意が変わった・伝えてから時間が経ったときは、問わずに伝える文を返す。
-    // 1回伝えたら1回だけ問う（takeBrief が記録を消す）。答えがどうであれ、次に問うときはまた伝える。
-    if (brief === undefined || brief.text !== text || !isFreshBrief(brief.at, now)) {
-      await writeBrief($, session, { text, at: now })
-      return { result: briefResult(text) }
-    }
     let answer: string
     try {
-      answer = await $.ui.ask(QUESTION, { options: [APPROVE, 'やめる'], header: '入力の占有' })
+      answer = await $.ui.ask(text, { options: [APPROVE, 'やめる'], header: HEADER })
     } catch (error) {
       $.ui.log(`input-takeover: 了承のダイアログが答えのないまま終わった: ${String(error)}`, { to: 'debug' })
       return { deny: notAnswered(String(error)) }
@@ -596,7 +562,7 @@ async function start($: EngineInterface, input: { what?: unknown; minutes?: unkn
   const cautions = rules.agent.length > 0 ? `この環境の注意: ${rules.agent.join(' ')}` : ''
   return {
     result: [
-      `鍵を置いた（${minutes}分）。返答の文に「いまからキーボードとマウスを使います。触らないでください」と書いてから操作を始める。終わったら、途中でやめたときも、end で外す。延びるときは start を呼び直す。`,
+      `鍵を置いた（${minutes}分）。操作を始める前に、地の文に「いまからキーボードとマウスを使います。触らないでください」と一文で書く。終わったら、途中でやめたときも、end で外す。延びるときは start を呼び直す。`,
       cautions,
       problem ?? '',
     ]
@@ -661,7 +627,7 @@ export const register: Register = on => {
       name: 'input_takeover',
       isDeferred: false,
       description:
-        'キーボード・マウス・フォーカスを奪う操作（osascript・cliclick・screencapture（窓か範囲を指して撮るだけのものを除く）・xdotool・SendKeys・UI Automation、それらを中で使うスクリプト）の鍵を、同じマシンのセッションどうしで取り合う。input-takeover skill の手順で使う。start は、ユーザーにダイアログで了承を取ってから鍵を置く。了承の要る start は、1回目は鍵を置かずにユーザーへ伝える文を返す。それを返答の地の文で伝え、ほかの道具を1つ呼んでから、次の応答で同じ引数の start を呼ぶと、ダイアログで短い問いを出し、「始める」なら鍵を置く（了承から10分のうちは、同じフォルダのほかのセッションの鍵の引き継ぎと、notes のある別の what を除いて問わない。鍵が効いていない start（end で返した後・時間切れの後）は、10分のうちでも問う。ほかのセッションの鍵が効いていれば断る）。end は自分の鍵を外す。始めたことと返したことは、セッションが返答の文に書く（mod も、鍵が外れたら会話・toast・通知で知らせる）。',
+        'キーボード・マウス・フォーカスを奪う操作（osascript・cliclick・screencapture（窓か範囲を指して撮るだけのものを除く）・xdotool・SendKeys・UI Automation、それらを中で使うスクリプト）の鍵を、同じマシンのセッションどうしで取り合う。input-takeover skill の手順で使う。start は、ユーザーにダイアログで了承を取ってから鍵を置く。了承の要る start は、何をするか・見込みの分・ユーザーへの注意を問いの文に入れたダイアログを出し、「始める」なら鍵を置く。伝える文をセッションが地の文に書く必要はない（了承から10分のうちは、同じフォルダのほかのセッションの鍵の引き継ぎと、notes のある別の what を除いて問わない。鍵が効いていない start（end で返した後・時間切れの後）は、10分のうちでも問う。ほかのセッションの鍵が効いていれば断る）。end は自分の鍵を外す。始めたことと返したことは、セッションが返答の文に書く（mod も、鍵が外れたら会話・toast・通知で知らせる）。',
       inputSchema: {
         type: 'object',
         properties: {
