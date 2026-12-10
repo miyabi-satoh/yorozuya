@@ -25,7 +25,7 @@
 
 `scripts/disk-watch.mjs` を、各マシンの OS の定期の仕組み（macOS は launchd、Linux は systemd の timer、Windows はタスク スケジューラ）から10分ごとに流すと、ホームのあるボリュームと、`config.local.json` の `diskWatch.paths` に書いた場所の空きを測る。ラインを切った・戻ったときだけ、隣の restart-sessions のセッションの一覧に知らせ（`disk-low`・`disk-recovered`）を1行残す。何も消さない。
 
-- 知らせは、相談役（hub）が突き合わせ（restart-sessions の `reconcile.mjs`）で一度だけ見る。`disk-low` を見た hub は、そのマシンに片付けのセッションを起こし、そのセッションが `machine-clean.md` で知らせのあった場所を片付けて hub に結果を返す。セッションの動いているリポジトリは、そのセッションに `self-clean.md` で片付けてもらう
+- 知らせは、相談役（hub）が突き合わせ（restart-sessions の `reconcile.mjs`）で一度だけ見る。`disk-low` を見た hub は、`hub-dispatch.md` でそのマシンに片付けのセッションを起こし、そのセッションが `machine-clean.md` で知らせのあった場所を片付けて hub に結果を返す。セッションの動いているリポジトリは、そのセッションに `self-clean.md` で片付けてもらう
 - ラインは `config.local.json` の `diskWatch` で決める（`config.example.json`）。既定は 20GB を切ったら知らせ、30GB で戻ったとみる。ラインは全部の場所で共通。切ったままなら1日おきに知らせ直す
 - `paths` には、ホームと別のドライブにある、ビルドで埋まりうる場所（リポジトリやキャッシュを置くドライブなど）を書く。片付けのセッションは、知らせのあった場所の中を調べて片付けるので、ドライブ全体を片付けの対象にするならドライブのルート（Windows の D ドライブなら `"paths": ["D:\\"]`）を書く。絶対パスでないもの（`~` を含む）は測らない。前の場所と同じボリュームの場所は測らない
 - 知らせの文は場所の名前（ホームは `~`、ほかは `paths` に書いたとおり）で始まる
@@ -46,6 +46,7 @@
 | `references/survey.md` | 調査を任されたサブエージェントの手順と測り方 |
 | `references/catalog.md` | 消してよいものの目録。場所・消し方・失うもの |
 | `machine-clean.md` | 空きの見張りの知らせで起こされたセッションが、知らせのあった場所を片付ける手順 |
+| `hub-dispatch.md` | 空きの見張りの知らせを見た相談役（hub）が、片付けのセッションを起こす手順 |
 | `self-clean.md` | 片付けのセッションに頼まれた持ち主のセッションが、自分のリポジトリを片付ける手順 |
 | `scripts/disk-watch.mjs` | 空きの見張り。場所ごとに空きを1回測り、ラインを切った・戻ったら知らせを残す |
 | `config.example.json` | 空きの見張りのラインの例 |
