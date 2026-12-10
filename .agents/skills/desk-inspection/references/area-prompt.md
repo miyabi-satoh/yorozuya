@@ -15,7 +15,7 @@ Find defects a real user (or a realistic actor the app's own model admits) would
 
 ## Read first for intended behavior
 - {repo instruction file}, {design docs / decision records / specs that cover this area}, {manual pages for this area}
-- {screen / UI text areas only: the UI guideline the user's instruction files point to (e.g. a UI skill and its decided answers). Report a departure only when it makes a user misread the screen or miss what to do next, and not when the change gives a reason for it}
+- {screen / UI text areas only: the UI guideline the user's instruction files point to (e.g. a UI skill and its decided answers). Report a departure only when it makes a user misread the screen or miss what to do next, and not when the repo's instruction files, docs or decision records state why it departs}
 - {code navigation tool, if the repo has one}
 - Dependency sources fetched for this check: {paths, versions}
 
