@@ -45,6 +45,11 @@ CREATE TABLE IF NOT EXISTS notices (
   seen_at TEXT
 );
 CREATE INDEX IF NOT EXISTS notices_seen ON notices (seen_at);
+CREATE TABLE IF NOT EXISTS todo_claims (
+  todo TEXT PRIMARY KEY,
+  session INTEGER NOT NULL,
+  claimed_at TEXT NOT NULL
+);
 `;
 
 // 終わっていない行（最終報告も、消えたことも、止めたことも記録されていない）。
@@ -225,6 +230,44 @@ export function markNoticesSeen(db, ids) {
   for (const id of ids) stmt.run(at, id);
 }
 
+// 着手の印（knowledge の todo の12桁の番号に、取りかかっている行を結ぶ）。印は持ち主の行が終わっていない間だけ効く。
+// ADR: 終わった・止めた・消えた行の印は消さずに数えないだけにし、ほかの行が付けるときに上書きする。消えた行が開き直されれば、上書きされていない限り印も戻る。
+const TODO = /^\d{12}$/;
+function todoOf(args) {
+  const todo = args?.todo;
+  if (typeof todo !== 'string' || !TODO.test(todo)) throw new RefusedError('todo は12桁の数字の文字列にすること');
+  return todo;
+}
+
+const CLAIM_COLUMNS = `c.todo AS todo, c.claimed_at AS claimed_at, s.id AS id, s.name AS name, s.title AS title, s.machine AS machine, s.terminal AS terminal, s.sid AS sid, s.cwd AS cwd`;
+const ACTIVE_CLAIMS = `SELECT ${CLAIM_COLUMNS} FROM todo_claims c JOIN sessions s ON s.id = c.session WHERE ${OPEN}`;  // OPEN の列は sessions にだけある
+
+const claimOf = (row) => (row ? { ...row, todo: String(row.todo) } : null);
+
+export function activeClaim(db, todo) {
+  return claimOf(db.prepare(`${ACTIVE_CLAIMS} AND c.todo = ?`).get(todo));
+}
+
+export function activeClaims(db) {
+  return db.prepare(`${ACTIVE_CLAIMS} ORDER BY c.todo`).all().map(claimOf);
+}
+
+// 持ち主を返すときの形（印の番号を除いたもの）。
+const holderOf = ({ todo, ...holder }) => holder;
+
+// 書き込みの前に鍵を取り、読んでから書くまでにほかのプロセスが割り込まないようにする。
+function immediate(db, fn) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = fn();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
 // 突き合わせ（reconcile.mjs）に要る行: 終わっていない行と、hub がまだ伝えていない行と、それらの親。
 export function snapshot(db) {
   const rows = db.prepare(`SELECT * FROM sessions WHERE (${OPEN}) OR seen_at IS NULL ORDER BY id`).all().map(parseRow);
@@ -244,6 +287,7 @@ export function list(db, { open = false } = {}) {
 // sessions.mjs（とほかのマシンからの --rpc）が受ける操作。引数も結果も JSON にできる形にする。
 // SPOOLABLE は、一覧のマシンに届かないときに手元に溜めて後で送ってよい操作（行の id を使わず、端末かセッションIDで行を引くので、後で流しても同じ行に当たる）。
 
+// ADR: 着手の印（claim・release）は溜めない。届かないときに付けたことにすると、2台のマシンのセッションが同じ todo を取りうるため。
 export const SPOOLABLE = new Set(['register', 'exit', 'close-failed', 'move', 'stop', 'notice']);
 
 const who = (args) => ({ sid: text(args?.sid), machine: text(args?.machine), terminal: text(args?.terminal), name: text(args?.name), cwd: text(args?.cwd) });
@@ -318,6 +362,44 @@ export const OPS = {
   seen(db, args) {
     markSeen(db, args.ids ?? []);
     return { seen: (args.ids ?? []).length };
+  },
+  // 着手の印を付ける。ほかの行が持っていれば付けずに持ち主を返す。自分の行がもう持っていれば、付けた時刻はそのまま。
+  claim(db, args) {
+    const todo = todoOf(args);
+    const caller = who(args);
+    if (!caller.machine || !caller.terminal) throw new RefusedError('claim には machine と terminal が要る');
+    return immediate(db, () => {
+      const row = ensureRow(db, caller);
+      // 最終報告・停止の後も同じ端末でセッションが動いていると、終わった行が返る。終わった行の印は数えないので、付けずに断る。
+      if (!isOpenRow(row)) throw new RefusedError(`対象の行（${row.id}・端末 ${row.terminal}）は終わっている（最終報告か停止の後）`);
+      const held = activeClaim(db, todo);
+      if (held && held.id !== row.id) return { ok: false, todo, holder: holderOf(held) };
+      if (!held) {
+        db.prepare('INSERT INTO todo_claims (todo, session, claimed_at) VALUES (?, ?, ?) ON CONFLICT(todo) DO UPDATE SET session = excluded.session, claimed_at = excluded.claimed_at').run(todo, row.id, now());
+      }
+      return { ok: true, todo, id: row.id };
+    });
+  },
+  // 自分の行が持つ印を外す。行を足さない。ほかの行が持っていれば外さずに持ち主を返す。
+  release(db, args) {
+    const todo = todoOf(args);
+    return immediate(db, () => {
+      const row = findRow(db, who(args));
+      const held = activeClaim(db, todo);
+      if (held && row && held.id === row.id) {
+        db.prepare('DELETE FROM todo_claims WHERE todo = ?').run(todo);
+        return { released: true, todo };
+      }
+      return held ? { released: false, todo, holder: holderOf(held) } : { released: false, todo };
+    });
+  },
+  // 効いている印の一覧。呼び出し元が渡され、終わっていない行が引ければ、各項目に mine を付け、self にその行の番号を入れる。
+  claims(db, args) {
+    const caller = who(args);
+    const row = caller.terminal || caller.sid ? findRow(db, caller) : null;
+    const self = row && isOpenRow(row) ? row.id : null;
+    const claims = activeClaims(db);
+    return { claims: self == null ? claims : claims.map((claim) => ({ ...claim, mine: claim.id === self })), self };
   },
 };
 

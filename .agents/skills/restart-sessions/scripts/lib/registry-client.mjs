@@ -38,21 +38,27 @@ export const localHost = () => canonicalHost(os.hostname());
 
 export const spoolPath = (home = os.homedir()) => path.join(home, '.claude', 'session-registry-spool.jsonl');
 
+// ADR: すぐ答えが要る読み取り。溜めたものを送らず、hc の呼び出しごとに QUICK_TIMEOUT_MS で諦める（callRegistry）。
+// 呼ぶ側の待ち時間（knowledge の todo の候補出しは20秒）に、hc machine ls と hc exec の2回で収まるよう決めた。
+export const QUICK = new Set(['claims']);
+const QUICK_TIMEOUT_MS = 8_000;
+
 // 向こうの sessions.mjs が中身を断ったときに stderr に付ける印。
 export const REFUSED = 'REFUSED';
 
 // hc で一覧のマシンの sessions.mjs を呼ぶ。向こうが中身を断った（stderr に REFUSED の印）ときだけ { error }、
 // ほかの失敗（届かない・時間切れ・一覧のファイルが混んでいる・node を起動できない）は { unreachable }。
 // 溜めた書き込みは error のものだけを捨てるので、一時の失敗で最終報告を失わないよう、分からない失敗は unreachable に寄せる。
-export function hcTransport(host, cli = REMOTE_CLI) {
+// timeout は hc の呼び出し1回ごとの時間切れ（無ければ hc.mjs の既定）。
+export function hcTransport(host, cli = REMOTE_CLI, { timeout } = {}) {
   return (op, args) => {
-    const machines = hc(['machine', 'ls'])?.machines;
+    const machines = hc(['machine', 'ls'], { timeout })?.machines;
     if (!Array.isArray(machines)) return { unreachable: `hc machine ls を読めない（${hcError()}）` };
     const machine = machines.find((m) => canonicalHost(m?.host) === host);
     if (!machine) return { unreachable: `一覧のマシン ${host} が hc machine ls に無い` };
     if (machine.state && machine.state !== 'connected') return { unreachable: `一覧のマシン ${machine.name} は ${machine.state}` };
     const rpc = Buffer.from(JSON.stringify({ op, args }), 'utf8').toString('base64');
-    const raw = hc(['exec', '--on', machine.name, 'node', cli, '--rpc', rpc]);
+    const raw = hc(['exec', '--on', machine.name, 'node', cli, '--rpc', rpc], { timeout });
     if (raw === null) return { unreachable: `${machine.name} の sessions.mjs を呼べない（${hcErrorKind() || 'hc'}: ${hcError()}）` };
     const out = execStdout(raw);
     if (out === null) {
@@ -187,6 +193,12 @@ export function callRegistry(op, args = {}, deps = {}) {
     } catch (error) {
       return { error: `一覧（${config.db}）への ${op} が失敗した: ${error.message}` };
     }
+  }
+  if (QUICK.has(op)) {
+    // 溜めたものを送らず、鍵も待たない。送る・待つのに時間がかかると、待ち時間を決めて呼ぶ側（knowledge の todo の候補出し）が先に諦めるため。
+    const outcome = (deps.transport ?? hcTransport(config.host, config.cli, { timeout: QUICK_TIMEOUT_MS }))(op, args);
+    if (outcome.unreachable) return { error: `一覧のマシンに届かない（${outcome.unreachable}）` };
+    return outcome.error ? { error: outcome.error } : { result: outcome.result };
   }
   const transport = deps.transport ?? hcTransport(config.host, config.cli);
   const file = deps.spool ?? spoolPath();

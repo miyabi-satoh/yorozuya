@@ -18,7 +18,7 @@ description: hc（herdr-core）・Herdr 上の Claude セッションを、会�
 - 放置で大きくなった会話を `/clear` して続ける（頼まれたとき）: [idle-clear.md](idle-clear.md)
 - 自分自身を再起動する: [restart-self.md](restart-self.md)
 - 仕事が済んだ自分の端末を閉じて終わる: [exit-self.md](exit-self.md)
-- セッションを起動する・子を見る・止める・突き合わせる: [sessions.md](sessions.md)
+- セッションを起動する・子を見る・止める・突き合わせる・todo の着手の印を付ける: [sessions.md](sessions.md)
 
 ## やらないこと
 
