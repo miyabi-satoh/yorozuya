@@ -250,7 +250,7 @@ const effectiveLock = async ($: EngineInterface) => (await lockStatus($)).lock ?
 // 返答の文で問うのでなくダイアログにするのは、答えを mod が自分で受け取れるため（セッションが了承を得たと言うだけでは確かめられない）と、ダイアログなら通知が飛び、席を外していても気づけるため。
 // 問いは start の中で出すので、伝えた操作（what）と了承がずれず、ほかのセッションの知らせを了承と取り違えることもない。
 // 了承の要る start は、何をするかと注意（briefing）を問いの文に入れたダイアログを、その場で出す。
-// ADR: 伝える文をダイアログの問いに入れ、セッションの地の文に書かせない。道具を呼ぶ前にセッションが書いた文は、API が短い要約に置き換え、原文はユーザーの画面にも会話の記録にも残らないため（anthropics/claude-code #91462・#74558）。$.ui.ask は AskUserQuestion の呼び出しとしてセッションの PreToolUse の hook を通るが、長い問いを断る hook（knowledge の guard-ask-form.cjs）は見出し「入力の占有」のダイアログを通す。
+// ADR: 伝える文をダイアログの問いに入れ、セッションの地の文に書かせない。道具を呼ぶ前にセッションが書いた文は、API が短い要約に置き換え、原文はユーザーの画面にも会話の記録にも残らないため（anthropics/claude-code #91462・#74558）。$.ui.ask は AskUserQuestion の呼び出しとしてセッションの PreToolUse の hook を通るが、長い問いを断る hook（knowledge の guard-ask-form.cjs）は見出し「入力の占有」と選択肢「始める」「やめる」のダイアログを通す。問いの文は、何をするかの1行・ユーザーへの注意・問いの1行だけにし、スマホの画面で選択肢を外へ押し出さない長さに抑える。
 const APPROVE = '始める'
 const HEADER = '入力の占有'
 const ASK_LINE = '画面・キーボード・マウスを使い始めてよいですか？'
@@ -295,7 +295,6 @@ const briefing = (what: string, minutes: number, rules: MachineRules, notes: str
   [
     `「${what}」で、${rules.machine}画面・キーボード・マウスを${minutes}分ほど使います（了承から${GRACE_MS / 1000}秒後に始めます）。その間:`,
     ...[...rules.user, ...notes].map(rule => `・${rule}`),
-    `始めると、返すまでの${APPROVAL_TTL_MS / 60000}分のうちは、別の操作に移るときも聞きません。返した後・時間切れの後と、作業に限った注意があるときは聞きます。`,
     ASK_LINE,
   ].join('\n')
 
