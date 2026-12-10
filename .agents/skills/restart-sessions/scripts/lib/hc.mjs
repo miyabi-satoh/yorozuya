@@ -102,8 +102,8 @@ function runCli(program, argv, { env, timeout, payload }) {
 
 export const selfId = () => process.env.HC_TERMINAL_ID ?? '';
 
-export function terminalInfo(t, { timeout } = {}) {
-  return hc(['get', t], { timeout });
+export function terminalInfo(t) {
+  return hc(['get', t]);
 }
 
 // status は claude が OSC 7501 で知らせる語（idle・working・done・blocked・error）。知らせていなければ ''。

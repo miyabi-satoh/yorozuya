@@ -38,10 +38,10 @@ export const localHost = () => canonicalHost(os.hostname());
 
 export const spoolPath = (home = os.homedir()) => path.join(home, '.claude', 'session-registry-spool.jsonl');
 
-// すぐ答えが要る読み取り。溜めたものを送らず、hc の呼び出しごとに QUICK_TIMEOUT_MS で諦める（callRegistry）。
-// 呼ぶ側の待ち時間（knowledge の todo の候補出しは20秒）に、呼び出し元を引く分（sessions.mjs の claims）と合わせて収まるよう決めた。
+// ADR: すぐ答えが要る読み取り。溜めたものを送らず、hc の呼び出しごとに QUICK_TIMEOUT_MS で諦める（callRegistry）。
+// 呼ぶ側の待ち時間（knowledge の todo の候補出しは20秒）に、hc machine ls と hc exec の2回で収まるよう決めた。
 export const QUICK = new Set(['claims']);
-const QUICK_TIMEOUT_MS = 6_000;
+const QUICK_TIMEOUT_MS = 8_000;
 
 // 向こうの sessions.mjs が中身を断ったときに stderr に付ける印。
 export const REFUSED = 'REFUSED';

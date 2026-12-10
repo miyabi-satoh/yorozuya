@@ -16,9 +16,9 @@
 
 import { reporter } from './lib/cli.mjs';
 import { addressOf, machineMap, selfWho } from './lib/fleet.mjs';
-import { hcError, isClaude, terminalInfo } from './lib/hc.mjs';
+import { hcError, isClaude, selfId, terminalInfo } from './lib/hc.mjs';
 import { callRegistry, localHost, REFUSED, registryConfig } from './lib/registry-client.mjs';
-import { applyOp, openRegistry, RefusedError } from './lib/registry.mjs';
+import { applyOp, canonicalHost, openRegistry, RefusedError } from './lib/registry.mjs';
 
 const { log, skip } = reporter('sessions');
 const argv = process.argv.slice(2);
@@ -91,6 +91,10 @@ if (op === 'claim' || op === 'release') {
     } catch (error) {
       skip(`引数の JSON を読めない（${error.message}）。${unchanged}`);
     }
+    // machine は hc の名前（`aero`）でも受け、一覧の形（canonicalHost）に直す。直さないと、どの行にも当たらずに新しい行を足す。
+    const named = map?.byName.get(args?.machine);
+    if (named) args.machine = named;
+    else if (typeof args?.machine === 'string') args.machine = canonicalHost(args.machine);
   }
   const outcome = callRegistry(op, args);
   for (const note of outcome.notes ?? []) log(note);
@@ -107,10 +111,10 @@ if (op === 'claim' || op === 'release') {
 }
 if (op === 'claims') {
   // 効いている着手の印。呼び出し元を引ければ、各項目に mine が付く。一覧のマシンに届かなければ、待たずに SKIP。
-  // 呼び出し元は、hc machine ls を使わず（selfWho が使うのはこのマシンの名前だけ）、hc get 1回を短い時間切れで引く。
-  // 一覧への呼び出し（lib/registry-client.mjs の QUICK）と合わせて、呼ぶ側の待ち時間に収めるため。
-  const me = selfWho({ local: localHost() }, { timeout: 3_000 });
-  const outcome = callRegistry('claims', me ? { sid: me.sid, machine: me.machine, terminal: me.terminal } : {});
+  // 呼び出し元は hc を叩かず、HC_TERMINAL_ID の端末で引く（一覧は終わっていない行の端末から先に引くので、セッションIDは要らない）。
+  // hc で端末とセッションIDを調べると、その分だけ呼ぶ側の待ち時間（lib/registry-client.mjs の QUICK）を超えうるため。
+  const terminal = selfId();
+  const outcome = callRegistry('claims', terminal ? { machine: localHost(), terminal } : {});
   for (const note of outcome.notes ?? []) log(note);
   if (outcome.disabled) skip('config.local.json に registry が無いので、着手の印を読めない');
   if (outcome.error) skip(outcome.error);

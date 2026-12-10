@@ -316,3 +316,15 @@ test('todo は12桁の数字だけ受け、着手の印の操作は溜めない'
     for (const op of ['claim', 'release', 'claims']) assert.equal(SPOOLABLE.has(op), false);
   });
 });
+
+test('最終報告の後も同じ端末で動くセッションが印を付けると、新しい行に付けて数える', () => {
+  withDb((db) => {
+    const first = applyOp(db, 'register', { ...mac('t1', 'sa'), title: 'x' });
+    applyOp(db, 'exit', { ...mac('t1', 'sa'), summary: '済んだ' });
+    const claimed = applyOp(db, 'claim', { todo: T, ...mac('t1', 'sa') });
+    assert.equal(claimed.ok, true);
+    assert.notEqual(claimed.id, first.id);
+    assert.equal(applyOp(db, 'claims').claims[0].id, claimed.id);
+    assert.equal(applyOp(db, 'claim', { todo: T, ...mac('t2', 'sb') }).ok, false);
+  });
+});

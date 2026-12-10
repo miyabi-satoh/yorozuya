@@ -231,7 +231,7 @@ export function markNoticesSeen(db, ids) {
 }
 
 // 着手の印（knowledge の todo の12桁の番号に、取りかかっている行を結ぶ）。印は持ち主の行が終わっていない間だけ効く。
-// 終わった・止めた・消えた行の印は消さずに数えないだけにし、ほかの行が付けるときに上書きする。消えた行が開き直されれば、上書きされていない限り印も戻る。
+// ADR: 終わった・止めた・消えた行の印は消さずに数えないだけにし、ほかの行が付けるときに上書きする。消えた行が開き直されれば、上書きされていない限り印も戻る。
 const TODO = /^\d{12}$/;
 function todoOf(args) {
   const todo = args?.todo;
@@ -287,7 +287,7 @@ export function list(db, { open = false } = {}) {
 // sessions.mjs（とほかのマシンからの --rpc）が受ける操作。引数も結果も JSON にできる形にする。
 // SPOOLABLE は、一覧のマシンに届かないときに手元に溜めて後で送ってよい操作（行の id を使わず、端末かセッションIDで行を引くので、後で流しても同じ行に当たる）。
 
-// 着手の印（claim・release）は溜めない。届かないときに付けたことにすると、2台のマシンのセッションが同じ todo を取りうるため。
+// ADR: 着手の印（claim・release）は溜めない。届かないときに付けたことにすると、2台のマシンのセッションが同じ todo を取りうるため。
 export const SPOOLABLE = new Set(['register', 'exit', 'close-failed', 'move', 'stop', 'notice']);
 
 const who = (args) => ({ sid: text(args?.sid), machine: text(args?.machine), terminal: text(args?.terminal), name: text(args?.name), cwd: text(args?.cwd) });
@@ -369,7 +369,9 @@ export const OPS = {
     const caller = who(args);
     if (!caller.machine || !caller.terminal) throw new RefusedError('claim には machine と terminal が要る');
     return immediate(db, () => {
-      const row = ensureRow(db, caller);
+      // 終わった行が返ることがある（最終報告の後に、同じ端末で同じセッションが動き続けている）。終わった行の印は数えないので、新しい行に付ける。
+      const found = ensureRow(db, caller);
+      const row = isOpenRow(found) ? found : getRow(db, add(db, { ...caller, parent: null }));
       const held = activeClaim(db, todo);
       if (held && held.id !== row.id) return { ok: false, todo, holder: holderOf(held) };
       if (!held) {
