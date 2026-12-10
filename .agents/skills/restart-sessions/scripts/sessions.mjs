@@ -91,10 +91,14 @@ if (op === 'claim' || op === 'release') {
     } catch (error) {
       skip(`引数の JSON を読めない（${error.message}）。${unchanged}`);
     }
-    // machine は hc の名前（`aero`）でも受け、一覧の形（canonicalHost）に直す。直さないと、どの行にも当たらずに新しい行を足す。
+    // machine は、ほかのマシンなら hc の名前（`aero`）でも受け、一覧の形（canonicalHost）に直す。知らないマシンは断る。
+    // 一覧に無いマシンで呼ぶと、どの端末にも当たらない行を足し、その行が印を持ち続けるため。
+    // hc machine ls にこのマシンは載らないので、このマシンは一覧の形でだけ受ける。
     const named = map?.byName.get(args?.machine);
-    if (named) args.machine = named;
-    else if (typeof args?.machine === 'string') args.machine = canonicalHost(args.machine);
+    const machine = named ?? canonicalHost(args?.machine);
+    const local = map?.local ?? localHost();
+    if (machine !== local && !map?.byHost.has(machine)) skip(`知らないマシン（${args?.machine}）。machine はこのマシンなら ${local}、ほかのマシンなら hc machine ls の name か host。${unchanged}`);
+    args.machine = machine;
   }
   const outcome = callRegistry(op, args);
   for (const note of outcome.notes ?? []) log(note);

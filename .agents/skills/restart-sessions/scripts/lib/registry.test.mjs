@@ -317,14 +317,12 @@ test('todo は12桁の数字だけ受け、着手の印の操作は溜めない'
   });
 });
 
-test('最終報告の後も同じ端末で動くセッションが印を付けると、新しい行に付けて数える', () => {
+test('最終報告・停止の後の行では、印を付けずに断る', () => {
   withDb((db) => {
-    const first = applyOp(db, 'register', { ...mac('t1', 'sa'), title: 'x' });
+    applyOp(db, 'register', { ...mac('t1', 'sa'), title: 'x' });
     applyOp(db, 'exit', { ...mac('t1', 'sa'), summary: '済んだ' });
-    const claimed = applyOp(db, 'claim', { todo: T, ...mac('t1', 'sa') });
-    assert.equal(claimed.ok, true);
-    assert.notEqual(claimed.id, first.id);
-    assert.equal(applyOp(db, 'claims').claims[0].id, claimed.id);
-    assert.equal(applyOp(db, 'claim', { todo: T, ...mac('t2', 'sb') }).ok, false);
+    assert.throws(() => applyOp(db, 'claim', { todo: T, ...mac('t1', 'sa') }), RefusedError);
+    assert.deepEqual(applyOp(db, 'claims').claims, []);
+    assert.equal(applyOp(db, 'list').rows.length, 1);
   });
 });

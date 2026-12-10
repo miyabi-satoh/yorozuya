@@ -369,9 +369,9 @@ export const OPS = {
     const caller = who(args);
     if (!caller.machine || !caller.terminal) throw new RefusedError('claim には machine と terminal が要る');
     return immediate(db, () => {
-      // 終わった行が返ることがある（最終報告の後に、同じ端末で同じセッションが動き続けている）。終わった行の印は数えないので、新しい行に付ける。
-      const found = ensureRow(db, caller);
-      const row = isOpenRow(found) ? found : getRow(db, add(db, { ...caller, parent: null }));
+      const row = ensureRow(db, caller);
+      // 最終報告・停止の後も同じ端末でセッションが動いていると、終わった行が返る。終わった行の印は数えないので、付けずに断る。
+      if (!isOpenRow(row)) throw new RefusedError('呼び出し元の行は終わっている（最終報告か停止の後）');
       const held = activeClaim(db, todo);
       if (held && held.id !== row.id) return { ok: false, todo, holder: holderOf(held) };
       if (!held) {
