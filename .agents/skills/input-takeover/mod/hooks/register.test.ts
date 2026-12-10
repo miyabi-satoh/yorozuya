@@ -95,11 +95,11 @@ describe('入力を奪う操作', () => {
 
   // 同じマシンのセッションどうしが見る鍵ファイルを、テストの中の1つの入れ物で代わりにする。
   // clock を渡すと、時計と待ちは mock.clock が答える（見張りの every を進めるため）。
-  let briefs: string[] = []
+  let questions: string[] = []
   let headers: string[] = []
 
   function machine(on: any, files: Map<string, string>, session: string, root = '/home/me/Projects/app-a', clock?: { now: () => number }) {
-    briefs = []
+    questions = []
     headers = []
     const dialog: Dialog = { reply: '始める', asked: [], now: 0, slept: [], session, shown: { log: [], toast: [], notify: [] } }
     if (clock === undefined) machineClock(on, dialog)
@@ -110,7 +110,7 @@ describe('入力を奪う操作', () => {
     on('tool.call', { tool: 'AskUserQuestion' }, ($: any, e: any) => {
       const question = e.questions[0].question
       dialog.asked.push(question)
-      briefs.push(question)
+      questions.push(question)
       headers.push(e.questions[0].header)
       dialog.onAsk?.()
       return dialog.reply === undefined ? { deny: '閉じた' } : { result: { answers: { [question]: dialog.reply } } }
@@ -156,7 +156,7 @@ describe('入力を奪う操作', () => {
   const start = (minutes = 10) => ({ tool: 'mcp__input-takeover__input_takeover', action: 'start', what: 'macos-check', minutes }) as any
   const end = { tool: 'mcp__input-takeover__input_takeover', action: 'end' } as any
 
-  // 了承の要る start は、伝える文を問いに入れたダイアログを1回で出す。問いの文は briefs に残す（machine が空にする）。
+  // 了承の要る start は、伝える文を問いに入れたダイアログを1回で出す。問いの文は questions に残す（machine が空にする）。
   const ASK_LINE = '画面・キーボード・マウスを使い始めてよいですか？'
   const go = async ($: any, input: any) => $.tool.call(input)
 
@@ -426,8 +426,8 @@ describe('入力を奪う操作', () => {
 
     dialog.reply = 'やめる'
     expect((await go($, start()) as any).deny).toContain('やめる')
-    expect(briefs[0]).toContain('macos-check')
-    expect(briefs[0]).toContain('10分')
+    expect(questions[0]).toContain('macos-check')
+    expect(questions[0]).toContain('10分')
     expect(dialog.asked[0].endsWith(ASK_LINE)).toBe(true)
 
     dialog.reply = '30分後にして'
@@ -447,7 +447,7 @@ describe('入力を奪う操作', () => {
     // 了承の後は5秒待ってから返し、その間も鍵が効くよう、待つ分だけ長く置く。
     expect(dialog.slept).toEqual([5000])
     expect(JSON.parse(files.get(LOCK) ?? '{}').until).toBe(5000 + 10 * 60000)
-    expect(briefs.at(-1)).toContain('5秒後')
+    expect(questions.at(-1)).toContain('5秒後')
   })
 
   test('了承の要る start は、1回の呼び出しで、伝える文を入れた問いを見出し「入力の占有」で出す', async ($, on) => {
@@ -497,7 +497,7 @@ describe('入力を奪う操作', () => {
     const dialog = machine(on, files, 'a')
     const call = go($, { ...start(), ...(notes === undefined ? {} : { notes }) })
     const result = (await call) as any
-    return { result, question: briefs[0] ?? '' }
+    return { result, question: questions[0] ?? '' }
   }
 
   test('設定にその OS の注意があれば、マシンの名前と注意を伝える文に出し、セッションへの注意を結果に添える', async ($, on) => {
@@ -548,7 +548,7 @@ describe('入力を奪う操作', () => {
     expect(dialog.asked).toHaveLength(1)
     await go($, { ...start(), what: 'c', notes: ['アプリの窓に触れない'] })
     expect(dialog.asked).toHaveLength(2)
-    expect(briefs.at(-1)).toContain('アプリの窓に触れない')
+    expect(questions.at(-1)).toContain('アプリの窓に触れない')
   })
 
   test('了承の後の待ちが中断されたら、鍵を外して断る', async ($, on) => {
