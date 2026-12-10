@@ -94,11 +94,13 @@ if (op === 'claim' || op === 'release') {
     // machine は、ほかのマシンなら hc の名前（`aero`）でも受け、一覧の形（canonicalHost）に直す。知らないマシンは断る。
     // 一覧に無いマシンで呼ぶと、どの端末にも当たらない行を足し、その行が印を持ち続けるため。
     // hc machine ls にこのマシンは載らないので、このマシンは一覧の形でだけ受ける。
-    const named = map?.byName.get(args?.machine);
-    const machine = named ?? canonicalHost(args?.machine);
-    const local = map?.local ?? localHost();
-    if (machine !== local && !map?.byHost.has(machine)) skip(`知らないマシン（${args?.machine}）。machine はこのマシンなら ${local}、ほかのマシンなら hc machine ls の name か host。${unchanged}`);
-    args.machine = machine;
+    if (typeof args?.machine === 'string' && args.machine) {
+      const machine = map?.byName.get(args.machine) ?? canonicalHost(args.machine);
+      const local = map?.local ?? localHost();
+      if (machine !== local && !map) skip(`hc machine ls を読めない（${hcError()}）ので、ほかのマシン（${args.machine}）を確かめられない。${unchanged}`);
+      if (machine !== local && !map.byHost.has(machine)) skip(`知らないマシン（${args.machine}）。machine はこのマシンなら ${local}、ほかのマシンなら hc machine ls の name か host。${unchanged}`);
+      args.machine = machine;
+    }
   }
   const outcome = callRegistry(op, args);
   for (const note of outcome.notes ?? []) log(note);

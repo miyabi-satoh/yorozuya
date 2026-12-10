@@ -371,7 +371,7 @@ export const OPS = {
     return immediate(db, () => {
       const row = ensureRow(db, caller);
       // 最終報告・停止の後も同じ端末でセッションが動いていると、終わった行が返る。終わった行の印は数えないので、付けずに断る。
-      if (!isOpenRow(row)) throw new RefusedError('呼び出し元の行は終わっている（最終報告か停止の後）');
+      if (!isOpenRow(row)) throw new RefusedError(`対象の行（${row.id}・端末 ${row.terminal}）は終わっている（最終報告か停止の後）`);
       const held = activeClaim(db, todo);
       if (held && held.id !== row.id) return { ok: false, todo, holder: holderOf(held) };
       if (!held) {
