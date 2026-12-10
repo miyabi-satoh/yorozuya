@@ -201,3 +201,27 @@ test('flushPending: 一覧のマシンと溜めたものが無いときは何も
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('着手の印は溜めない。届かなければ失敗にし、claims は溜めたものを送らずに呼ぶ', () => {
+  const dir = tmp();
+  try {
+    const spool = path.join(dir, 'spool.jsonl');
+    const config = { host: 'mac-mini-2020', db: path.join(dir, 'unused.sqlite') };
+    const down = () => ({ unreachable: 'mac は止まっている' });
+    const deps = { config, localHost: 'aero-13be', transport: down, spool };
+    assert.match(callRegistry('claim', { todo: '202612031551', terminal: 't1', machine: 'aero-13be' }, deps).error, /届かない/);
+    assert.match(callRegistry('release', { todo: '202612031551', terminal: 't1', machine: 'aero-13be' }, deps).error, /届かない/);
+    assert.match(callRegistry('claims', {}, deps).error, /届かない/);
+    assert.equal(fs.existsSync(spool), false);
+
+    // 溜めたものが残っていても、claims は先に送らずにすぐ呼ぶ。
+    assert.equal(callRegistry('exit', { terminal: 't1', summary: 'a' }, deps).queued, true);
+    const sent = [];
+    const up = (op) => (sent.push(op), { result: { claims: [], self: null } });
+    assert.deepEqual(callRegistry('claims', {}, { ...deps, transport: up }).result, { claims: [], self: null });
+    assert.deepEqual(sent, ['claims']);
+    assert.equal(fs.readFileSync(spool, 'utf8').trim().split('\n').length, 1);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

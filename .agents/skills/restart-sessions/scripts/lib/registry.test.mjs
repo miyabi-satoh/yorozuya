@@ -222,3 +222,97 @@ test('知らせは machine・kind・text が無ければ断り、届かないと
   });
   assert.ok(SPOOLABLE.has('notice'));
 });
+
+const T = '202612031551';
+
+test('着手の印: 付ける・ほかの行には付けない・同じ行は付け直せる・外す', () => {
+  withDb((db) => {
+    const a = applyOp(db, 'claim', { todo: T, ...mac('t1', 'sa'), name: 'a-mac' });
+    assert.equal(a.ok, true);
+    const [listed] = applyOp(db, 'claims').claims;
+    assert.equal(listed.todo, T);
+    assert.equal(typeof listed.todo, 'string');
+    assert.equal(listed.id, a.id);
+    assert.equal(listed.name, 'a-mac');
+    assert.equal(listed.terminal, 't1');
+
+    const b = applyOp(db, 'claim', { todo: T, ...mac('t2', 'sb') });
+    assert.equal(b.ok, false);
+    assert.equal(b.holder.id, a.id);
+    assert.equal(b.holder.sid, 'sa');
+    assert.equal(b.holder.claimed_at, listed.claimed_at);
+
+    const again = applyOp(db, 'claim', { todo: T, ...mac('t1', 'sa') });
+    assert.deepEqual([again.ok, again.id], [true, a.id]);
+    assert.equal(applyOp(db, 'claims').claims[0].claimed_at, listed.claimed_at);
+
+    const refused = applyOp(db, 'release', { todo: T, ...mac('t2', 'sb') });
+    assert.equal(refused.released, false);
+    assert.equal(refused.holder.id, a.id);
+    assert.deepEqual(applyOp(db, 'release', { todo: T, ...mac('t1', 'sa') }), { released: true, todo: T });
+    assert.deepEqual(applyOp(db, 'release', { todo: T, ...mac('t1', 'sa') }), { released: false, todo: T });
+    assert.equal(applyOp(db, 'claim', { todo: T, ...mac('t2', 'sb') }).ok, true);
+  });
+});
+
+test('着手の印は、持ち主の行が終われば数えず、ほかの行が付けられる', () => {
+  withDb((db) => {
+    applyOp(db, 'claim', { todo: T, ...mac('t1', 'sa') });
+    applyOp(db, 'exit', { ...mac('t1', 'sa'), summary: '済んだ' });
+    assert.deepEqual(applyOp(db, 'claims').claims, []);
+    assert.equal(applyOp(db, 'claim', { todo: T, ...mac('t2', 'sb') }).ok, true);
+  });
+});
+
+test('消えた行の印は数えず、開き直せば戻る。その間にほかの行が付けていれば、そちらのまま', () => {
+  withDb((db) => {
+    const a = applyOp(db, 'claim', { todo: T, ...mac('t1', 'sa') });
+    const other = '202612031552';
+    applyOp(db, 'claim', { todo: other, ...mac('t1', 'sa') });
+    applyOp(db, 'apply', { vanished: [a.id] });
+    assert.deepEqual(applyOp(db, 'claims').claims, []);
+    const b = applyOp(db, 'claim', { todo: other, ...mac('t2', 'sb') });
+    assert.equal(b.ok, true);
+    applyOp(db, 'apply', { reopen: [{ id: a.id, ...mac('t1', 'sa') }] });
+    const held = Object.fromEntries(applyOp(db, 'claims').claims.map((claim) => [claim.todo, claim.id]));
+    assert.deepEqual(held, { [T]: a.id, [other]: b.id });
+  });
+});
+
+test('立て直し（move）と /clear の後も、同じ行が印を持つ', () => {
+  withDb((db) => {
+    const a = applyOp(db, 'claim', { todo: T, ...mac('t1', 'sa') });
+    assert.equal(applyOp(db, 'move', { from: mac('t1', 'sa'), to: mac('t9', 'sa2') }).id, a.id);
+    const [moved] = applyOp(db, 'claims').claims;
+    assert.deepEqual([moved.id, moved.terminal, moved.sid], [a.id, 't9', 'sa2']);
+    // /clear: 同じ端末で新しいセッションID。
+    const again = applyOp(db, 'claim', { todo: T, ...mac('t9', 'sa3') });
+    assert.deepEqual([again.ok, again.id], [true, a.id]);
+    assert.equal(applyOp(db, 'claim', { todo: T, ...mac('t1', 'sx') }).ok, false);
+  });
+});
+
+test('claims は呼び出し元が引ければ mine と self を付け、引けなければ付けない', () => {
+  withDb((db) => {
+    const a = applyOp(db, 'claim', { todo: T, ...mac('t1', 'sa') });
+    applyOp(db, 'claim', { todo: '202612031552', ...mac('t2', 'sb') });
+    const mine = applyOp(db, 'claims', mac('t1', 'sa'));
+    assert.equal(mine.self, a.id);
+    assert.deepEqual(mine.claims.map((claim) => claim.mine), [true, false]);
+    const anon = applyOp(db, 'claims', {});
+    assert.equal(anon.self, null);
+    assert.equal(anon.claims.some((claim) => 'mine' in claim), false);
+    assert.equal(applyOp(db, 'claims', mac('t7', 'nobody')).self, null);
+  });
+});
+
+test('todo は12桁の数字だけ受け、着手の印の操作は溜めない', () => {
+  withDb((db) => {
+    for (const todo of ['2026', 'abc', 'abcdefghijkl', 202612031551, '2026120315511']) {
+      assert.throws(() => applyOp(db, 'claim', { todo, ...mac('t1') }), RefusedError);
+      assert.throws(() => applyOp(db, 'release', { todo, ...mac('t1') }), RefusedError);
+    }
+    assert.throws(() => applyOp(db, 'claim', { todo: T, sid: 'x' }), RefusedError);
+    for (const op of ['claim', 'release', 'claims']) assert.equal(SPOOLABLE.has(op), false);
+  });
+});
