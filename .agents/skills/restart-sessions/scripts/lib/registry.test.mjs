@@ -330,9 +330,10 @@ test('最終報告・停止の後の行では、印を付けずに断る', () =>
 
 test('最終報告の --to-user は行に印を付け、印なしの報告は印を外す', () => {
   withDb((db) => {
-    const { id } = applyOp(db, 'exit', { ...mac('t5', 's5'), summary: '親でない依頼の結果', toUser: true });
+    const { id, toUser } = applyOp(db, 'exit', { ...mac('t5', 's5'), summary: '親でない依頼の結果', toUser: true });
+    assert.equal(toUser, true);
     assert.equal(getRow(db, id).to_user, 1);
-    applyOp(db, 'exit', { ...mac('t5', 's5'), summary: '印なし' });
+    assert.equal(applyOp(db, 'exit', { ...mac('t5', 's5'), summary: '印なし' }).toUser, false);
     assert.equal(getRow(db, id).to_user, 0);
   });
 });

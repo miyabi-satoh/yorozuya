@@ -92,6 +92,9 @@ for (const note of recorded.notes ?? []) log(note);
 if (recorded.error) skip(`最終報告を一覧に記録できない（${recorded.error}）。記録が残らないので終わらない`);
 if (recorded.disabled) log('config.local.json に registry が無いので、最終報告を一覧に記録していない');
 if (recorded.queued) log(`一覧のマシンに届かないので、最終報告を手元に溜めた（${recorded.reason}）`);
+if (args.toUser && recorded.result && recorded.result.toUser !== true) {
+  skip('一覧のマシンの restart-sessions が古く、--to-user の印を記録できなかった（最終報告は記録した）。一覧のマシンの yorozuya を main に揃えてから呼び直すか、要約の「残り:」に「返信は未達（依頼元へ）」と書いて --to-user を外して呼び直す');
+}
 
 const failure = recorded.disabled ? undefined : { moduleUrl: new URL('./lib/registry-client.mjs', import.meta.url).href, args: me };
 const pid = closeSelfDetached(self, new URL('./lib/hc.mjs', import.meta.url).href, { failure });

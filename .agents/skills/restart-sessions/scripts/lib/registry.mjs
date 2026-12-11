@@ -325,8 +325,10 @@ export const OPS = {
   },
   exit(db, args) {
     const row = ensureRow(db, who(args));
-    recordExit(db, row.id, args.summary, { toUser: args.toUser === true });
-    return { id: row.id, parent: row.parent };
+    const toUser = args.toUser === true;
+    recordExit(db, row.id, args.summary, { toUser });
+    // toUser を返すのは、印を付けたことを呼び出し元が確かめるため（前の版の一覧のマシンは印を黙って捨てる）。
+    return { id: row.id, parent: row.parent, toUser };
   },
   'close-failed'(db, args) {
     const row = ensureRow(db, who(args));
