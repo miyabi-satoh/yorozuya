@@ -197,7 +197,7 @@ test('defaults が false なら、書いたものだけを見る', () => {
 function runHook(projectDir, command, env = {}) {
   return spawnSync(process.execPath, [path.join(__dirname, 'guard-heavy-commands.cjs')], {
     input: JSON.stringify({ ...bash(command), cwd: projectDir }),
-    env: { ...process.env, HC_TERMINAL_ID: '', HERDR_ENV: '', CLAUDE_PROJECT_DIR: projectDir, ...env },
+    env: { ...process.env, HC_TERMINAL_ID: '', HERDR_ENV: '', CLAUDE_PROJECT_DIR: projectDir, GUARD_HEAVY_WAIT_MS: '0', ...env },
     encoding: 'utf8',
   });
 }
@@ -323,7 +323,7 @@ test('CPU が埋まっていれば重い処理を拒む', async () => {
 function hookAs(project, home, session, command = 'just ci', agent) {
   return spawnSync(process.execPath, [path.join(__dirname, 'guard-heavy-commands.cjs')], {
     input: JSON.stringify({ ...bash(command), cwd: project, ...(session ? { session_id: session } : {}), ...(agent ? { agent_id: agent } : {}) }),
-    env: { ...process.env, HC_TERMINAL_ID: '', HERDR_ENV: '', CLAUDE_PROJECT_DIR: project, HOME: home, USERPROFILE: home, CLAUDE_PID: '' },
+    env: { ...process.env, HC_TERMINAL_ID: '', HERDR_ENV: '', CLAUDE_PROJECT_DIR: project, HOME: home, USERPROFILE: home, CLAUDE_PID: '', GUARD_HEAVY_WAIT_MS: '0' },
     encoding: 'utf8',
   });
 }
@@ -381,4 +381,69 @@ test('--admit は hook と同じ判断で始めてよいかを返し、--ready �
   assert.equal(typeof ready.idle, 'number');
   assert.equal(ready.heldBy.session, 'a');
   assert.equal(JSON.parse(run('--ready', 'a').stdout).heldBy, null);
+});
+
+
+function gitRepo(configText) {
+  const dir = projectWith(configText);
+  assert.equal(spawnSync('git', ['init', '-q', dir]).status, 0);
+  return dir;
+}
+
+function addPushHook(dir) {
+  fs.writeFileSync(path.join(dir, '.git', 'hooks', 'pre-push'), '#!/bin/sh\n');
+}
+
+test('実行先のリポジトリごとに設定と pre-push を見る', () => {
+  const session = projectWith();
+  const light = gitRepo(JSON.stringify({ light: ['git push'] }));
+  const normal = gitRepo();
+  const custom = gitRepo(JSON.stringify({ heavy: ['just ci'] }));
+  addPushHook(light);
+  addPushHook(normal);
+  const blocked = (command, env = {}) => runHook(session, command, { HC_TERMINAL_ID: 't1', ...env }).stdout !== '';
+  assert.equal(blocked(`cd ${light} && git push`), false);
+  assert.equal(blocked(`git -C ${light} push`), false);
+  assert.equal(blocked(`git -c foo=bar -C ${light} push`), false);
+  assert.equal(blocked(`cd ${normal} && git push`), true);
+  fs.unlinkSync(path.join(normal, '.git', 'hooks', 'pre-push'));
+  assert.equal(blocked(`cd ${normal} && git push`), false);
+  assert.equal(blocked('cd "$X" && git push'), true);
+  assert.equal(blocked(`git worktree add ${light}/.claude/worktrees/new branch && cd ${light}/.claude/worktrees/new && git push`), false);
+  assert.equal(blocked(`cd ${custom} && just ci`), true);
+  assert.equal(blocked(`cd ~/${path.basename(light)} && git push`, { HOME: path.dirname(light), USERPROFILE: path.dirname(light) }), false);
+  fs.writeFileSync(path.join(light, '.claude', 'heavy-commands.json'), '{ broken');
+  assert.equal(blocked(`cd ${light} && git push`), true);
+});
+
+function writeCpuLock(home, until) {
+  const dir = path.join(home, '.claude', 'locks');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'cpu.json'), JSON.stringify({ session: 'a', root: '/repo', what: 'build', since: Date.now(), until }));
+}
+
+function waitHook(project, home, budget) {
+  return spawnSync(process.execPath, [path.join(__dirname, 'guard-heavy-commands.cjs')], {
+    input: JSON.stringify({ ...bash('just ci'), cwd: project, session_id: 'b' }),
+    env: { ...process.env, HC_TERMINAL_ID: '', HERDR_ENV: '', CLAUDE_PROJECT_DIR: project, HOME: home, USERPROFILE: home, CLAUDE_PID: '', GUARD_HEAVY_WAIT_MS: String(budget) },
+    encoding: 'utf8',
+  });
+}
+
+test('ほかのセッションの鍵が切れたら待ってから始める', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-wait-'));
+  const project = projectWith(JSON.stringify({ heavy: ['just ci'] }));
+  const start = Date.now();
+  writeCpuLock(home, start + 1500);
+  assert.equal(waitHook(project, home, 10000).stdout, '');
+  assert.ok(Date.now() - start >= 1500);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(home, '.claude', 'locks', 'cpu.json'))).session, 'b');
+});
+
+test('待ち時間を超える鍵は理由を変えずに拒む', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-wait-'));
+  const project = projectWith(JSON.stringify({ heavy: ['just ci'] }));
+  writeCpuLock(home, Date.now() + 30000);
+  const reason = JSON.parse(waitHook(project, home, 1000).stdout).hookSpecificOutput.permissionDecisionReason;
+  assert.match(reason, /^ほかのセッションが重い処理を始めたところなので、重い処理を止めました/);
 });
