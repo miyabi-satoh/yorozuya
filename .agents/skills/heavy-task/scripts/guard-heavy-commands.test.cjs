@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
-const { commandSegments, hasPrePushHookAt, isHeavy, loadConfig, runsOutsideTab, outsideTabReason } = require('./guard-heavy-commands.cjs');
+const { commandSegments, hasPrePushHookAt, isHeavy, loadConfig, runsOutsideTab, outsideTabReason, segmentContext } = require('./guard-heavy-commands.cjs');
 
 test('Git Bash の /c/... の先でも pre-push を見つける', { skip: process.platform !== 'win32' }, () => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-heavy-repo-'));
@@ -197,7 +197,7 @@ test('defaults が false なら、書いたものだけを見る', () => {
 function runHook(projectDir, command, env = {}) {
   return spawnSync(process.execPath, [path.join(__dirname, 'guard-heavy-commands.cjs')], {
     input: JSON.stringify({ ...bash(command), cwd: projectDir }),
-    env: { ...process.env, HC_TERMINAL_ID: '', HERDR_ENV: '', CLAUDE_PROJECT_DIR: projectDir, ...env },
+    env: { ...process.env, HC_TERMINAL_ID: '', HERDR_ENV: '', CLAUDE_PROJECT_DIR: projectDir, GUARD_HEAVY_WAIT_MS: '0', ...env },
     encoding: 'utf8',
   });
 }
@@ -323,7 +323,7 @@ test('CPU が埋まっていれば重い処理を拒む', async () => {
 function hookAs(project, home, session, command = 'just ci', agent) {
   return spawnSync(process.execPath, [path.join(__dirname, 'guard-heavy-commands.cjs')], {
     input: JSON.stringify({ ...bash(command), cwd: project, ...(session ? { session_id: session } : {}), ...(agent ? { agent_id: agent } : {}) }),
-    env: { ...process.env, HC_TERMINAL_ID: '', HERDR_ENV: '', CLAUDE_PROJECT_DIR: project, HOME: home, USERPROFILE: home, CLAUDE_PID: '' },
+    env: { ...process.env, HC_TERMINAL_ID: '', HERDR_ENV: '', CLAUDE_PROJECT_DIR: project, HOME: home, USERPROFILE: home, CLAUDE_PID: '', GUARD_HEAVY_WAIT_MS: '0' },
     encoding: 'utf8',
   });
 }
@@ -381,4 +381,99 @@ test('--admit は hook と同じ判断で始めてよいかを返し、--ready �
   assert.equal(typeof ready.idle, 'number');
   assert.equal(ready.heldBy.session, 'a');
   assert.equal(JSON.parse(run('--ready', 'a').stdout).heldBy, null);
+});
+
+
+function gitRepo(configText) {
+  const dir = projectWith(configText);
+  assert.equal(spawnSync('git', ['init', '-q', dir]).status, 0);
+  return dir;
+}
+
+function addPushHook(dir) {
+  fs.writeFileSync(path.join(dir, '.git', 'hooks', 'pre-push'), '#!/bin/sh\n');
+}
+
+test('実行先のリポジトリごとに設定と pre-push を見る', () => {
+  const session = projectWith();
+  const light = gitRepo(JSON.stringify({ light: ['git push'] }));
+  const normal = gitRepo();
+  const custom = gitRepo(JSON.stringify({ heavy: ['just ci'] }));
+  addPushHook(light);
+  addPushHook(normal);
+  const blocked = (command, env = {}) => runHook(session, command, { HC_TERMINAL_ID: 't1', ...env }).stdout !== '';
+  assert.equal(blocked(`cd ${light} && git push`), false);
+  assert.equal(blocked(`git -C ${light} push`), false);
+  assert.equal(blocked(`git -c foo=bar -C ${light} push`), false);
+  assert.equal(blocked(`cd ${normal} && git push`), true);
+  fs.unlinkSync(path.join(normal, '.git', 'hooks', 'pre-push'));
+  assert.equal(blocked(`cd ${normal} && git push`), false);
+  assert.equal(blocked('cd "$X" && git push'), true);
+  assert.equal(blocked(`git worktree add ${light}/.claude/worktrees/new branch && cd ${light}/.claude/worktrees/new && git push`), false);
+  assert.equal(blocked(`cd ${custom} && just ci`), true);
+  assert.equal(blocked(`cd ~/${path.basename(light)} && git push`, { HOME: path.dirname(light), USERPROFILE: path.dirname(light) }), false);
+  fs.writeFileSync(path.join(light, '.claude', 'heavy-commands.json'), '{ broken');
+  assert.equal(blocked(`cd ${light} && git push`), true);
+});
+
+function writeCpuLock(home, until) {
+  const dir = path.join(home, '.claude', 'locks');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'cpu.json'), JSON.stringify({ session: 'a', root: '/repo', what: 'build', since: Date.now(), until }));
+}
+
+function waitHook(project, home, budget) {
+  return spawnSync(process.execPath, [path.join(__dirname, 'guard-heavy-commands.cjs')], {
+    input: JSON.stringify({ ...bash('just ci'), cwd: project, session_id: 'b' }),
+    env: { ...process.env, HC_TERMINAL_ID: '', HERDR_ENV: '', CLAUDE_PROJECT_DIR: project, HOME: home, USERPROFILE: home, CLAUDE_PID: '', GUARD_HEAVY_WAIT_MS: String(budget) },
+    encoding: 'utf8',
+  });
+}
+
+test('ほかのセッションの鍵が切れたら待ってから始める', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-wait-'));
+  const project = projectWith(JSON.stringify({ heavy: ['just ci'] }));
+  const start = Date.now();
+  writeCpuLock(home, start + 1500);
+  assert.equal(waitHook(project, home, 10000).stdout, '');
+  assert.ok(Date.now() - start >= 1500);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(home, '.claude', 'locks', 'cpu.json'))).session, 'b');
+});
+
+test('待ち時間を超える鍵は理由を変えずに拒む', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-wait-'));
+  const project = projectWith(JSON.stringify({ heavy: ['just ci'] }));
+  writeCpuLock(home, Date.now() + 30000);
+  const reason = JSON.parse(waitHook(project, home, 1000).stdout).hookSpecificOutput.permissionDecisionReason;
+  assert.match(reason, /^ほかのセッションが重い処理を始めたところなので、重い処理を止めました/);
+});
+
+test('サブシェルの中の cd と popd は、外のコマンドの場所に持ち越さない', () => {
+  const light = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-heavy-light-'));
+  assert.equal(spawnSync('git', ['init', '-q', light]).status, 0);
+  fs.writeFileSync(path.join(light, '.git', 'hooks', 'pre-push'), '#!/bin/sh\n');
+  fs.mkdirSync(path.join(light, '.claude'));
+  fs.writeFileSync(path.join(light, '.claude', 'heavy-commands.json'), JSON.stringify({ light: ['git push'] }));
+  const here = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-heavy-here-'));
+  assert.equal(spawnSync('git', ['init', '-q', here]).status, 0);
+  fs.writeFileSync(path.join(here, '.git', 'hooks', 'pre-push'), '#!/bin/sh\n');
+  const config = loadConfig(here);
+  const check = (command) => isHeavy(bash(command), config, () => true, segmentContext(here, config));
+  assert.equal(check(`cd ${light} && git push`), false, '括弧が無ければ cd の先の設定を見る');
+  assert.equal(check(`(cd ${light} && git log); git push`), true);
+  assert.equal(check(`pushd ${light} && popd && git push`), true);
+  assert.equal(check(`echo $(date) && cd ${light} && git push`), false, '$( ) はサブシェルの括弧に数えない');
+});
+
+test('cd の先のリポジトリの設定が読めなければ、セッションの light でなく既定で見る', () => {
+  const broken = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-heavy-broken-'));
+  assert.equal(spawnSync('git', ['init', '-q', broken]).status, 0);
+  fs.writeFileSync(path.join(broken, '.git', 'hooks', 'pre-push'), '#!/bin/sh\n');
+  fs.mkdirSync(path.join(broken, '.claude'));
+  fs.writeFileSync(path.join(broken, '.claude', 'heavy-commands.json'), '{ broken');
+  const here = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-heavy-here-'));
+  fs.mkdirSync(path.join(here, '.claude'));
+  fs.writeFileSync(path.join(here, '.claude', 'heavy-commands.json'), JSON.stringify({ light: ['git push'] }));
+  const config = loadConfig(here);
+  assert.equal(isHeavy(bash(`cd ${broken} && git push`), config, () => true, segmentContext(here, config)), true);
 });

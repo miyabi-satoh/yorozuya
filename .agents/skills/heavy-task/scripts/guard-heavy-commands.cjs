@@ -205,8 +205,8 @@ function loadConfig(projectDir) {
   let text = '{}';
   try {
     text = fs.readFileSync(path.join(projectDir, CONFIG_PATH), 'utf8');
-  } catch {
-    // 無ければ既定だけを見る。
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
   }
   const raw = JSON.parse(text);
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('オブジェクトで書く');
@@ -216,35 +216,108 @@ function loadConfig(projectDir) {
   return { defaults, heavy, light: specList(raw, 'light') };
 }
 
-// 重い処理の語の並びを返す。prePush(dir) は、dir (空ならいまの場所) のリポジトリに pre-push のフックがあるかを返す。
-// cd の後や、-C の先が引用で読めないとき、ペインへ送る push は、どのリポジトリか分からないので重いとみなす。
-function heavySegments(command, config, prePush) {
+// FIX: Git Bash のドライブ表記を Windows の node が解決できる形に直す。
+function resolveDir(cwd, dir) {
+  if (!cwd || !dir || /['"$`]/.test(dir) || dir === '-') return null;
+  if (dir === '~' || dir.startsWith('~/')) dir = os.homedir() + dir.slice(1);
+  if (process.platform === 'win32') dir = dir.replace(/^\/([a-zA-Z])(\/|$)/, '$1:/');
+  return path.resolve(cwd, dir);
+}
+
+function existingDir(dir) {
+  while (dir) {
+    try { if (fs.statSync(dir).isDirectory()) return dir; } catch {}
+    const parent = path.dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+  return null;
+}
+
+function segmentContext(cwd, sessionConfig) {
+  const cache = new Map();
+  return {
+    cwd,
+    configAt(dir) {
+      // セッションの場所では、セッションの設定（リポジトリの外でも読める）を使う。
+      if (!dir || dir === cwd) return sessionConfig;
+      if (cache.has(dir)) return cache.get(dir);
+      let config = sessionConfig;
+      try {
+        const ancestor = existingDir(dir);
+        if (!ancestor) return sessionConfig;
+        const root = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+          cwd: ancestor, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000,
+        }).trim();
+        if (root) config = loadConfig(root);
+      } catch {
+        // 先のリポジトリや設定が読めなければ、セッションの設定（light を含む）でなく既定だけで見る。先の重い push を、元の light で通さないため。
+        config = { defaults: true, heavy: DEFAULT_HEAVY.map(toMatcher), light: [] };
+      }
+      cache.set(dir, config);
+      return config;
+    },
+    prePush(dir) { return hasPrePushHook(existingDir(dir)); },
+  };
+}
+
+// git の大域オプションを除き、設定の語と照合できる形と実行先を返す。
+function gitCommand(words, cwd) {
+  if (words[0] !== 'git') return { words, cwd };
+  let i = 1;
+  while (words[i]?.startsWith('-')) {
+    const option = words[i++];
+    if (['-C', '-c', '--git-dir', '--work-tree'].includes(option)) {
+      const value = words[i++];
+      if (option === '-C') cwd = resolveDir(cwd, value);
+    }
+  }
+  return { words: ['git', ...words.slice(i)], cwd };
+}
+
+// context が無い呼び出しは、従来どおり相対パスを prePush に渡す。
+function heavySegments(command, config, prePush, context) {
+  let cwd = context?.cwd ?? null;
   let movedDir = false;
+  // 区切りに分けると、サブシェル（`( … )`）の中か外かが分からなくなる。中の cd は外に効かないので、括弧がある
+  // コマンドでは cd の先をたどらず、分からないものにする（cd の後の push は重いとみなす、前からの読み方）。popd も戻り先を追わない。
+  let plain = stripLiterals(command);
+  for (let before; before !== plain; ) [before, plain] = [plain, plain.replace(/\$\([^()]*\)/g, '')];
+  const scoped = !/[()]/.test(plain);
   return commandSegments(command).filter((words) => {
-    if (words[0] === 'cd' || words[0] === 'pushd' || words[0] === 'Set-Location') movedDir = true;
-    if (config.light.some((match) => match(words))) return false;
-    if (config.heavy.some((match) => match(words))) return true;
-    const pushDir = config.defaults ? gitPushDir(words) : null;
+    if (!words.inPane && ['cd', 'pushd', 'popd', 'Set-Location'].includes(words[0])) {
+      movedDir = true;
+      const args = words.slice(1).filter((word) => !['-P', '-L', '--'].includes(word));
+      cwd = cwd && scoped && words[0] !== 'popd' ? (args.length === 0 ? os.homedir() : args.length === 1 ? resolveDir(cwd, args[0]) : null) : null;
+    }
+    const git = gitCommand(words, cwd);
+    const currentConfig = words.inPane || !context ? config : context.configAt(git.cwd);
+    const matchWords = words.inPane ? words : git.words;
+    if (currentConfig.light.some((match) => match(matchWords))) return false;
+    if (currentConfig.heavy.some((match) => match(matchWords))) return true;
+    const pushDir = currentConfig.defaults ? gitPushDir(words) : null;
     if (pushDir === null) return false;
-    if (movedDir || words.inPane || pushDir.includes('""') || pushDir.includes("''")) return true;
+    if (words.inPane) return true;
+    if (context) return git.cwd ? context.prePush(git.cwd) : true;
+    if (movedDir || /['"$`]/.test(pushDir) || pushDir === '-') return true;
     return prePush(pushDir);
   });
 }
 
-function isHeavy(input, config, prePush) {
+function isHeavy(input, config, prePush, context) {
   if (JSON.stringify(input.tool_input ?? {}).includes(FORCE_MARK)) return false;
   if (input.tool_name === 'Workflow') return config.defaults;
   const command = input.tool_input?.command;
   if (typeof command !== 'string') return false;
-  return heavySegments(command, config, prePush).length > 0;
+  return heavySegments(command, config, prePush, context).length > 0;
 }
 
 // 重い処理を、ペインへ送らずに流そうとしていれば true。Workflow はタブで流せないので見ない。
-function runsOutsideTab(input, config, prePush) {
+function runsOutsideTab(input, config, prePush, context) {
   if (JSON.stringify(input.tool_input ?? {}).includes(FORCE_MARK)) return false;
   const command = input.tool_input?.command;
   if (typeof command !== 'string') return false;
-  return heavySegments(command, config, prePush).some((words) => !words.inPane);
+  return heavySegments(command, config, prePush, context).some((words) => !words.inPane);
 }
 
 function cpuTotals() {
@@ -344,21 +417,44 @@ function tryLocks(fn) {
 
 // 重い処理を始めてよいか。session が無いときは、空きだけを見る。
 // ほかのセッションの始める瞬間の鍵を先に見るのは、効いていれば1秒かけて測らずに済むため。置くときにもう一度見るので、その間に置かれても重ならない。
-async function admit({ session, root, what, toolName }) {
+const HOOK_WAIT_MS = 5 * 60 * 1000;
+// GUARD_HEAVY_WAIT_MS と GUARD_HEAVY_POLL_MS はテスト専用のミリ秒指定。
+function testMillis(name, fallback) {
+  const value = process.env[name];
+  return value !== undefined && /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : fallback;
+}
+
+async function admit({ session, root, what, toolName, waitMs = 0 }) {
   const locks = session ? loadLocks() : null;
-  const held = locks && tryLocks(() => locks.status('cpu', {}).lock);
-  if (held && held.session !== session) return { ok: false, reason: windowReason(toolName, held, Date.now()) };
-  const idle = await cpuIdlePercent();
-  if (idle !== null && idle < CPU_IDLE_MIN) return { ok: false, idle, reason: denyReason(toolName, idle) };
-  const taken = locks && tryLocks(() => locks.acquire('cpu', { session, root, what, ms: START_WINDOW_MS }));
-  if (taken && !taken.ok) return { ok: false, idle, reason: windowReason(toolName, taken.heldBy, Date.now()) };
-  return { ok: true, idle };
+  const start = Date.now();
+  for (;;) {
+    let held = locks && tryLocks(() => locks.status('cpu', {}).lock);
+    let idle;
+    if (!held || held.session === session) {
+      idle = await cpuIdlePercent();
+      if (idle === null) return { ok: true, idle };
+      if (idle >= CPU_IDLE_MIN) {
+        const taken = locks && tryLocks(() => locks.acquire('cpu', { session, root, what, ms: START_WINDOW_MS }));
+        if (!taken || taken.ok) return { ok: true, idle };
+        held = taken.heldBy;
+      } else held = null;
+    }
+    const now = Date.now();
+    const reason = held ? windowReason(toolName, held, now) : denyReason(toolName, idle);
+    const delay = held ? Math.max(0, held.until - now) + Math.random() * 1000 : testMillis('GUARD_HEAVY_POLL_MS', 15000);
+    if (waitMs === 0 || now - start >= waitMs) {
+      const waited = now - start;
+      const suffix = waitMs > 0 ? `\n${Math.ceil(waited / 1000)}秒待ちました。` : '';
+      return { ok: false, idle, reason: reason.replace('\n', `${suffix}\n`) };
+    }
+    await new Promise((resolve) => setTimeout(resolve, Math.min(delay, waitMs - (now - start))));
+  }
 }
 
 // 鍵に書く「何をするか」。止めたほかのセッションに見せる。
-function describe(input, config, prePush) {
+function describe(input, config, prePush, context) {
   if (input.tool_name === 'Workflow') return 'Workflow';
-  const text = (heavySegments(input.tool_input?.command ?? '', config, prePush)[0] ?? []).join(' ');
+  const text = (heavySegments(input.tool_input?.command ?? '', config, prePush, context)[0] ?? []).join(' ');
   return text.length > 80 ? `${text.slice(0, 79)}…` : text || '(重い処理)';
 }
 
@@ -381,14 +477,15 @@ async function main() {
   }
   const cwd = input.cwd || projectDir;
   const prePush = (dir) => hasPrePushHookAt(cwd, dir);
+  const context = segmentContext(cwd, config);
   const tool = tabTool();
-  if (tool && runsOutsideTab(input, config, prePush)) {
+  if (tool && runsOutsideTab(input, config, prePush, context)) {
     output({ permissionDecision: 'deny', permissionDecisionReason: outsideTabReason(tool) });
     return;
   }
-  if (!isHeavy(input, config, prePush)) return;
+  if (!isHeavy(input, config, prePush, context)) return;
 
-  const { ok, reason } = await admit({ session: input.agent_id ? `${input.session_id}:${input.agent_id}` : input.session_id, root: cwd, what: describe(input, config, prePush), toolName: input.tool_name });
+  const { ok, reason } = await admit({ session: input.agent_id ? `${input.session_id}:${input.agent_id}` : input.session_id, root: cwd, what: describe(input, config, prePush, context), toolName: input.tool_name, waitMs: testMillis('GUARD_HEAVY_WAIT_MS', HOOK_WAIT_MS) });
   if (!ok) output({ permissionDecision: 'deny', permissionDecisionReason: reason });
 }
 
@@ -415,7 +512,9 @@ async function admitCommand() {
     process.stderr.write('--what <何をするか> と、--session <自分を見分ける文字列> (Claude Code なら無くてよい) が要る\n');
     return 2;
   }
-  const result = await admit({ session, root: process.cwd(), what });
+  const wait = argValue('--wait');
+  const waitMs = wait !== undefined && /^\d+(?:\.\d+)?$/.test(wait) ? Number(wait) * 1000 : 0;
+  const result = await admit({ session, root: process.cwd(), what, waitMs });
   const idle = result.idle == null ? '測れなかった' : `${result.idle.toFixed(1)}%`;
   process.stdout.write(result.ok ? `始めてよい (CPU の空き: ${idle})\n` : `${result.reason}\n`);
   return result.ok ? 0 : 1;
@@ -431,5 +530,5 @@ if (require.main === module && process.argv.includes('--ready')) {
 } else if (require.main === module) {
   main().catch(() => {});
 } else {
-  module.exports = { commandSegments, hasPrePushHookAt, isHeavy, loadConfig, runsOutsideTab, outsideTabReason };
+  module.exports = { commandSegments, hasPrePushHookAt, isHeavy, loadConfig, runsOutsideTab, outsideTabReason, segmentContext };
 }
