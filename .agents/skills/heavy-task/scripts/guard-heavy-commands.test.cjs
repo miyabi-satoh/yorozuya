@@ -234,6 +234,61 @@ test('設定ファイルが無いプロジェクトでは、既定だけを見�
   assert.equal(result.stdout, '');
 });
 
+test('設定ファイルが無くても、JS の重いスクリプトとテストの道具は既定で拾う', () => {
+  const none = loadConfig(projectWith());
+  for (const command of [
+    'pnpm test',
+    'pnpm run test',
+    'pnpm run test:e2e',
+    'pnpm test:e2e -- --grep x',
+    'pnpm run verify:merge',
+    'pnpm --filter web run build:web',
+    'pnpm -C app check',
+    'pnpm -r test',
+    'npm run e2e',
+    'npm run test-unit',
+    'yarn lint',
+    'yarn dev',
+    'bun run build',
+    'npm t',
+    'npm run-script test:unit',
+    'yarn workspace web test:e2e',
+    'bun x vitest',
+    'pnpm -r t',
+    'npm --workspace web t',
+    'yarn workspaces foreach -A run test',
+    'yarn workspaces run test',
+    'yarn workspace web vitest',
+    'yarn workspace web exec vitest',
+    'pnpm exec playwright test tests/a.spec.ts',
+    'npx playwright test',
+    'npx --yes vitest run',
+    'pnpm dlx svelte-check',
+    'pnpm vitest run',
+    'npm exec -- jest',
+    'pnpx vite build',
+    'cd app && pnpm run check:types',
+  ]) {
+    assert.equal(isHeavy(bash(command), none, () => true), true, command);
+  }
+  for (const command of [
+    'pnpm --version',
+    'pnpm ls vitest',
+    'pnpm why playwright',
+    'npm view vitest version',
+    'pnpm run format',
+    'pnpm run testdata',
+    'npx prettier --check .',
+    'echo "pnpm run test:e2e"',
+  ]) {
+    assert.equal(isHeavy(bash(command), none, () => true), false, command);
+  }
+  const off = loadConfig(projectWith(JSON.stringify({ defaults: false })));
+  assert.equal(isHeavy(bash('pnpm run test:e2e'), off, () => true), false);
+  const light = loadConfig(projectWith(JSON.stringify({ light: ['pnpm run check'] })));
+  assert.equal(isHeavy(bash('pnpm run check'), light, () => true), false);
+});
+
 test('設定ファイルが読めなければ、止めずに知らせる', () => {
   const result = runHook(projectWith('{ broken'), 'just ci');
   assert.equal(result.status, 0);
