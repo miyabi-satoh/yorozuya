@@ -131,9 +131,9 @@ blockquote { margin: 0; padding: 8px 14px; border-left: 3px solid var(--line); c
   机上検査レポートのひな形。{…} を埋め、使わない節は節ごと消す。
   - 節の順は重い順。節の名前と note は、対象のアプリに合わせて書き換えてよい（SKILL.md「重さの分け方」）。直す時期（「次の版の前に」など）は節の名前に入れない。時期は meta の行にだけ書く。
   - 「理屈の上でだけ起きるもの」は指摘に数えない。件数の欄には指摘とは分けて出し、指摘の件数（結論の文・合計）には入れない。
-  - 番号は節ごとの頭文字 + 連番（A1, B1 …）。後で対応の状況を書き足すときに、番号で指せるようにする。
+  - 番号は節ごとの頭文字 + 連番（A1, B1 …）。後で対応の状況を追記するときに、番号で指せるようにする。
   - 対応の状況のタグ: st-todo 未対応 / st-wip 対応中・後で / st-done 対応済み / st-none 対応不要。対応済みの項目には is-done を付ける。
-  - 確かめの度合いのタグ: sure（コードで確認・依存のソースで確認・資料で確認・実機で確認 など、確かめた手段を書く）/ unsure（実機は未確認・量は見積もり など、確かめていない所を書く）。
+  - 確認の度合いのタグ: sure（コードで確認・依存のソースで確認・資料で確認・実機で確認 など、確認した手段を書く）/ unsure（実機は未確認・量は見積もり など、確認していない所を書く）。
 -->
 <div class="page" lang="ja">
 
@@ -143,7 +143,7 @@ blockquote { margin: 0; padding: 8px 14px; border-left: 3px solid var(--line); c
   <div class="lead">
     <p><strong>{結論を1文。いちばん重いものの件数と中身}</strong>{いちばん重いものが、利用者にとって何を意味するか}</p>
     <p>{ほかの節の件数を1〜2文で}</p>
-    <p>{何を読んだか (領域の数・読んだ種類)、指摘を1件ずつコードと依存のソースで確かめ直したこと、ビルドと実行はしていないこと。実機で決まる所は<a href="#devices">実機で確かめたいこと</a>にまとめたこと}</p>
+    <p>{何を読んだか (領域の数・読んだ種類)、指摘を1件ずつコードと依存のソースで確認し直したこと、ビルドと実行はしていないこと。実機で決まる所は<a href="#devices">実機で確認したいこと</a>にまとめたこと}</p>
   </div>
   <!-- 対応の状況。最初のレポートには入れず、直し始めたらこのコメントを外して埋める
   <div class="lead">
@@ -171,9 +171,9 @@ blockquote { margin: 0; padding: 8px 14px; border-left: 3px solid var(--line); c
     <a href="#minor">軽いもの</a>
     <a href="#other-os">{OS}だけ</a>
     <a href="#docs">マニュアルと文書</a>
-    <a href="#devices">実機で確かめたいこと</a>
+    <a href="#devices">実機で確認したいこと</a>
     <a href="#theory">理屈の上でだけ起きるもの</a>
-    <a href="#sound">確かめて問題なかったこと</a>
+    <a href="#sound">確認して問題なかったこと</a>
   </nav>
 </header>
 
@@ -183,15 +183,15 @@ blockquote { margin: 0; padding: 8px 14px; border-left: 3px solid var(--line); c
 
   <article class="finding">
     <h3><span class="no">A1</span>{利用者の目で見て何が起きるかを1行で}</h3>
-    <p class="tags"><span class="tag st-todo">未対応</span><span class="tag">{OS (すべての OS / Windows など)}</span><span class="tag sure">{確かめた手段}</span><span class="tag unsure">{確かめていない所}</span></p>
+    <p class="tags"><span class="tag st-todo">未対応</span><span class="tag">{OS (すべての OS / Windows など)}</span><span class="tag sure">{確認した手段}</span><span class="tag unsure">{確認していない所}</span></p>
     <dl>
-      <!-- 対応したら先頭に足す: <dt>対応</dt><dd class="status">直しました (PR #…)。…</dd> -->
+      <!-- 対応したら先頭に追加する: <dt>対応</dt><dd class="status">直しました (PR #…)。…</dd> -->
       <dt>起きること</dt>
       <dd>{利用者の操作の手順と、画面に出る文言 (そのまま引く) と、その結果}</dd>
       <dt>理由</dt>
       <dd>{コードが何をしていて、なぜそうなるか}</dd>
-      <dt>確かめ方</dt>
-      <dd>{どの経路を読んだか・何を試したか。テストがなぜ拾わないか}</dd>
+      <dt>確認方法</dt>
+      <dd>{どの経路を読んだか・何を試したか。テストがなぜ検出しないか}</dd>
       <dt>場所</dt>
       <dd><code>{path}:{line}</code>、{依存} {版} <code>{path}:{line}</code></dd>
       <dt>直す方向</dt>
@@ -221,7 +221,7 @@ blockquote { margin: 0; padding: 8px 14px; border-left: 3px solid var(--line); c
   <h2>軽いもの</h2>
   <p class="note">まれにしか踏まないか、踏んでも困りごとが小さいもの。断りの無いものはコードで確認済みです。</p>
   <!-- 件数が多ければ <h4>{画面や機能の区分}</h4> で分ける -->
-  <!-- 確かめていない所がある行は、head に <span class="tag unsure">{実機は未確認 など}</span> を足す。どの一覧の節も同じ -->
+  <!-- 確認していない所がある行は、head に <span class="tag unsure">{実機は未確認 など}</span> を追加する。どの一覧の節も同じ -->
   <ul class="rows">
     <li><div class="head"><strong>{何が起きるか}</strong><span class="tag st-todo">未対応</span></div>
       <span>{補足を1〜2文。要らなければ省く}</span>
@@ -248,12 +248,12 @@ blockquote { margin: 0; padding: 8px 14px; border-left: 3px solid var(--line); c
 </section>
 
 <section id="devices">
-  <h2>実機で確かめたいこと</h2>
+  <h2>実機で確認したいこと</h2>
   <p class="note">読むだけでは決まらなかった所。OS やブラウザーの実際の動きで決まります。</p>
   <ul class="rows">
-    <li><div class="head"><strong>{番号} {何を確かめるか}</strong><span class="tag st-todo">未確認</span></div>
+    <li><div class="head"><strong>{番号} {何を確認するか}</strong><span class="tag st-todo">未確認</span></div>
       <span>{どの環境で何をして、何が見えたらどちらと分かるか}</span></li>
-    <!-- 確かめたら: li に is-done、タグを <span class="tag st-done">確認済み</span>、<span class="status">{結果}</span> -->
+    <!-- 確認したら: li に is-done、タグを <span class="tag st-done">確認済み</span>、<span class="status">{結果}</span> -->
   </ul>
 </section>
 
@@ -268,8 +268,8 @@ blockquote { margin: 0; padding: 8px 14px; border-left: 3px solid var(--line); c
 </section>
 
 <section id="sound">
-  <h2>確かめて問題なかったこと</h2>
-  <!-- 読む人が疑いそうな所で、確かめて欠陥が無かったもの。何を確かめたかを具体的に -->
+  <h2>確認して問題なかったこと</h2>
+  <!-- 読む人が疑いそうな所で、確認して欠陥が無かったもの。何を確認したかを具体的に -->
   <ul class="plain">
     <li><strong>{区分}</strong>: {何を見て、どうなっていたか}</li>
   </ul>

@@ -9,7 +9,7 @@
 //   {"kind":"user"}（親はユーザー。SendMessage は送らない）
 //   {"kind":"unknown"}（自分が一覧に無い。依頼文に宛名があればそこへ返す）
 //   {"kind":"session","name":"hub-23","live":true,"title":…,"sid":…}（name は SendMessage の宛名。live が false なら、親は終わっている）
-// `claim <12桁>`・`release <12桁>`・`claims` は、着手の印を付ける・外す・並べる（sessions.md「着手の印」）。呼び出し元の端末から自分の行を引いて渡す。
+// `claim <12桁>`・`release <12桁>`・`claims` は、着手の印を付ける・外す・並べる（sessions.md「着手のマーク」）。呼び出し元の端末から自分の行を引いて渡す。
 // 結果は JSON を標準出力に1行で出す。失敗は SKIP で終了コード 1。届かずに溜めた書き込みは {"queued":true} で終了コード 0。
 //
 // --rpc は一覧のマシンでだけ受ける（ほかのマシンで受けると、溜める・送るがその先でまた起きて輪になる）。
