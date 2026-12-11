@@ -67,7 +67,7 @@ if (problem) skip(problem);
 
 const me = { sid, machine: localHost(), terminal: self, name, cwd };
 
-// 動いている子が残っていれば終わらない。子の結果を受けてから親へ返すため（exit-self.md「子に頼んだあと」）。
+// 動いている子が残っていれば終わらない。子の結果を受けてから親へ返すため（exit-self.md「子に依頼したあと」）。
 // 一覧のマシンに届かないなど、確かめられないときは止めずに進む（一覧のマシンが止まっている間も終われるように）。
 const kids = callRegistry('children', me);
 for (const note of kids.notes ?? []) log(note);

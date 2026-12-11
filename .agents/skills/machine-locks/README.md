@@ -5,7 +5,7 @@
 ## 読む前に
 
 - **この skill だけでは、何も止まらない。** 鍵を見て操作を止めるのは、資源ごとの方針を持つ skill の mod と hook。鍵を置くかどうか・了承を取るか・何を止めるかも、そちらで決める
-- **input-takeover と heavy-task は、この skill を隣のフォルダーから読む。** 3つとも同じ clone への symlink で置く。写すなら、3つを同じ親のフォルダーに並べる
+- **input-takeover と heavy-task は、この skill を隣のフォルダーから読む。** 3つとも同じ clone への symlink で置く。コピーするなら、3つを同じ親のフォルダーに並べる
 - **持ち主が落ちたかを見るのは、Claude Code のセッションだけ。** Claude Code の内部のファイル（`~/.claude/sessions/<pid>.json`）からセッションのプロセスを引く。公開された API ではないので、版によって読めなくなりうる。読めなければ、見込みの時刻だけで外れる
 - **実物で通したのは macOS（Claude Code 2.1.332・Node.js）だけ。** 取り合いはファイルを排他で作れるか（`O_EXCL`）で決めるので、Windows・Linux でも同じに動くはずだが、試していない
 

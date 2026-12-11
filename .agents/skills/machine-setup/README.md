@@ -8,7 +8,7 @@
 - **Claude Code が要る。ターミナルはもう1つあると、ずっと楽に進められる。** Claude Code の `!` で打ったコマンドとは対話できないので、sudo のパスワードの入力などは、もう1つのターミナルで打つ。1つしか無いときは、Claude Code を終了してコマンドを打ち、同じディレクトリで `claude --continue` を打って戻る
 - **スマホやデスクトップの Claude アプリがあると楽。** アプリから [Remote Control](https://code.claude.com/docs/en/remote-control) でつなぐと、問いに答えるのが楽になる。無くても進められる。ただし Remote Control は、API キーでログインした Claude Code では使えない
 - **既定の権限設定では、コマンドを打つたびに承認を求められる。** 承認し続けるか、起動するときに権限のモードを選ぶ（[Configure permissions](https://code.claude.com/docs/en/permissions)）
-- **入れるものと入れ方は、その場で決まる。** ジャンルごとの候補は Claude の知識から出るので、モデルや時期で変わり、新しいツールは出てこないことがある。入れ方は公式の情報を見て決めるので、同じものでも時期で打つコマンドが変わる。決まった一覧があるなら、頼むときにその URL を渡す（認証なしで読める URL なら最初に、そうでなければ設定ファイルを取ってきたあとで読む）
+- **入れるものと入れ方は、その場で決まる。** ジャンルごとの候補は Claude の知識から出るので、モデルや時期で変わり、新しいツールは出てこないことがある。入れ方は公式の情報を見て決めるので、同じものでも時期で打つコマンドが変わる。決まった一覧があるなら、依頼するときにその URL を渡す（認証なしで読める URL なら最初に、そうでなければ設定ファイルを取ってきたあとで読む）
 
 ## できること
 
@@ -23,7 +23,7 @@
 7. 再起動のあとで確かめることを書き、報告する
 ```
 
-進み具合は `~/machine-setup-progress.md` に書くので、再起動でセッションが切れても続きから頼める。スクリプトは持たない。
+進み具合は `~/machine-setup-progress.md` に書くので、再起動でセッションが切れても続きから依頼できる。スクリプトは持たない。
 
 ## 使い方
 
@@ -44,14 +44,14 @@ Windows では `curl` を `curl.exe` にする。fork したなら、URL の `mi
 
 > ~/machine-setup-progress.md を読んで続けて
 
-このリポジトリを clone してあるマシンでも、作業用のディレクトリで `claude` を起動し、URL の代わりに clone した `SKILL.md` のパスを渡して読ませる。skill として読み込ませたなら、`/machine-setup` で呼ぶ（Codex では `$machine-setup`）。グローバルなインストールを含むので、頼むだけでは呼ばれない（`disable-model-invocation: true`。Codex 向けには `agents/openai.yaml` の `allow_implicit_invocation: false`）。
+このリポジトリを clone してあるマシンでも、作業用のディレクトリで `claude` を起動し、URL の代わりに clone した `SKILL.md` のパスを渡して読ませる。skill として読み込ませたなら、`/machine-setup` で呼ぶ（Codex では `$machine-setup`）。グローバルなインストールを含むので、依頼するだけでは呼ばれない（`disable-model-invocation: true`。Codex 向けには `agents/openai.yaml` の `allow_implicit_invocation: false`）。
 
 ## 中身
 
 | | |
 | --- | --- |
-| `SKILL.md` | 決まりと手順 |
-| `agents/openai.yaml` | Codex で、頼まれただけでは呼ばれないようにする設定 |
+| `SKILL.md` | ルールと手順 |
+| `agents/openai.yaml` | Codex で、依頼されただけでは呼ばれないようにする設定 |
 | `references/genres.md` | 入れるもののジャンルと、候補の出し方 |
 | `references/os-notes.md` | OS ごとに、インストールの途中で詰まりやすいところと、その対処 |
 
@@ -64,7 +64,7 @@ Windows では `curl` を `curl.exe` にする。fork したなら、URL の `mi
 - `!` で打ったコマンドとは対話できない（公式ドキュメントは、コマンドと出力を会話に取り込み表示する、とだけ書き、入力を受け付けるとは書いていない。2.1.270 で `! sudo -v` が「a terminal is required to read the password」で止まった。制御端末が無く標準入力が `/dev/null` になることは [anthropics/claude-code#92635](https://github.com/anthropics/claude-code/issues/92635) に実測がある）
 - Remote Control の前提になる信頼の確認は、ホームディレクトリでは記録されない（公式ドキュメント）
 - 選択肢で答える問い（AskUserQuestion）は、選択肢が2〜4個で、「他のもの」が自動で付く（2.1.270 の本体の記述）
-- 選択肢で答える問い（AskUserQuestion）に、Remote Control でつないだアプリからも答えられる（2.1.270 で確かめた）
+- 選択肢で答える問い（AskUserQuestion）に、Remote Control でつないだアプリからも答えられる（2.1.270 で確認した）
 - Windows で Git for Windows が無いと、コマンドは PowerShell で打たれる（公式ドキュメント。試していない）
 
 **その他**
