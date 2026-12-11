@@ -239,7 +239,8 @@ function segmentContext(cwd, sessionConfig) {
   return {
     cwd,
     configAt(dir) {
-      if (!dir) return sessionConfig;
+      // セッションの場所では、セッションの設定（リポジトリの外でも読める）を使う。
+      if (!dir || dir === cwd) return sessionConfig;
       if (cache.has(dir)) return cache.get(dir);
       let config = sessionConfig;
       try {
@@ -248,15 +249,11 @@ function segmentContext(cwd, sessionConfig) {
         const root = execFileSync('git', ['rev-parse', '--show-toplevel'], {
           cwd: ancestor, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000,
         }).trim();
-        // 先のリポジトリの設定が読めなければ、セッションの設定（light を含む）でなく既定だけで見る。先の重い push を、元の light で通さないため。
-        if (root) {
-          try {
-            config = loadConfig(root);
-          } catch {
-            config = { defaults: true, heavy: DEFAULT_HEAVY.map(toMatcher), light: [] };
-          }
-        }
-      } catch {}
+        if (root) config = loadConfig(root);
+      } catch {
+        // 先のリポジトリや設定が読めなければ、セッションの設定（light を含む）でなく既定だけで見る。先の重い push を、元の light で通さないため。
+        config = { defaults: true, heavy: DEFAULT_HEAVY.map(toMatcher), light: [] };
+      }
       cache.set(dir, config);
       return config;
     },
