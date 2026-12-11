@@ -15,9 +15,9 @@
 2. **片付ける場所を挙げる。** 元の clone（頼みに書かれたパス）と、`git worktree list` に出る worktree の、`Cargo.toml` の隣にある `target/`。頼みに書かれた場所の外にあるものと、手順1で測ったボリュームの外にあるもの（シンボリックリンクやジャンクションの先が別のドライブのものを含む）は除く（理由は [machine-clean.md](machine-clean.md)「やらないこと」の、知らせのあった場所の外を消さない項）。
 3. **使用中のものを外す。** `ps -Ao pid,command`（Windows は `Get-CimInstance Win32_Process | Select-Object ProcessId,CommandLine`）で、コマンドラインにリポジトリのパスを含むプロセスを見る。リポジトリがシンボリックリンクやジャンクションなら、実体のパス（Windows は `(Get-Item -LiteralPath '<パス>').Target`）でも探す。コマンドラインには実体のパスが出るため。`cargo` 自身のコマンドラインにはパスが出ないが、ビルド中は子の `rustc` の引数に `target/` のパスが出る。Windows ではこの方法で作業フォルダを読めないので、使用中か迷うフォルダは見送る。
    - ビルド（`cargo`・`rustc`）や開発サーバーが、その `target/` のある場所で動いていれば、その場所は今回は飛ばす。エディターの `rust-analyzer` は数えない。
-   - `target/<profile>/` のバイナリが動いていれば（常駐させているアプリなど）、そのプロファイルは消さない。
+   - `target/<profile>/` か `target/<三つ組>/<profile>/` のバイナリが動いていれば（常駐させているアプリなど）、そのプロファイルか三つ組のフォルダーは消さない。
 4. **消す。** 1件ずつ実行し、1件失敗しても残りを続ける。
-   1. 日々の開発で使わないプロファイルとターゲット: `target/` 直下の `debug` 以外のフォルダーのうち、中に14日以内に更新されたファイルが無いもの（`find target/<名前> -type f -mtime -14 -print -quit` が何も出さない）。`release` は `cargo clean --release`、ほかのプロファイルは `cargo clean --profile <名前>`、ターゲットの三つ組（`x86_64-pc-windows-msvc` など）は `cargo clean --target <三つ組>`。`--manifest-path` で場所を指す。
+   1. 日々の開発で使わないプロファイルとターゲット: `target/` 直下の `debug` 以外のフォルダーのうち、中に14日以内に更新されたファイルが無いもの（`find target/<名前> -type f -mtime -14 -print -quit` が何も出さない）。`release` は `cargo clean --release`、ほかのプロファイルは `cargo clean --profile <名前>` で、`--manifest-path` で場所を指す。ターゲットの三つ組（`x86_64-pc-windows-msvc` など）のフォルダーは、`target/<三つ組>/` を削除する（`rm -rf` に絶対パスで、1件ずつ）。`cargo clean --target <三つ組>` は使わない。`-p` が無いと、三つ組に限らず `target/` を丸ごと消す（`--profile` を足すと、三つ組の下でなく `target/<profile>/` を消す。cargo 1.100.1 で確かめた）。
    2. incremental: `target/<profile>/incremental/` を削除する（`rm -rf` に絶対パスで、1件ずつ）。作り直すのはワークスペースのクレートだけで、依存は作り直さない。
    3. ここまでで、手順1で測ったボリュームの空きが戻ったとみるライン（`config.local.json` の `diskWatch.recoverGB`、既定 30GB）に届かなければ、このリポジトリの `target/` ごとに `cargo clean --profile dev` する（手順3で飛ばした場所は除く）。依存の版を上げた後の古い成果物は、これでしか消えない（cargo の target の GC は 2026-10 の時点で nightly のみ）。次のビルドは依存から作り直しになる。
 5. **止められた行の許可を聞く。** 権限の判定で止められた行があれば、ほかの行を全部済ませてから、まとめて1回だけユーザーに許可を聞く。聞くときは、消すパス・大きさ・失うものを書く。許可が出たら消し、断られたら報告に書く。聞ける人のいないセッション（`-p` など）は、聞かずに報告に書く。
