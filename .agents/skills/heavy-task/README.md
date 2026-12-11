@@ -50,7 +50,7 @@
 
    - `defaults`: `true` なら、次の既定も重いとみなす。書かなければ `true`。既定を外すなら `false` と書く
      - cargo・go・docker のビルド・テストなど、pnpm・npm・yarn のインストール・依存の追加
-     - pnpm・npm・yarn・bun で流す、名前が `build`・`test`・`e2e`・`verify`・`check`・`lint`・`dev` のスクリプトと、それに `:`・`-` などで続く名前（`test:e2e`・`verify:merge`・`build:web` など。`run`・オプション・`yarn workspace <名前>` を挟んでもよい。引用符で囲んだ名前は拾わない）
+     - pnpm・npm・yarn・bun で流す、名前が `build`・`test`（`t`）・`e2e`・`verify`・`check`・`lint`・`dev` のスクリプトと、それに `:`・`-` などで続く名前（`test:e2e`・`verify:merge`・`build:web` など。`run`・オプション・`yarn workspace <名前>`・`yarn workspaces foreach` を挟んでもよい。引用符で囲んだ名前は拾わない）
      - npx・pnpx・bunx・`pnpm exec`・`pnpm dlx` などで呼ぶか、`pnpm vitest` のように直に呼ぶ playwright・vitest・jest・svelte-check・vite
      - Workflow と、pre-push のフックがある `git push`
    - ファイルを置かなければ、`{ "defaults": true }` と同じ

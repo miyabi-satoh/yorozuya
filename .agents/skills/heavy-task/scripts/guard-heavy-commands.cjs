@@ -34,18 +34,18 @@ const CONFIG_PATH = path.join('.claude', 'heavy-commands.json');
 
 // パッケージマネージャーのオプション (`--filter web`・`-C dir`・`-r` など)。値を取るかは見分けず、後ろの語を取り違えたら正規表現の後戻りで読み直す。
 const PM_OPTIONS = '(?: -\\S+(?: [^-\\s]\\S*)?)*';
+// パッケージマネージャーとオプション。yarn の workspace・workspaces (foreach) を挟んだ形も含める。
+const PM_PREFIX = `(?:(?:pnpm|npm|yarn|bun)${PM_OPTIONS}|yarn workspace \\S+|yarn workspaces(?: foreach)?${PM_OPTIONS})`;
 
 // ADR: package.json の重いスクリプトによくある名前 (test:e2e・verify:merge・check・lint・dev など) と、テストやビルドの道具を直に呼ぶ形は、既定で拾う。
 // プロジェクトの heavy-commands.json を置き忘れると、それらが見張りを素通りし、バックグラウンドで流してメモリ不足で打ち切られたため (2026-12-11 に実際に起きた)。
 const DEFAULT_HEAVY = [
   ...['b', 'build', 't', 'test', 'c', 'check', 'clippy', 'r', 'run', 'install'].map((sub) => `cargo ${sub}`),
   ...['pnpm', 'npm', 'yarn'].flatMap((pm) => ['install', 'i', 'ci', 'add'].map((sub) => `${pm} ${sub}`)),
-  // `pnpm test`・`npm run test:e2e`・`pnpm --filter web run build:web`・`yarn workspace web verify:merge` など。
-  'npm t',
-  'pnpm t',
-  { regex: `^(?:(?:pnpm|npm|yarn|bun)${PM_OPTIONS}|yarn workspace \\S+)(?: run(?:-script)?${PM_OPTIONS})? (?:build|test|e2e|verify|check|lint|dev)(?:[:._-][\\w:.-]*)?(?=\\s|$)` },
+  // `pnpm test`・`npm t`・`npm run test:e2e`・`pnpm --filter web run build:web`・`yarn workspace web verify:merge` など。
+  { regex: `^${PM_PREFIX}(?: run(?:-script)?${PM_OPTIONS})? (?:t|build|test|e2e|verify|check|lint|dev)(?:[:._-][\\w:.-]*)?(?=\\s|$)` },
   // `npx playwright test`・`pnpm exec vitest run`・`pnpm dlx svelte-check`・`pnpm vitest` など。
-  { regex: `^(?:(?:npx|pnpx|bunx|bun x)${PM_OPTIONS}|(?:pnpm|npm|yarn)${PM_OPTIONS}(?: (?:exec|dlx)${PM_OPTIONS})?)(?: --)? (?:playwright|vitest|jest|svelte-check|vite)(?=\\s|$)` },
+  { regex: `^(?:(?:npx|pnpx|bunx|bun x)${PM_OPTIONS}|${PM_PREFIX}(?: (?:exec|dlx)${PM_OPTIONS})?)(?: --)? (?:playwright|vitest|jest|svelte-check|vite)(?=\\s|$)` },
   'go build',
   'go test',
   'docker build',
