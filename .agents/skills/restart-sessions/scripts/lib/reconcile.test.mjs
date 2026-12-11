@@ -60,6 +60,16 @@ test('hub の見出し: 消えた・閉じられなかった・親がいない�
   for (const r of [hub, elsewhere, seen]) assert.ok(!seenIds.has(r.id), `not seen ${r.id}`);
 });
 
+test('親が生きていても、to_user の印のある最終報告はユーザーへ伝える', () => {
+  const parent = row();
+  const marked = row({ parent: parent.id, ended_at: 'x', summary: '親でない依頼の結果', to_user: 1 });
+  const plain = row({ parent: parent.id, ended_at: 'x', summary: '親へ返した', to_user: 0 });
+  const { report, apply } = judge({ rows: [parent, marked, plain], liveTerminals: [term(parent)], connected });
+  assert.deepEqual(report.finished.map((entry) => entry.row.id), [marked.id]);
+  assert.ok(apply.seen.includes(marked.id));
+  assert.ok(apply.seen.includes(plain.id));
+});
+
 test('つながっていないマシンの親は生きているものとして扱い、子を「親がいない」にしない', () => {
   const parent = row({ machine: 'x1-nano-g1' });
   const child = row({ parent: parent.id });

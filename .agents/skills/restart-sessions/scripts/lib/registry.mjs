@@ -30,7 +30,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   vanished_at TEXT,
   stopped_at TEXT,
   stopped_by INTEGER,
-  seen_at TEXT
+  seen_at TEXT,
+  to_user INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS sessions_terminal ON sessions (machine, terminal);
 CREATE INDEX IF NOT EXISTS sessions_sid ON sessions (sid);
@@ -64,7 +65,19 @@ export function openRegistry(file) {
   // 同じマシンのセッションが同時に書くので、待ち合わせる。WAL は読み手が書き手を待たないため。
   db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;');
   db.exec(SCHEMA);
+  migrate(db);
   return db;
+}
+
+// 前の形の一覧のファイルに、後から足した列を足す。同じマシンのセッションが同時に開くと、片方が先に足しているので、重なりのエラーは無視する。
+function migrate(db) {
+  const columns = new Set(db.prepare('PRAGMA table_info(sessions)').all().map((column) => column.name));
+  if (columns.has('to_user')) return;
+  try {
+    db.exec('ALTER TABLE sessions ADD COLUMN to_user INTEGER NOT NULL DEFAULT 0');
+  } catch (error) {
+    if (!/duplicate column/i.test(error.message)) throw error;
+  }
 }
 
 // マシンの名前の正規の形。mac の os.hostname() は `mac-mini-2020.local` を返し、hc machine ls の host は `mac-mini-2020` なので揃える。
@@ -183,8 +196,9 @@ export function move(db, { from, to }) {
 }
 
 // 最終報告。前に「消えた」と記録した行でも、後から報告が来れば報告を残し、hub が伝え直せるよう seen を外す。
-export function recordExit(db, id, summary) {
-  db.prepare('UPDATE sessions SET ended_at = ?, summary = ?, seen_at = NULL WHERE id = ?').run(now(), text(summary), id);
+// toUser は、親が生きていても hub がユーザーへ伝える印（親でないセッションから受けた依頼の結果。exit-self.md）。
+export function recordExit(db, id, summary, { toUser = false } = {}) {
+  db.prepare('UPDATE sessions SET ended_at = ?, summary = ?, to_user = ?, seen_at = NULL WHERE id = ?').run(now(), text(summary), toUser ? 1 : 0, id);
 }
 
 export function recordCloseFailed(db, id) {
@@ -311,8 +325,10 @@ export const OPS = {
   },
   exit(db, args) {
     const row = ensureRow(db, who(args));
-    recordExit(db, row.id, args.summary);
-    return { id: row.id, parent: row.parent };
+    const toUser = args.toUser === true;
+    recordExit(db, row.id, args.summary, { toUser });
+    // toUser を返すのは、印を付けたことを呼び出し元が確かめるため（前の版の一覧のマシンは印を黙って捨てる）。
+    return { id: row.id, parent: row.parent, toUser };
   },
   'close-failed'(db, args) {
     const row = ensureRow(db, who(args));

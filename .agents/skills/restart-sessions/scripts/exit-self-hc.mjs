@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // 仕事を終えた呼び出し元自身のセッションが、記録を残して自分の hc の端末を閉じる。
-// usage: exit-self.mjs [--allow-background] <要約（最終報告の1行）>
+// usage: exit-self.mjs [--allow-background] [--to-user] <要約（最終報告の1行）>
+// --to-user は、親でないセッションから受けた依頼の結果を返すときに付ける。親が生きていても、hub の突き合わせがユーザーへ伝える（exit-self.md「親でないセッションから受けた依頼」）。
 //
 // 終えてよい条件（終わらないとき）は exit-self.md。ここで確かめるのは機械的に分かること（hc の claude の端末か・hub でないか・モードラインに処理が出ていないか・
 // 動いている子がいないか・会話ログの最後の SendMessage が届いたか）だけ。
@@ -23,8 +24,11 @@ import { transcriptsOf } from './lib/transcript.mjs';
 
 const { log, skip } = reporter('exit-self');
 
+// 要約の「残り:」に1項目を足す（exit-self.md「要約」）。
+const withUndelivered = (summary, item) => (/残り:/.test(summary) ? `${summary}・${item}` : `${summary} 残り: ${item}`);
+
 const args = parseExitArgs(process.argv.slice(2));
-if (!args) skip('usage: exit-self.mjs [--allow-background] <要約（最終報告の1行）>。要約は必須');
+if (!args) skip('usage: exit-self.mjs [--allow-background] [--to-user] <要約（最終報告の1行）>。要約は必須');
 
 const self = selfId();
 const info = self ? terminalInfo(self) : null;
@@ -86,11 +90,21 @@ if (kids.result?.children?.length) {
   log(`子がいるかを確かめられない（${kids.error}）。確かめずに進む`);
 }
 
-const recorded = callRegistry('exit', { ...me, summary: args.summary });
+let recorded = callRegistry('exit', { ...me, summary: args.summary, ...(args.toUser ? { toUser: true } : {}) });
 for (const note of recorded.notes ?? []) log(note);
 if (recorded.error) skip(`最終報告を一覧に記録できない（${recorded.error}）。記録が残らないので終わらない`);
 if (recorded.disabled) log('config.local.json に registry が無いので、最終報告を一覧に記録していない');
 if (recorded.queued) log(`一覧のマシンに届かないので、最終報告を手元に溜めた（${recorded.reason}）`);
+// 前の版の一覧のマシンは --to-user の印を黙って捨てる（exit が toUser を返さない）。要約に「返信は未達」を足して記録し直し、
+// 印が無くても hub の突き合わせがユーザーへ伝えるようにする（lib/reconcile.mjs の undelivered）。
+if (args.toUser && recorded.result && recorded.result.toUser !== true) {
+  const summary = withUndelivered(args.summary, '返信は未達（依頼元へ。一覧のマシンが --to-user を記録できなかった）');
+  const again = callRegistry('exit', { ...me, summary });
+  if (again.result) log('一覧のマシンが --to-user を記録できなかったので、要約に「返信は未達」を足して記録し直した');
+  else if (again.queued) log(`一覧のマシンが --to-user を記録できなかったので、要約に「返信は未達」を足した記録を手元に溜めた（${again.reason}）`);
+  else log(`一覧のマシンが --to-user を記録できず、記録し直しも失敗した（${again.error ?? '不明'}）。ユーザーへ伝わらないおそれがある`);
+  if (again.result || again.queued) recorded = again;
+}
 
 const failure = recorded.disabled ? undefined : { moduleUrl: new URL('./lib/registry-client.mjs', import.meta.url).href, args: me };
 const pid = closeSelfDetached(self, new URL('./lib/hc.mjs', import.meta.url).href, { failure });
