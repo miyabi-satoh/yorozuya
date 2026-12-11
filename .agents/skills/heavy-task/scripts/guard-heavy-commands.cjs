@@ -248,7 +248,14 @@ function segmentContext(cwd, sessionConfig) {
         const root = execFileSync('git', ['rev-parse', '--show-toplevel'], {
           cwd: ancestor, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000,
         }).trim();
-        if (root) config = loadConfig(root);
+        // 先のリポジトリの設定が読めなければ、セッションの設定（light を含む）でなく既定だけで見る。先の重い push を、元の light で通さないため。
+        if (root) {
+          try {
+            config = loadConfig(root);
+          } catch {
+            config = { defaults: true, heavy: DEFAULT_HEAVY.map(toMatcher), light: [] };
+          }
+        }
       } catch {}
       cache.set(dir, config);
       return config;
@@ -438,12 +445,12 @@ async function admit({ session, root, what, toolName, waitMs = 0 }) {
     const now = Date.now();
     const reason = held ? windowReason(toolName, held, now) : denyReason(toolName, idle);
     const delay = held ? Math.max(0, held.until - now) + Math.random() * 1000 : testMillis('GUARD_HEAVY_POLL_MS', 15000);
-    if (waitMs === 0 || now - start + delay > waitMs) {
+    if (waitMs === 0 || now - start >= waitMs) {
       const waited = now - start;
       const suffix = waitMs > 0 ? `\n${Math.ceil(waited / 1000)}秒待ちました。` : '';
       return { ok: false, idle, reason: reason.replace('\n', `${suffix}\n`) };
     }
-    await new Promise((resolve) => setTimeout(resolve, delay));
+    await new Promise((resolve) => setTimeout(resolve, Math.min(delay, waitMs - (now - start))));
   }
 }
 

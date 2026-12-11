@@ -464,3 +464,16 @@ test('サブシェルの中の cd と popd は、外のコマンドの場所に�
   assert.equal(check(`pushd ${light} && popd && git push`), true);
   assert.equal(check(`echo $(date) && cd ${light} && git push`), false, '$( ) はサブシェルの括弧に数えない');
 });
+
+test('cd の先のリポジトリの設定が読めなければ、セッションの light でなく既定で見る', () => {
+  const broken = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-heavy-broken-'));
+  assert.equal(spawnSync('git', ['init', '-q', broken]).status, 0);
+  fs.writeFileSync(path.join(broken, '.git', 'hooks', 'pre-push'), '#!/bin/sh\n');
+  fs.mkdirSync(path.join(broken, '.claude'));
+  fs.writeFileSync(path.join(broken, '.claude', 'heavy-commands.json'), '{ broken');
+  const here = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-heavy-here-'));
+  fs.mkdirSync(path.join(here, '.claude'));
+  fs.writeFileSync(path.join(here, '.claude', 'heavy-commands.json'), JSON.stringify({ light: ['git push'] }));
+  const config = loadConfig(here);
+  assert.equal(isHeavy(bash(`cd ${broken} && git push`), config, () => true, segmentContext(here, config)), true);
+});
