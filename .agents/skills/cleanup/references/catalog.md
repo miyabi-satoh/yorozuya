@@ -29,14 +29,23 @@
 | --- | --- | --- | --- |
 | mise の使われていない版 | `mise prune --dry-run` | `mise prune` | **（聞いてから）** 記録に残っていないプロジェクトが使う版と、**その版に入れたグローバルパッケージ**（`npm i -g` など）。そのプロジェクトで再インストールが要る |
 | Rust の古いツールチェーン（default、`rust-toolchain.toml` / `rust-toolchain` で使われているもの、`rustup override list` に出るものを除く） | `rustup toolchain list` | `rustup toolchain uninstall <name>` | 後でそのバージョンが要ったときの再ダウンロード |
-| Playwright のブラウザー（稼働中のプロジェクトが使っていないとき） | macOS `~/Library/Caches/ms-playwright`、Linux `~/.cache/ms-playwright` | 中の `chromium*` `firefox-*` `webkit-*` `ffmpeg-*` を削除。`mcp-*` は Playwright MCP のログイン状態なので残す | E2E テスト前の再ダウンロード |
-| Puppeteer のブラウザー | `~/.cache/puppeteer` | 削除 | 同上 |
+| Playwright のブラウザーのうち、どのプロジェクトからも参照されていない版 | macOS `~/Library/Caches/ms-playwright`、Linux `~/.cache/ms-playwright` | 下の「Playwright のブラウザー」 | 次にその版を使うときの再ダウンロード（プロジェクトが参照している版は残る） |
+| Puppeteer のブラウザー | `~/.cache/puppeteer` | 削除 | 次に使うときの再ダウンロード |
 | node-gyp のヘッダー | `~/.node-gyp`、`~/Library/Caches/node-gyp`、`~/.cache/node-gyp` | 削除 | ネイティブモジュールのビルド時の再ダウンロード |
 | Electron | macOS `~/Library/Caches/electron`、Linux `~/.cache/electron` | 削除 | 再ダウンロード |
 | Xcode DerivedData | `~/Library/Developer/Xcode/DerivedData` | 削除 | 次のビルド時間 |
 | 使えないシミュレーター | `xcrun simctl list` | `xcrun simctl delete unavailable` | 無し |
 | シミュレーターの中身（起動していないもの） | `xcrun simctl list devices`。大きさは `~/Library/Developer/CoreSimulator/Devices/<UDID>` | `xcrun simctl erase <UDID>` | **（聞いてから）** そのシミュレーターに入れたアプリ・データ・設定。シミュレーター自体は残る |
 | iOS DeviceSupport の版ごとのフォルダー | `~/Library/Developer/Xcode/iOS DeviceSupport` の中のフォルダー（親のフォルダーは消さない） | 削除 | **（聞いてから）** その版の実機を次につないだときの取り直し（数GB・数分）。取り直すまでは、その版の実機のクラッシュログをシンボル化できない |
+
+### Playwright のブラウザー
+
+Playwright は、`playwright install` を流したプロジェクトの `playwright-core` を `.links` に記録し、そのどれもが参照しない版を、次の `install` か `uninstall` で消す。中のフォルダーを手で消さず、この仕組みに消させる。
+
+1. ホームなど、プロジェクトの外で `npx -y playwright uninstall` を流す。`--all` は付けない（参照されている版まで消える）。プロジェクトの中で流すと、そのプロジェクトの参照を外し、そのプロジェクトだけが使う版を消す。
+2. 古い版が残れば、`.links` の中身（参照している `playwright-core` のパス）を見る。今の lockfile に無い版の `node_modules/.pnpm/playwright-core@<版>` は、pnpm が残した使われていない版（`modules-cache-max-age` の既定7日を過ぎた後の install で消える）。セッションの動いていないそのプロジェクトで `pnpm install --frozen-lockfile --config.modules-cache-max-age=0` を流し、手順1をもう一度流す。
+
+ブラウザーでないフォルダー（`b`・`daemon`・`mcp-*` など。Playwright MCP・playwright-cli のセッションとログイン状態）は、`uninstall` は消さない。Playwright MCP と playwright-cli は、既定ではこのフォルダーのブラウザーでなくパソコンの Chrome を使う。設定で同梱のブラウザーを使っているなら、消えた版は次に使うときに入れ直す（`npx playwright install <ブラウザー>`。playwright-cli は `playwright-cli install-browser`）。
 
 ## ビルド成果物
 
