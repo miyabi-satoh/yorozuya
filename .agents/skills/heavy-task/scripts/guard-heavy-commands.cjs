@@ -40,10 +40,12 @@ const PM_OPTIONS = '(?: -\\S+(?: [^-\\s]\\S*)?)*';
 const DEFAULT_HEAVY = [
   ...['b', 'build', 't', 'test', 'c', 'check', 'clippy', 'r', 'run', 'install'].map((sub) => `cargo ${sub}`),
   ...['pnpm', 'npm', 'yarn'].flatMap((pm) => ['install', 'i', 'ci', 'add'].map((sub) => `${pm} ${sub}`)),
-  // `pnpm test`・`npm run test:e2e`・`pnpm --filter web run build:web`・`yarn verify:merge` など。
-  { regex: `^(?:pnpm|npm|yarn|bun)${PM_OPTIONS}(?: run${PM_OPTIONS})? (?:build|test|e2e|verify|check|lint|dev)(?:[:._-][\\w:.-]*)?(?=\\s|$)` },
+  // `pnpm test`・`npm run test:e2e`・`pnpm --filter web run build:web`・`yarn workspace web verify:merge` など。
+  'npm t',
+  'pnpm t',
+  { regex: `^(?:(?:pnpm|npm|yarn|bun)${PM_OPTIONS}|yarn workspace \\S+)(?: run(?:-script)?${PM_OPTIONS})? (?:build|test|e2e|verify|check|lint|dev)(?:[:._-][\\w:.-]*)?(?=\\s|$)` },
   // `npx playwright test`・`pnpm exec vitest run`・`pnpm dlx svelte-check`・`pnpm vitest` など。
-  { regex: `^(?:(?:npx|pnpx|bunx)${PM_OPTIONS}|(?:pnpm|npm|yarn)${PM_OPTIONS}(?: (?:exec|dlx)${PM_OPTIONS})?)(?: --)? (?:playwright|vitest|jest|svelte-check|vite)(?=\\s|$)` },
+  { regex: `^(?:(?:npx|pnpx|bunx|bun x)${PM_OPTIONS}|(?:pnpm|npm|yarn)${PM_OPTIONS}(?: (?:exec|dlx)${PM_OPTIONS})?)(?: --)? (?:playwright|vitest|jest|svelte-check|vite)(?=\\s|$)` },
   'go build',
   'go test',
   'docker build',
