@@ -43,12 +43,16 @@
    ```json
    {
      "defaults": true,
-     "heavy": ["just ci", "pnpm build", { "regex": "^(pnpm|npm)( run)? (check|lint)\\b" }],
+     "heavy": ["just ci", { "regex": "^node( -\\S+)* scripts/run-e2e\\.ts\\b" }],
      "light": ["cargo check"]
    }
    ```
 
-   - `defaults`: `true` なら、cargo・pnpm・npm・yarn・go・docker のビルド・テスト・インストールと、Workflow、pre-push のフックがある `git push` も重いとみなす。書かなければ `true`。既定を外すなら `false` と書く
+   - `defaults`: `true` なら、次の既定も重いとみなす。書かなければ `true`。既定を外すなら `false` と書く
+     - cargo・go・docker のビルド・テスト、pnpm・npm・yarn のインストール
+     - pnpm・npm・yarn・bun で流す、名前が `build`・`test`・`e2e`・`verify`・`check`・`lint`・`dev` のスクリプトと、それに `:`・`-` などで続く名前（`test:e2e`・`verify:merge`・`build:web` など。`run` やオプションを挟んでもよい）
+     - npx・pnpx・bunx・`pnpm exec`・`pnpm dlx` などで呼ぶ playwright・vitest・jest・svelte-check・vite
+     - Workflow と、pre-push のフックがある `git push`
    - ファイルを置かなければ、`{ "defaults": true }` と同じ
    - `heavy`: コマンドの頭の語の並び。語の並びで書けないものは `{ "regex": "..." }`
    - `light`: `heavy` や既定から外すもの
