@@ -46,7 +46,7 @@
 | --- | --- | --- | --- |
 | Rust `target/` | `find <dir> -type d -name target -prune`（隣に `Cargo.toml` があるもの） | `cargo clean` | **（聞いてから）** 依存から作り直す、次のビルド時間（片付けの中では、下の2行と `self-clean.md` の段を踏む消し方を使う） |
 | Rust `target/<profile>/incremental/` | `target/` の中 | 削除 | ワークスペースのクレートの次のビルド時間（依存は作り直さない） |
-| Rust `target/` の中の `debug` 以外のプロファイル・ターゲット | `target/` 直下のフォルダー | `cargo clean --release`、`cargo clean --profile <名前>`（`dev` は `debug/`）、`cargo clean --target <三つ組>` | そのプロファイル・ターゲットの次のビルド時間。動いているバイナリがあれば、その再起動 |
+| Rust `target/` の中の `debug` 以外のプロファイル・ターゲット | `target/` 直下のフォルダー | `cargo clean --release`、`cargo clean --profile <名前>`（`dev` は `debug/`）。三つ組のフォルダーは削除（`cargo clean --target <三つ組>` は `target/` を丸ごと消すので使わない） | そのプロファイル・ターゲットの次のビルド時間。動いているバイナリがあれば、その再起動 |
 | `node_modules/` | `find <dir> -type d -name node_modules -prune`（隣に lockfile があるもの） | 削除 | **（聞いてから）** 次の `install`（版を上げても溜まらず、元の大きさに戻るだけ） |
 | `.next/` `.nuxt/` `.svelte-kit/` `.turbo/` | 同上 | 削除 | 次のビルド時間 |
 
