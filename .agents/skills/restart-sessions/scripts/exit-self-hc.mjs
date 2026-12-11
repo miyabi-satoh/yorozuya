@@ -100,7 +100,9 @@ if (recorded.queued) log(`一覧のマシンに届かないので、最終報告
 if (args.toUser && recorded.result && recorded.result.toUser !== true) {
   const summary = withUndelivered(args.summary, '返信は未達（依頼元へ。一覧のマシンが --to-user を記録できなかった）');
   const again = callRegistry('exit', { ...me, summary });
-  log(again.result ? '一覧のマシンが --to-user を記録できなかったので、要約に「返信は未達」を足して記録し直した' : `一覧のマシンが --to-user を記録できず、記録し直しも失敗した（${again.error ?? again.reason ?? '不明'}）。ユーザーへ伝わらないおそれがある`);
+  if (again.result) log('一覧のマシンが --to-user を記録できなかったので、要約に「返信は未達」を足して記録し直した');
+  else if (again.queued) log(`一覧のマシンが --to-user を記録できなかったので、要約に「返信は未達」を足した記録を手元に溜めた（${again.reason}）`);
+  else log(`一覧のマシンが --to-user を記録できず、記録し直しも失敗した（${again.error ?? '不明'}）。ユーザーへ伝わらないおそれがある`);
   if (again.result || again.queued) recorded = again;
 }
 
