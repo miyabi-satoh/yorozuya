@@ -1,10 +1,10 @@
 # 目録: 消してよいもの
 
-**ここに載っている種類だけを消せる。** 載っていないものは消さない。足すときは、失うものを確かめてから行を足す。
+**ここに載っている種類だけを消せる。** 載っていないものは消さない。足すときは、失うものを確認してから行を追加する。
 
-「失うもの」に **（聞いてから）** の印のある行は、取り直しやビルドの時間より大きいものを失う。空きの見張りで起こされた片付け（[../machine-clean.md](../machine-clean.md)）は、印のある行を消さずに結果に書く。足す行の失うものが取り直しやビルドの時間より大きければ、印を付ける。
+「失うもの」に **（聞いてから）** のマークのある行は、取り直しやビルドの時間より大きいものを失う。空きの見張りで起こされた片付け（[../machine-clean.md](../machine-clean.md)）は、マークのある行を消さずに結果に書く。足す行の失うものが取り直しやビルドの時間より大きければ、マークを付ける。
 
-パスは macOS / Linux の既定。Windows の既定は末尾の表。場所が違えば「場所の引き方」のコマンドで引く。コマンドの書式はバージョンで変わるので、実行前に `--help` で確かめる。
+パスは macOS / Linux の既定。Windows の既定は末尾の表。場所が違えば「場所の引き方」のコマンドで引く。コマンドの書式はバージョンで変わるので、実行前に `--help` で確認する。
 
 ## パッケージマネージャーのキャッシュ
 
@@ -41,10 +41,10 @@
 
 ### Playwright のブラウザー
 
-Playwright は、`playwright install` を流したプロジェクトの `playwright-core` を `.links` に記録し、そのどれもが参照しない版を、次の `install` か `uninstall` で消す。中のフォルダーを手で消さず、この仕組みに消させる。
+Playwright は、`playwright install` を実行したプロジェクトの `playwright-core` を `.links` に記録し、そのどれもが参照しない版を、次の `install` か `uninstall` で消す。中のフォルダーを手で消さず、この仕組みに消させる。
 
-1. ホームなど、プロジェクトの外で `npx -y playwright uninstall` を流す。`--all` は付けない（参照されている版まで消える）。プロジェクトの中で流すと、そのプロジェクトの参照を外し、そのプロジェクトだけが使う版を消す。
-2. 古い版が残れば、`.links` の中身（参照している `playwright-core` のパス）を見る。今の lockfile に無い版の `node_modules/.pnpm/playwright-core@<版>` は、pnpm が残した使われていない版で、`modules-cache-max-age`（既定7日）を過ぎた後の install で消える。待たずに消すなら上の表の pnpm の行で消し、手順1をもう一度流す。
+1. ホームなど、プロジェクトの外で `npx -y playwright uninstall` を実行する。`--all` は付けない（参照されている版まで消える）。プロジェクトの中で実行すると、そのプロジェクトの参照を外し、そのプロジェクトだけが使う版を消す。
+2. 古い版が残れば、`.links` の中身（参照している `playwright-core` のパス）を見る。今の lockfile に無い版の `node_modules/.pnpm/playwright-core@<版>` は、pnpm が残した使われていない版で、`modules-cache-max-age`（既定7日）を過ぎた後の install で消える。待たずに消すなら上の表の pnpm の行で消し、手順1をもう一度実行する。
 
 ブラウザーでないフォルダー（`b`・`daemon`・`mcp-*` など。Playwright MCP・playwright-cli のセッションとログイン状態）は、`uninstall` は消さない。Playwright MCP と playwright-cli は、既定ではこのフォルダーのブラウザーでなくパソコンの Chrome を使う。設定で同梱のブラウザーを使っているなら、消えた版は次に使うときに入れ直す（`npx playwright install <ブラウザー>`。playwright-cli は `playwright-cli install-browser`）。
 
@@ -80,7 +80,7 @@ Playwright は、`playwright install` を流したプロジェクトの `playwri
 | --- | --- |
 | npm | `%LOCALAPPDATA%\npm-cache` |
 | yarn（2 以降） | `%LOCALAPPDATA%\Yarn\Berry\cache` |
-| pnpm のストア | `%LOCALAPPDATA%\pnpm\store`（`pnpm store path` で確かめる） |
+| pnpm のストア | `%LOCALAPPDATA%\pnpm\store`（`pnpm store path` で確認する） |
 | bun | `%USERPROFILE%\.bun\install\cache` |
 | Cargo レジストリ | `%USERPROFILE%\.cargo\registry` |
 | Rust のツールチェーン | `%USERPROFILE%\.rustup\toolchains` |
