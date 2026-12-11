@@ -6,14 +6,16 @@ import path from 'node:path';
 
 import { takeFlag } from './cli.mjs';
 
-// 引数は `[--allow-background] <要約>`。要約（最終報告の1行）が空なら null。
+// 引数は `[--allow-background] [--to-user] <要約>`（印の順は問わない）。要約（最終報告の1行）が空なら null。
 export function parseExitArgs(args) {
-  const { on: allowBackground, rest } = takeFlag(args, '--allow-background');
+  const background = takeFlag(args, '--allow-background');
+  const { on: toUser, rest } = takeFlag(background.rest, '--to-user');
+  const allowBackground = background.on;
   const summary = rest
     .join(' ')
     .replace(/\s+/g, ' ')
     .trim();
-  return summary ? { allowBackground, summary } : null;
+  return summary ? { allowBackground, toUser, summary } : null;
 }
 
 // 相談役（hub）の cwd か。hub は自分で終わらない。シンボリックリンクを解いて比べる。

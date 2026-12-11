@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 
 import { applyOp, canonicalHost, children, ensureRow, findRow, getRow, openRegistry, RefusedError, repoKey, snapshot, SPOOLABLE } from './registry.mjs';
 
@@ -325,4 +326,38 @@ test('最終報告・停止の後の行では、印を付けずに断る', () =>
     assert.deepEqual(applyOp(db, 'claims').claims, []);
     assert.equal(applyOp(db, 'list').rows.length, 1);
   });
+});
+
+test('最終報告の --to-user は行に印を付け、印なしの報告は印を外す', () => {
+  withDb((db) => {
+    const { id } = applyOp(db, 'exit', { ...mac('t5', 's5'), summary: '親でない依頼の結果', toUser: true });
+    assert.equal(getRow(db, id).to_user, 1);
+    applyOp(db, 'exit', { ...mac('t5', 's5'), summary: '印なし' });
+    assert.equal(getRow(db, id).to_user, 0);
+  });
+});
+
+test('前の形の一覧のファイルを開くと、to_user の列を足し、行はそのまま残る', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'registry-test-'));
+  const file = path.join(dir, 'old.sqlite');
+  try {
+    const old = new DatabaseSync(file);
+    old.exec(`CREATE TABLE sessions (id INTEGER PRIMARY KEY, sid TEXT NOT NULL DEFAULT '', past_sids TEXT NOT NULL DEFAULT '[]', parent INTEGER, title TEXT NOT NULL DEFAULT '', machine TEXT NOT NULL, terminal TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', cwd TEXT NOT NULL DEFAULT '', started_at TEXT NOT NULL, ended_at TEXT, summary TEXT, close_failed_at TEXT, vanished_at TEXT, stopped_at TEXT, stopped_by INTEGER, seen_at TEXT)`);
+    old.prepare("INSERT INTO sessions (sid, machine, terminal, started_at) VALUES ('s1', 'mac-mini-2020', 't1', 'x')").run();
+    old.close();
+    const db = openRegistry(file);
+    try {
+      const row = getRow(db, 1);
+      assert.equal(row.sid, 's1');
+      assert.equal(row.to_user, 0);
+      db.close();
+    } catch (error) {
+      db.close();
+      throw error;
+    }
+    // 2度目に開いても（列が既にあっても）通る。
+    openRegistry(file).close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // 仕事を終えた呼び出し元自身のセッションが、記録を残して自分の hc の端末を閉じる。
-// usage: exit-self.mjs [--allow-background] <要約（最終報告の1行）>
+// usage: exit-self.mjs [--allow-background] [--to-user] <要約（最終報告の1行）>
+// --to-user は、親でないセッションから受けた依頼の結果を返すときに付ける。親が生きていても、hub の突き合わせがユーザーへ伝える（exit-self.md「親でないセッションから受けた依頼」）。
 //
 // 終えてよい条件（終わらないとき）は exit-self.md。ここで確かめるのは機械的に分かること（hc の claude の端末か・hub でないか・モードラインに処理が出ていないか・
 // 動いている子がいないか・会話ログの最後の SendMessage が届いたか）だけ。
@@ -24,7 +25,7 @@ import { transcriptsOf } from './lib/transcript.mjs';
 const { log, skip } = reporter('exit-self');
 
 const args = parseExitArgs(process.argv.slice(2));
-if (!args) skip('usage: exit-self.mjs [--allow-background] <要約（最終報告の1行）>。要約は必須');
+if (!args) skip('usage: exit-self.mjs [--allow-background] [--to-user] <要約（最終報告の1行）>。要約は必須');
 
 const self = selfId();
 const info = self ? terminalInfo(self) : null;
@@ -86,7 +87,7 @@ if (kids.result?.children?.length) {
   log(`子がいるかを確かめられない（${kids.error}）。確かめずに進む`);
 }
 
-const recorded = callRegistry('exit', { ...me, summary: args.summary });
+const recorded = callRegistry('exit', { ...me, summary: args.summary, ...(args.toUser ? { toUser: true } : {}) });
 for (const note of recorded.notes ?? []) log(note);
 if (recorded.error) skip(`最終報告を一覧に記録できない（${recorded.error}）。記録が残らないので終わらない`);
 if (recorded.disabled) log('config.local.json に registry が無いので、最終報告を一覧に記録していない');

@@ -7,9 +7,13 @@ import { test } from 'node:test';
 
 import { isHubCwd, parseExitArgs, sendMessageProblem } from './exit.mjs';
 
-test('引数は --allow-background と要約。要約が空なら null', () => {
-  assert.deepEqual(parseExitArgs(['PR #12 をマージ', '済み']), { allowBackground: false, summary: 'PR #12 をマージ 済み' });
-  assert.deepEqual(parseExitArgs(['--allow-background', 'x']), { allowBackground: true, summary: 'x' });
+test('引数は --allow-background・--to-user と要約。印の順は問わず、要約が空なら null', () => {
+  assert.deepEqual(parseExitArgs(['PR #12 をマージ', '済み']), { allowBackground: false, toUser: false, summary: 'PR #12 をマージ 済み' });
+  assert.deepEqual(parseExitArgs(['--allow-background', 'x']), { allowBackground: true, toUser: false, summary: 'x' });
+  assert.deepEqual(parseExitArgs(['--to-user', 'x']), { allowBackground: false, toUser: true, summary: 'x' });
+  assert.deepEqual(parseExitArgs(['--to-user', '--allow-background', 'x']), { allowBackground: true, toUser: true, summary: 'x' });
+  assert.deepEqual(parseExitArgs(['--allow-background', '--to-user', 'x']), { allowBackground: true, toUser: true, summary: 'x' });
+  assert.equal(parseExitArgs(['--to-user']), null);
   assert.equal(parseExitArgs([]), null);
   assert.equal(parseExitArgs(['--allow-background', '  ']), null);
 });

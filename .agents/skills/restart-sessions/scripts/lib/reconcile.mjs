@@ -70,7 +70,8 @@ export function judge({ rows, liveTerminals, connected, hubId = null, unsure = [
       report.orphans.push(entry);
     } else if (state.kind === 'ended') {
       // 親がセッションで生きていれば、結果は親へ返っている（hub 自身が親なら SendMessage で受けている）。伝えずに伝えたことにする。
-      const toUser = row.parent == null || state.undelivered || (row.parent !== hubId && !parentAlive(parent, states));
+      // ただし to_user の印（親でないセッションから受けた依頼の結果）があれば、親は結果を使わないので、ユーザーへ伝える。
+      const toUser = row.parent == null || state.undelivered || Boolean(row.to_user) || (row.parent !== hubId && !parentAlive(parent, states));
       if (toUser) report.finished.push(entry);
       else apply.seen.push(row.id);
       continue;
