@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
-const { commandSegments, hasPrePushHookAt, isHeavy, loadConfig, runsOutsideTab, outsideTabReason } = require('./guard-heavy-commands.cjs');
+const { commandSegments, hasPrePushHookAt, isHeavy, loadConfig, runsOutsideTab, outsideTabReason, segmentContext } = require('./guard-heavy-commands.cjs');
 
 test('Git Bash の /c/... の先でも pre-push を見つける', { skip: process.platform !== 'win32' }, () => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-heavy-repo-'));
@@ -446,4 +446,21 @@ test('待ち時間を超える鍵は理由を変えずに拒む', () => {
   writeCpuLock(home, Date.now() + 30000);
   const reason = JSON.parse(waitHook(project, home, 1000).stdout).hookSpecificOutput.permissionDecisionReason;
   assert.match(reason, /^ほかのセッションが重い処理を始めたところなので、重い処理を止めました/);
+});
+
+test('サブシェルの中の cd と popd は、外のコマンドの場所に持ち越さない', () => {
+  const light = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-heavy-light-'));
+  assert.equal(spawnSync('git', ['init', '-q', light]).status, 0);
+  fs.writeFileSync(path.join(light, '.git', 'hooks', 'pre-push'), '#!/bin/sh\n');
+  fs.mkdirSync(path.join(light, '.claude'));
+  fs.writeFileSync(path.join(light, '.claude', 'heavy-commands.json'), JSON.stringify({ light: ['git push'] }));
+  const here = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-heavy-here-'));
+  assert.equal(spawnSync('git', ['init', '-q', here]).status, 0);
+  fs.writeFileSync(path.join(here, '.git', 'hooks', 'pre-push'), '#!/bin/sh\n');
+  const config = loadConfig(here);
+  const check = (command) => isHeavy(bash(command), config, () => true, segmentContext(here, config));
+  assert.equal(check(`cd ${light} && git push`), false, '括弧が無ければ cd の先の設定を見る');
+  assert.equal(check(`(cd ${light} && git log); git push`), true);
+  assert.equal(check(`pushd ${light} && popd && git push`), true);
+  assert.equal(check(`echo $(date) && cd ${light} && git push`), false, '$( ) はサブシェルの括弧に数えない');
 });

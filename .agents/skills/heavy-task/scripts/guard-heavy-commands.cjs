@@ -275,11 +275,16 @@ function gitCommand(words, cwd) {
 function heavySegments(command, config, prePush, context) {
   let cwd = context?.cwd ?? null;
   let movedDir = false;
+  // 区切りに分けると、サブシェル（`( … )`）の中か外かが分からなくなる。中の cd は外に効かないので、括弧がある
+  // コマンドでは cd の先をたどらず、分からないものにする（cd の後の push は重いとみなす、前からの読み方）。popd も戻り先を追わない。
+  let plain = stripLiterals(command);
+  for (let before; before !== plain; ) [before, plain] = [plain, plain.replace(/\$\([^()]*\)/g, '')];
+  const scoped = !/[()]/.test(plain);
   return commandSegments(command).filter((words) => {
-    if (!words.inPane && ['cd', 'pushd', 'Set-Location'].includes(words[0])) {
+    if (!words.inPane && ['cd', 'pushd', 'popd', 'Set-Location'].includes(words[0])) {
       movedDir = true;
       const args = words.slice(1).filter((word) => !['-P', '-L', '--'].includes(word));
-      cwd = cwd ? (args.length === 0 ? os.homedir() : args.length === 1 ? resolveDir(cwd, args[0]) : null) : null;
+      cwd = cwd && scoped && words[0] !== 'popd' ? (args.length === 0 ? os.homedir() : args.length === 1 ? resolveDir(cwd, args[0]) : null) : null;
     }
     const git = gitCommand(words, cwd);
     const currentConfig = words.inPane || !context ? config : context.configAt(git.cwd);
@@ -521,5 +526,5 @@ if (require.main === module && process.argv.includes('--ready')) {
 } else if (require.main === module) {
   main().catch(() => {});
 } else {
-  module.exports = { commandSegments, hasPrePushHookAt, isHeavy, loadConfig, runsOutsideTab, outsideTabReason };
+  module.exports = { commandSegments, hasPrePushHookAt, isHeavy, loadConfig, runsOutsideTab, outsideTabReason, segmentContext };
 }
