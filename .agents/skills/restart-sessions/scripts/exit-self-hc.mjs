@@ -24,6 +24,9 @@ import { transcriptsOf } from './lib/transcript.mjs';
 
 const { log, skip } = reporter('exit-self');
 
+// 要約の「残り:」に1項目を足す（exit-self.md「要約」）。
+const withUndelivered = (summary, item) => (/残り:/.test(summary) ? `${summary}・${item}` : `${summary} 残り: ${item}`);
+
 const args = parseExitArgs(process.argv.slice(2));
 if (!args) skip('usage: exit-self.mjs [--allow-background] [--to-user] <要約（最終報告の1行）>。要約は必須');
 
@@ -87,13 +90,18 @@ if (kids.result?.children?.length) {
   log(`子がいるかを確かめられない（${kids.error}）。確かめずに進む`);
 }
 
-const recorded = callRegistry('exit', { ...me, summary: args.summary, ...(args.toUser ? { toUser: true } : {}) });
+let recorded = callRegistry('exit', { ...me, summary: args.summary, ...(args.toUser ? { toUser: true } : {}) });
 for (const note of recorded.notes ?? []) log(note);
 if (recorded.error) skip(`最終報告を一覧に記録できない（${recorded.error}）。記録が残らないので終わらない`);
 if (recorded.disabled) log('config.local.json に registry が無いので、最終報告を一覧に記録していない');
 if (recorded.queued) log(`一覧のマシンに届かないので、最終報告を手元に溜めた（${recorded.reason}）`);
+// 前の版の一覧のマシンは --to-user の印を黙って捨てる（exit が toUser を返さない）。要約に「返信は未達」を足して記録し直し、
+// 印が無くても hub の突き合わせがユーザーへ伝えるようにする（lib/reconcile.mjs の undelivered）。
 if (args.toUser && recorded.result && recorded.result.toUser !== true) {
-  skip('一覧のマシンの restart-sessions が古く、--to-user の印を記録できなかった（最終報告は記録した）。一覧のマシンの yorozuya を main に揃えてから呼び直すか、要約の「残り:」に「返信は未達（依頼元へ）」と書いて --to-user を外して呼び直す');
+  const summary = withUndelivered(args.summary, '返信は未達（依頼元へ。一覧のマシンが --to-user を記録できなかった）');
+  const again = callRegistry('exit', { ...me, summary });
+  log(again.result ? '一覧のマシンが --to-user を記録できなかったので、要約に「返信は未達」を足して記録し直した' : `一覧のマシンが --to-user を記録できず、記録し直しも失敗した（${again.error ?? again.reason ?? '不明'}）。ユーザーへ伝わらないおそれがある`);
+  if (again.result || again.queued) recorded = again;
 }
 
 const failure = recorded.disabled ? undefined : { moduleUrl: new URL('./lib/registry-client.mjs', import.meta.url).href, args: me };
