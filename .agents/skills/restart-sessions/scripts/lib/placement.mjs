@@ -88,7 +88,7 @@ export function loadPlacement(file) {
 // Windows の LoadPercentage は瞬間の値で、平均ではない。平均を出すパフォーマンスカウンターは名前が表示の言語で変わるので使わない。
 export const PROBE_SCRIPT = {
   sh: [
-    'echo "load $(cat /proc/loadavg 2>/dev/null || /usr/sbin/sysctl -n vm.loadavg 2>/dev/null)"',
+    'echo "load $(cat /proc/loadavg 2>/dev/null || /usr/sbin/sysctl -n vm.loadavg 2>/dev/null || sysctl -n vm.loadavg 2>/dev/null)"',
     'echo "cpus $(getconf _NPROCESSORS_ONLN 2>/dev/null)"',
     'if [ -r /proc/meminfo ]; then',
     '  echo "memtotalkb $(sed -n "s/^MemTotal: *\\([0-9]*\\).*/\\1/p" /proc/meminfo)"',

@@ -200,6 +200,6 @@ function pickMachine(map) {
   if (!chosen) skip('--on auto: どのマシンも混んでいるか使えない。待つか、--on <マシン> で渡す。何も変えていない');
   log(`--on auto: ${chosen} を選んだ`);
   const { name, cwd } = candidates.find((c) => c.host === chosen);
-  if (cwd !== opts.cwd) log(`--cwd を ${name} のホームに合わせた: ${cwd}`);
+  if (cwd !== opts.cwd) log(`--cwd を ${name ?? 'このマシン'} のホームに合わせた: ${cwd}`);
   return { name, cwd };
 }
