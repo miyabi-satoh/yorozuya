@@ -83,7 +83,7 @@ if (kids.result?.children?.length) {
     );
     if (running.length) {
       const names = running.map(({ row, state }) => `${state.terminal?.title || state.terminal?.address || `${row.machine}/${row.terminal}`}${row.title ? `「${row.title}」` : ''}`).join('・');
-      skip(`子のセッションが動いている（${names}）。結果を受けるか、stop-session.mjs で止めてから呼び直す`);
+      skip(`子のセッションが実行中（${names}）。結果を受けるか、stop-session.mjs で止めてから呼び直す`);
     }
   }
 } else if (kids.error) {
