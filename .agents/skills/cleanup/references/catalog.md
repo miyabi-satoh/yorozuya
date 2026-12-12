@@ -1,8 +1,8 @@
 # 目録: 消してよいもの
 
-**ここに載っている種類だけを消せる。** 載っていないものは消さない。足すときは、失うものを確認してから行を追加する。
+**ここに載っている種類だけを消せる。** 載っていないものは消さない。追加するときは、失うものを確認してから行を追加する。
 
-「失うもの」に **（聞いてから）** のマークのある行は、取り直しやビルドの時間より大きいものを失う。空きの見張りで起こされた片付け（[../machine-clean.md](../machine-clean.md)）は、マークのある行を消さずに結果に書く。足す行の失うものが取り直しやビルドの時間より大きければ、マークを付ける。
+「失うもの」に **（聞いてから）** のマークのある行は、取り直しやビルドの時間より大きいものを失う。空きの見張りで起動されたクリーンアップ（[../machine-clean.md](../machine-clean.md)）は、マークのある行を消さずに結果に書く。追加する行の失うものが取り直しやビルドの時間より大きければ、マークを付ける。
 
 パスは macOS / Linux の既定。Windows の既定は末尾の表。場所が違えば「場所の引き方」のコマンドで引く。コマンドの書式はバージョンで変わるので、実行前に `--help` で確認する。
 
@@ -13,11 +13,11 @@
 | npm | `npm config get cache` | `npm cache clean --force` | 次のインストールのダウンロード |
 | pnpm | `pnpm store path` | `pnpm store prune` | 同上 |
 | pnpm のメタデータキャッシュ | macOS `~/Library/Caches/pnpm`、Windows `%LOCALAPPDATA%\pnpm-cache` | 削除 | 次のインストールでの取り直し |
-| pnpm の古いストア | `pnpm store path` の親にある `v<数字>` のフォルダーのうち、`pnpm store path` の末尾（今の版）以外（`v3` `v10` など） | 削除 | 同上。`node_modules` とファイルを共有しているので、空く量はサイズより小さい（macOS は clone のため見積もれない） |
+| pnpm の古いストア | `pnpm store path` の親にある `v<数字>` のフォルダーのうち、`pnpm store path` の末尾（現在のバージョン）以外（`v3` `v10` など） | 削除 | 同上。`node_modules` とファイルを共有しているので、空く量はサイズより小さい（macOS は clone のため見積もれない） |
 | yarn | Yarn 1 は `yarn cache dir`、2 以降は `~/.yarn/berry/cache`（`XDG_DATA_HOME` があればその下の `yarn/berry/cache`。設定を変えていれば、Yarn 2 以降を使うプロジェクトの中で `yarn config get globalFolder` の下の `cache`） | Yarn 1 は `yarn cache clean`、2 以降はその `cache` フォルダーを削除（プロジェクトの `.yarn/cache` はコミットされていることがあるので対象外） | 同上 |
 | bun | `~/.bun/install/cache` | `bun pm cache rm`（`package.json` のあるディレクトリで実行する） | 同上 |
 | pip | `pip cache dir` | `pip cache purge` | 同上 |
-| uv | `uv cache dir` | `uv cache clean`（動いている uv の終了を待たされたら、この行は飛ばして失敗にまとめる） | 同上 |
+| uv | `uv cache dir` | `uv cache clean`（実行中の uv の終了を待たされたら、この行は飛ばして失敗にまとめる） | 同上 |
 | Go ビルドキャッシュ | `go env GOCACHE` | `go clean -cache` | 次のビルド時間 |
 | Go モジュール | `go env GOMODCACHE` | `go clean -modcache` | **（聞いてから）** 再ダウンロード。その間オフラインでビルドできない |
 | Cargo レジストリ | `~/.cargo/registry` の `cache/` と `src/` | 削除 | **（聞いてから）** 同上 |
@@ -27,37 +27,37 @@
 
 | もの | 場所の引き方 | 消し方 | 失うもの |
 | --- | --- | --- | --- |
-| mise の使われていない版 | `mise prune --dry-run` | `mise prune` | **（聞いてから）** 記録に残っていないプロジェクトが使う版と、**その版に入れたグローバルパッケージ**（`npm i -g` など）。そのプロジェクトで再インストールが要る |
+| mise の使われていないバージョン | `mise prune --dry-run` | `mise prune` | **（聞いてから）** 記録に残っていないプロジェクトが使うバージョンと、**そのバージョンに入れたグローバルパッケージ**（`npm i -g` など）。そのプロジェクトで再インストールが必要 |
 | Rust の古いツールチェーン（default、`rust-toolchain.toml` / `rust-toolchain` で使われているもの、`rustup override list` に出るものを除く） | `rustup toolchain list` | `rustup toolchain uninstall <name>` | 後でそのバージョンが要ったときの再ダウンロード |
-| Playwright のブラウザーのうち、どのプロジェクトからも参照されていない版 | macOS `~/Library/Caches/ms-playwright`、Linux `~/.cache/ms-playwright` | 下の「Playwright のブラウザー」 | 次にその版を使うときの再ダウンロード（プロジェクトが参照している版は残る） |
-| Playwright の古いブラウザーを参照している、pnpm の使われていない版（セッションの動いていないプロジェクト） | 下の「Playwright のブラウザー」の手順2 | そのプロジェクトで `pnpm install --frozen-lockfile --config.modules-cache-max-age=0` | **（聞いてから）** install で依存のライフサイクルスクリプトが走る |
+| Playwright のブラウザーのうち、どのプロジェクトからも参照されていないバージョン | macOS `~/Library/Caches/ms-playwright`、Linux `~/.cache/ms-playwright` | 下の「Playwright のブラウザー」 | 次にそのバージョンを使うときの再ダウンロード（プロジェクトが参照しているバージョンは残る） |
+| Playwright の古いブラウザーを参照している、pnpm の使われていないバージョン（セッションが実行中でないプロジェクト） | 下の「Playwright のブラウザー」の手順2 | そのプロジェクトで `pnpm install --frozen-lockfile --config.modules-cache-max-age=0` | **（聞いてから）** install で依存のライフサイクルスクリプトが走る |
 | Puppeteer のブラウザー | `~/.cache/puppeteer` | 削除 | 次に使うときの再ダウンロード |
 | node-gyp のヘッダー | `~/.node-gyp`、`~/Library/Caches/node-gyp`、`~/.cache/node-gyp` | 削除 | ネイティブモジュールのビルド時の再ダウンロード |
 | Electron | macOS `~/Library/Caches/electron`、Linux `~/.cache/electron` | 削除 | 再ダウンロード |
 | Xcode DerivedData | `~/Library/Developer/Xcode/DerivedData` | 削除 | 次のビルド時間 |
-| 使えないシミュレーター | `xcrun simctl list` | `xcrun simctl delete unavailable` | 無し |
-| シミュレーターの中身（起動していないもの） | `xcrun simctl list devices`。大きさは `~/Library/Developer/CoreSimulator/Devices/<UDID>` | `xcrun simctl erase <UDID>` | **（聞いてから）** そのシミュレーターに入れたアプリ・データ・設定。シミュレーター自体は残る |
-| iOS DeviceSupport の版ごとのフォルダー | `~/Library/Developer/Xcode/iOS DeviceSupport` の中のフォルダー（親のフォルダーは消さない） | 削除 | **（聞いてから）** その版の実機を次につないだときの取り直し（数GB・数分）。取り直すまでは、その版の実機のクラッシュログをシンボル化できない |
+| 使えないシミュレーター | `xcrun simctl list` | `xcrun simctl delete unavailable` | なし |
+| シミュレーターの内容（起動していないもの） | `xcrun simctl list devices`。大きさは `~/Library/Developer/CoreSimulator/Devices/<UDID>` | `xcrun simctl erase <UDID>` | **（聞いてから）** そのシミュレーターに入れたアプリ・データ・設定。シミュレーター自体は残る |
+| iOS DeviceSupport のバージョンごとのフォルダー | `~/Library/Developer/Xcode/iOS DeviceSupport` の中のフォルダー（親のフォルダーは消さない） | 削除 | **（聞いてから）** そのバージョンの実機を次につないだときの取り直し（数GB・数分）。取り直すまでは、そのバージョンの実機のクラッシュログをシンボル化できない |
 
 ### Playwright のブラウザー
 
-Playwright は、`playwright install` を実行したプロジェクトの `playwright-core` を `.links` に記録し、そのどれもが参照しない版を、次の `install` か `uninstall` で消す。中のフォルダーを手で消さず、この仕組みに消させる。
+Playwright は、`playwright install` を実行したプロジェクトの `playwright-core` を `.links` に記録し、そのどれもが参照しないバージョンを、次の `install` か `uninstall` で消す。中のフォルダーを手で消さず、この仕組みに消させる。
 
-1. ホームなど、プロジェクトの外で `npx -y playwright uninstall` を実行する。`--all` は付けない（参照されている版まで消える）。プロジェクトの中で実行すると、そのプロジェクトの参照を外し、そのプロジェクトだけが使う版を消す。
-2. 古い版が残れば、`.links` の中身（参照している `playwright-core` のパス）を見る。今の lockfile に無い版の `node_modules/.pnpm/playwright-core@<版>` は、pnpm が残した使われていない版で、`modules-cache-max-age`（既定7日）を過ぎた後の install で消える。待たずに消すなら上の表の pnpm の行で消し、手順1をもう一度実行する。
+1. ホームなど、プロジェクトの外で `npx -y playwright uninstall` を実行する。`--all` は付けない（参照されているバージョンまで消える）。プロジェクトの中で実行すると、そのプロジェクトの参照を外し、そのプロジェクトだけが使うバージョンを消す。
+2. 古いバージョンが残れば、`.links` の内容（参照している `playwright-core` のパス）を見る。現在の lockfile にないバージョンの `node_modules/.pnpm/playwright-core@<版>` は、pnpm が残した使われていないバージョンで、`modules-cache-max-age`（既定7日）を過ぎた後の install で消える。待たずに消すなら上の表の pnpm の行で消し、手順1をもう一度実行する。
 
-ブラウザーでないフォルダー（`b`・`daemon`・`mcp-*` など。Playwright MCP・playwright-cli のセッションとログイン状態）は、`uninstall` は消さない。Playwright MCP と playwright-cli は、既定ではこのフォルダーのブラウザーでなくパソコンの Chrome を使う。設定で同梱のブラウザーを使っているなら、消えた版は次に使うときに入れ直す（`npx playwright install <ブラウザー>`。playwright-cli は `playwright-cli install-browser`）。
+ブラウザーでないフォルダー（`b`・`daemon`・`mcp-*` など。Playwright MCP・playwright-cli のセッションとログイン状態）は、`uninstall` は消さない。Playwright MCP と playwright-cli は、既定ではこのフォルダーのブラウザーでなくパソコンの Chrome を使う。設定で同梱のブラウザーを使っているなら、消えたバージョンは次に使うときに入れ直す（`npx playwright install <ブラウザー>`。playwright-cli は `playwright-cli install-browser`）。
 
 ## ビルド成果物
 
-作業ディレクトリの中を名前で探す。**条件: git の無視対象で、セッションの動いていないプロジェクトにあること。** 動いているなら「持ち主に頼む」。
+作業ディレクトリの中を名前で探す。**条件: git の無視対象で、セッションが実行中でないプロジェクトにあること。** 実行中なら「持ち主に依頼する」。
 
 | もの | 探し方 | 消し方 | 失うもの |
 | --- | --- | --- | --- |
-| Rust `target/` | `find <dir> -type d -name target -prune`（隣に `Cargo.toml` があるもの） | `cargo clean` | **（聞いてから）** 依存から作り直す、次のビルド時間（片付けの中では、下の2行と `self-clean.md` の段を踏む消し方を使う） |
-| Rust `target/<profile>/incremental/` | `target/` の中 | 削除 | ワークスペースのクレートの次のビルド時間（依存は作り直さない） |
-| Rust `target/` の中の `debug` 以外のプロファイル・ターゲット | `target/` 直下のフォルダー | `cargo clean --release`、`cargo clean --profile <名前>`（`dev` は `debug/`）。三つ組のフォルダーは削除（`cargo clean --target <三つ組>` は `target/` を丸ごと消すので使わない） | そのプロファイル・ターゲットの次のビルド時間。動いているバイナリがあれば、その再起動 |
-| `node_modules/` | `find <dir> -type d -name node_modules -prune`（隣に lockfile があるもの） | 削除 | **（聞いてから）** 次の `install`（版を上げても溜まらず、元の大きさに戻るだけ） |
+| Rust `target/` | `find <dir> -type d -name target -prune`（隣に `Cargo.toml` があるもの） | `cargo clean` | **（聞いてから）** 依存から再作成する、次のビルド時間（クリーンアップの中では、下の2行と `self-clean.md` の段を踏む消し方を使う） |
+| Rust `target/<profile>/incremental/` | `target/` の中 | 削除 | ワークスペースのクレートの次のビルド時間（依存は再作成しない） |
+| Rust `target/` の中の `debug` 以外のプロファイル・ターゲット | `target/` 直下のフォルダー | `cargo clean --release`、`cargo clean --profile <名前>`（`dev` は `debug/`）。三つ組のフォルダーは削除（`cargo clean --target <三つ組>` は `target/` を丸ごと消すので使わない） | そのプロファイル・ターゲットの次のビルド時間。実行中のバイナリがあれば、その再起動 |
+| `node_modules/` | `find <dir> -type d -name node_modules -prune`（隣に lockfile があるもの） | 削除 | **（聞いてから）** 次の `install`（バージョンを上げても溜まらず、元の大きさに戻るだけ） |
 | `.next/` `.nuxt/` `.svelte-kit/` `.turbo/` | 同上 | 削除 | 次のビルド時間 |
 
 ## Docker
@@ -65,14 +65,14 @@ Playwright は、`playwright install` を実行したプロジェクトの `play
 | もの | 場所の引き方 | 消し方 | 失うもの |
 | --- | --- | --- | --- |
 | ビルドキャッシュ | `docker system df` | 一覧を見せてから `docker builder prune -f` | **（聞いてから）** 次のビルド時間。Docker Desktop ではディスクのファイル（`Docker.raw`・`docker_data.vhdx`）が縮まず、空きが増えないことがある |
-| 宙に浮いたイメージ（タグの無いもの） | `docker images -f dangling=true` | 一覧を見せてから `docker image prune -f` | **（聞いてから）** 無し（一覧をユーザーが見てから消す） |
+| 宙に浮いたイメージ（タグのないもの） | `docker images -f dangling=true` | 一覧を見せてから `docker image prune -f` | **（聞いてから）** なし（一覧をユーザーが見てから消す） |
 
 ## OS
 
 | もの | 場所の引き方 | 消し方 | 失うもの |
 | --- | --- | --- | --- |
-| ゴミ箱 | macOS `~/.Trash`、Linux `~/.local/share/Trash`、Windows `C:\$Recycle.Bin` | ユーザーに空にしてもらう | **（聞いてから）** 中身を戻せなくなる |
-| 一時ファイル（Windows） | `%TEMP%` の中で、更新が1日以上前のファイル（Claude Code の一時フォルダーは除く。自分の scratchpad のパスから割り出す） | 削除（消せないものは飛ばす） | **（聞いてから）** 動いているアプリやセッションの一時ファイル。更新日時では使用中か分からず、ロックされていなければ消える |
+| ゴミ箱 | macOS `~/.Trash`、Linux `~/.local/share/Trash`、Windows `C:\$Recycle.Bin` | ユーザーに空にしてもらう | **（聞いてから）** 内容を戻せなくなる |
+| 一時ファイル（Windows） | `%TEMP%` の中で、更新が1日以上前のファイル（Claude Code の一時フォルダーは除く。自分の scratchpad のパスから割り出す） | 削除（消せないものは飛ばす） | **（聞いてから）** 実行中のアプリやセッションの一時ファイル。更新日時では使用中か分からず、ロックされていなければ消える |
 
 ## Windows の既定の場所
 
