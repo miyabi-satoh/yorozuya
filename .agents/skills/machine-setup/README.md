@@ -46,7 +46,7 @@ Windows では `curl` を `curl.exe` にする。fork したなら、URL の `mi
 
 このリポジトリを clone してあるマシンでも、作業用のディレクトリで `claude` を起動し、URL の代わりに clone した `SKILL.md` のパスを渡して読ませる。skill として読み込ませたなら、`/machine-setup` で呼ぶ（Codex では `$machine-setup`）。グローバルなインストールを含むので、依頼するだけでは呼ばれない（`disable-model-invocation: true`。Codex 向けには `agents/openai.yaml` の `allow_implicit_invocation: false`）。
 
-## 中身
+## 内容
 
 | | |
 | --- | --- |

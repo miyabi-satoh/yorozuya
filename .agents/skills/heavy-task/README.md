@@ -70,7 +70,7 @@
 - `node scripts/guard-heavy-commands.cjs --admit --what <何をするか>` で、hook と同じ判断をして、始めてよければ鍵を置いて 0、待つなら理由を出して 1 で返る（`SKILL.md` の手順）。既定では待たずに返り、`--wait <秒>` を付けるとその間は hook と同じく待つ
 - `node scripts/guard-heavy-commands.cjs --ready <セッション>` で、hook と同じ測り方の CPU の空きと、ほかのセッションの始める瞬間の鍵を JSON で1行出す（mod が使う）
 
-## 中身
+## 内容
 
 | | |
 | --- | --- |
