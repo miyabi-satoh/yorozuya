@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 // claude のセッションを起動し、起動したセッションを、呼び出し元の子として一覧に記録する。`hc run` を直に使わず、これを通す。
-// usage: launch.mjs --title <作業の題> --cwd <作業フォルダー> [--on <hc のマシン名>] [--name <端末の名前>] [--alongside] [--parent-user] -- claude [--model M --effort E] "<依頼>"
+// usage: launch.mjs --title <作業の題> --cwd <作業フォルダー> [--on <hc のマシン名>|auto] [--name <端末の名前>] [--alongside] [--parent-user] [--dry-run] -- claude [--model M --effort E] "<依頼>"
 //
+// 0a. --on auto なら、リポジトリを置くマシン（config.local.json の placement が指す表）から、既定の順に、混んでいない最初のマシンを選ぶ。
+//    つながっていない・応答がない・フォルダーが無い・clone が既定のブランチにいないかコミットしていない変更があるマシンは外す。
+//    混み具合の線と選び方は lib/placement.mjs。選んだマシンと、各マシンの値・外した理由を stderr に出す。
 // 0. --cwd を起動先のマシンの形にする。呼び出し元は自分のマシンの形で書く（シェルが ~ を自分のホームに展開する）が、ホームは OS ごとに違う
 //    （/Users・/home・C:\Users）ので、呼び出し元のホームの下のパスは相手のホームの下に読み替える。起動先にフォルダーが無ければ SKIP する。
 //    hc run は cwd が無いと「cannot start "claude"」と program が無いような文で落ち、読み違えるため（2026-12-09 に Aero で起きた）。
@@ -14,7 +17,8 @@
 //    --parent-user なら、呼び出し元が claude の端末でも親をユーザーにする。結果を呼び出し元が使わない依頼のため。
 //    子は親に返さずに終わり、結果は相談役（hub）が突き合わせ（reconcile.mjs）で拾う。
 //    セッションIDを引けないまま（起動の時のダイアログで止まっているなど）でも記録し、後の突き合わせが埋める。
-// 終了コード: 0 は起動した（一覧に記録できなかったときは stderr に書く）。1 は SKIP（起動していない）か FAIL（起動したが claude がすぐ終わった）。
+// --dry-run は、起動の前の確認（--on auto の選び方も）までを通し、起動せずに起動先を出して終わる。
+// 終了コード: 0 は起動した（--dry-run では、起動できる所まで確かめた）（一覧に記録できなかったときは stderr に書く）。1 は SKIP（起動していない）か FAIL（起動したが claude がすぐ終わった）。
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -22,22 +26,25 @@ import { basename } from 'node:path';
 
 import { reporter } from './lib/cli.mjs';
 import { liveClaudeTerminals, machineMap, selfWho, splitAddress } from './lib/fleet.mjs';
-import { cwdForMachine, folderExists, hc, hcError, machineHome, NAME_PATTERN, sessionOf, sleep, slugName, terminalInfo, waitForStart } from './lib/hc.mjs';
+import { loadConfig } from './lib/config.mjs';
+import { cwdForMachine, execStdout, folderExists, hc, hcError, hcErrorKind, machineHome, NAME_PATTERN, sessionOf, shellArgv, sleep, slugName, terminalInfo, waitForStart } from './lib/hc.mjs';
+import { candidatesFor, choose, gitBlocker, loadPlacement, parseProbe, PROBE_SCRIPT } from './lib/placement.mjs';
 import { callRegistry } from './lib/registry-client.mjs';
 import { repoKey } from './lib/registry.mjs';
 
 const { log, skip, fail } = reporter('launch');
-const USAGE = 'usage: launch.mjs --title <作業の題> --cwd <作業フォルダー> [--on <マシン>] [--name <端末の名前>] [--alongside] [--parent-user] -- claude [引数] "<依頼>"';
+const USAGE = 'usage: launch.mjs --title <作業の題> --cwd <作業フォルダー> [--on <マシン>|auto] [--name <端末の名前>] [--alongside] [--parent-user] [--dry-run] -- claude [引数] "<依頼>"';
 
 const argv = process.argv.slice(2);
 const dash = argv.indexOf('--');
 if (dash < 0) skip(USAGE);
 const program = argv.slice(dash + 1);
-const opts = { alongside: false, parentUser: false };
+const opts = { alongside: false, parentUser: false, dryRun: false };
 for (let i = 0; i < dash; i += 1) {
   const arg = argv[i];
   if (arg === '--alongside') opts.alongside = true;
   else if (arg === '--parent-user') opts.parentUser = true;
+  else if (arg === '--dry-run') opts.dryRun = true;
   else if (['--title', '--cwd', '--on', '--name'].includes(arg) && i + 1 < dash) opts[arg.slice(2)] = argv[(i += 1)];
   else skip(`知らない引数 ${arg}。${USAGE}`);
 }
@@ -48,6 +55,7 @@ if (!/(^|[\\/])claude(\.exe)?$/i.test(program[0] ?? '')) skip(`-- の後は clau
 
 const map = machineMap();
 if (!map) skip(`hc machine ls を読めない（${hcError()}）`);
+if (opts.on === 'auto') opts.on = pickMachine(map);
 const targetHost = opts.on ? map.byName.get(opts.on) : map.local;
 if (!targetHost) skip(`hc のマシン ${opts.on} が無い（hc machine ls）`);
 if (!map.connected.has(targetHost)) skip(`マシン ${opts.on} につながっていない`);
@@ -99,6 +107,11 @@ if (running.length && !opts.alongside) {
 }
 
 const runArgs = ['--bg', '--no-parent', ...(opts.on ? ['--on', opts.on] : []), '--cwd', opts.cwd, ...(name ? ['--name', name] : []), '--label', `task=${opts.title}`, '--', ...program];
+if (opts.dryRun) {
+  log(`--dry-run: 起動しない。起動先は ${opts.on ?? 'このマシン'} の ${opts.cwd}`);
+  process.stdout.write(`DRY\t${opts.on ?? ''}\t${opts.cwd}\n`);
+  process.exit(0);
+}
 const created = hc(['run', ...runArgs])?.address;
 if (!created) skip(`起動できなかった（${hcError()}）。何も変えていない`);
 log(`起動した: ${created}${name ? `（${name}）` : ''}`);
@@ -133,3 +146,45 @@ for (let i = 0; i < 5 && !/^[^/\s]+-[0-9a-z]+\/[^/\s]+$/.test(title); i += 1) {
   title = terminalInfo(created)?.title ?? title;
 }
 process.stdout.write(`OK\t${created}\t${name}\t${title}\tsid:${sid}\tparent:${parent ? me.title || me.terminal : 'ユーザー'}\n`);
+
+// --on auto の選び方（上の 0a）。返すのは、選んだマシンの hc の名前（手元なら undefined）。選べなければ SKIP する。
+function pickMachine(map) {
+  const { config, error } = loadConfig();
+  if (error) skip(`--on auto: ${error}。--on <マシン> なら使える`);
+  const loaded = loadPlacement(config.placement);
+  if (loaded.error) skip(`--on auto: ${loaded.error}。--on <マシン> なら使える`);
+  const found = candidatesFor(loaded.placement, repoKey(opts.cwd));
+  if (found.error) skip(`--on auto: ${found.error}。--on <マシン> で渡す`);
+  const listed = hc(['ls'])?.terminals;
+  if (!Array.isArray(listed)) skip(`hc の端末の一覧を読めない（${hcError()}）`);
+  const sessionsOn = (host) =>
+    listed.filter((t) => t?.state === 'live' && t.agent === 'claude-code' && splitAddress(t.address, map)?.machine === host).length;
+  const candidates = found.hosts.map((host) => {
+    const local = host === map.local;
+    const name = local ? '' : map.byHost.get(host);
+    if (!local && !name) return { host, skip: 'hc machine ls に無い' };
+    if (!map.connected.has(host)) return { host, skip: 'つながっていない' };
+    let windows = process.platform === 'win32';
+    let cwd = opts.cwd;
+    if (local) {
+      if (!fs.statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) return { host, skip: `${cwd} が無い` };
+    } else {
+      const target = machineHome(name);
+      if (!target) return { host, skip: `応答がない（スリープか電源が切れているかもしれない。${hcError()}）` };
+      windows = target.windows;
+      cwd = cwdForMachine(opts.cwd, { localHome: os.homedir(), localWindows: process.platform === 'win32', targetHome: target.home, targetWindows: target.windows });
+    }
+    const probe = ['exec', ...(local ? [] : ['--on', name]), '--timeout', '20', '--cwd', cwd, ...shellArgv(windows, PROBE_SCRIPT)];
+    const out = execStdout(hc(probe, { timeout: 30_000 }));
+    if (out == null) return { host, skip: hcErrorKind() === 'spawn_failed' && hcError().includes(cwd) ? `${cwd} が無い` : `測れない（${hcError()}）` };
+    const measure = parseProbe(out);
+    const blocker = gitBlocker(measure, cwd);
+    if (blocker) return { host, skip: blocker };
+    return { host, measure, sessions: sessionsOn(host) };
+  });
+  const { chosen, lines } = choose(candidates);
+  for (const line of lines) log(`--on auto: ${line}`);
+  if (!chosen) skip('--on auto: どのマシンも混んでいるか使えない。待つか、--on <マシン> で渡す。何も変えていない');
+  log(`--on auto: ${chosen} を選んだ`);
+  return chosen === map.local ? undefined : map.byHost.get(chosen);
+}

@@ -3,5 +3,6 @@
   "registry": {
     "host": "mac-mini-2020",
     "db": "~/.claude/session-registry.sqlite"
-  }
+  },
+  "placement": "~/Projects/knowledge/02-knowledge/machines.md"
 }
