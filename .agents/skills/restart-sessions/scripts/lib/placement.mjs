@@ -1,5 +1,5 @@
 // launch.mjs の `--on auto`: リポジトリを置くマシンから、混み具合で起動先を選ぶ。
-// 置き場所と既定の順は、config.local.json の placement が指す Markdown の2つの表から読む（形は README.md「--on auto」）。
+// 置き場所と既定の順は、config.local.json の placement が指す Markdown の2つの表から読む（形は sessions.md「起動する」の `--on auto`）。
 // 測るのは読むだけのシェルで、選び違えても、起動するマシンが変わるだけ。
 
 import { readFileSync } from 'node:fs';
@@ -84,10 +84,11 @@ export function loadPlacement(file) {
 }
 
 // 測るシェル。どちらも `key value` の行を出す。git は --cwd の作業フォルダーで見る。
-// macOS の hc exec は PATH に /usr/sbin が無いので、sysctl・memory_pressure はパスで呼ぶ。
+// macOS の hc exec は PATH に /usr/sbin が無いので、sysctl・memory_pressure はパスで呼ぶ。負荷は uptime でなく sysctl で読む（uptime は小数点の形がロケールで変わる）。
+// Windows の LoadPercentage は瞬間の値で、平均ではない。平均を出すパフォーマンスカウンターは名前が表示の言語で変わるので使わない。
 export const PROBE_SCRIPT = {
   sh: [
-    'echo "load $(cat /proc/loadavg 2>/dev/null || uptime)"',
+    'echo "load $(cat /proc/loadavg 2>/dev/null || /usr/sbin/sysctl -n vm.loadavg 2>/dev/null)"',
     'echo "cpus $(getconf _NPROCESSORS_ONLN 2>/dev/null)"',
     'if [ -r /proc/meminfo ]; then',
     '  echo "memtotalkb $(sed -n "s/^MemTotal: *\\([0-9]*\\).*/\\1/p" /proc/meminfo)"',
@@ -118,12 +119,9 @@ const num = (text) => {
   return text != null && String(text).trim() !== '' && Number.isFinite(value) ? value : null;
 };
 
-// 5分の平均。/proc/loadavg（「0.70 0.50 0.40 1/100 123」）と uptime（Linux「load average: 0.70, 0.50, 0.40」・macOS「load averages: 3.33 6.88 8.15」）。
+// 5分の平均。/proc/loadavg（「0.70 0.50 0.40 1/100 123」）と macOS の sysctl vm.loadavg（「{ 3.33 6.88 8.15 }」）。
 export function loadOf(text) {
-  const s = String(text ?? '');
-  const up = s.match(/load averages?:\s*[\d.]+,?\s+([\d.]+)/);
-  if (up) return num(up[1]);
-  return num(s.trim().split(/\s+/)[1]);
+  return num(String(text ?? '').replace(/[{}]/g, ' ').trim().split(/\s+/)[1]);
 }
 
 // PROBE_SCRIPT の出力を読む。読めない値は null。
@@ -162,7 +160,7 @@ export function parseProbe(text) {
     memAvailable,
     memTotal,
     branch: kv.get('branch') || null,
-    defaultBranch: (kv.get('default') || '').replace(/^origin\//, '') || 'main',
+    defaultBranch: (kv.get('default') || '').replace(/^origin\//, '') || null,
     dirty,
   };
 }
@@ -182,7 +180,9 @@ export function judge(measure, sessions) {
 // 作業フォルダーの git が、選んでよい状態か。worktree はそれ自身のブランチにいるのが当たり前なので見ない。返すのは外す理由か ''。
 export function gitBlocker(measure, cwd) {
   if (/[\\/]\.claude[\\/]worktrees[\\/]/.test(cwd)) return '';
-  if (measure.branch && measure.branch !== measure.defaultBranch) return `${measure.branch} にいる（${measure.defaultBranch} でない）`;
+  // origin/HEAD が無い clone（remote を後から足したものなど）は、既定のブランチを main か master とみなす。
+  const defaults = measure.defaultBranch ? [measure.defaultBranch] : ['main', 'master'];
+  if (measure.branch && !defaults.includes(measure.branch)) return `${measure.branch} にいる（${defaults.join('・')} でない）`;
   if (measure.dirty) return `コミットしていない変更が ${measure.dirty} 件`;
   return '';
 }

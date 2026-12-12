@@ -1,5 +1,5 @@
 // node --test lib/placement.test.mjs
-// --on auto の、表の読み方・測った値の読み方・混み具合の判定・選び方を、実測した出力の形（2026-12-12 の Aero・Nano・mac）で確かめる。
+// --on auto の、表の読み方・測った値の読み方・混み具合の判定・選び方を、2026-12-12 に Linux・Windows・macOS で実測した出力の形で確かめる。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
@@ -13,18 +13,18 @@ const MARKDOWN = `# マシン
 
 | リポジトリ | 置くマシン | そのマシンで作る成果物 |
 |---|---|---|
-| \`bp-carnet\` | mac | iPhone アプリ |
-| \`weblav\` | mac・Aero・Nano | それぞれの OS で配る版 |
-| \`mugenp\` | Aero | Web なので、どこで作ってもよい |
-| \`haruka\`（旧名 nomaeni・clipkeep。04-resources の記録は旧名のまま） | mac・Aero・Nano | それぞれの OS で配る版 |
+| \`bp-carnet\` | Gamma | iPhone アプリ |
+| \`weblav\` | Gamma・Alpha・Beta | それぞれの OS で配る版 |
+| \`mugenp\` | Alpha | Web なので、どこで作ってもよい |
+| \`haruka\`（旧名 nomaeni・clipkeep。04-resources の記録は旧名のまま） | Gamma・Alpha・Beta | それぞれの OS で配る版 |
 
 - 既定の順。
 
 | マシン | hostname | この順の理由 |
 |---|---|---|
-| Aero | \`aero-13be\` | 論理 CPU が最も多い |
-| Nano | \`x1-nano-g1\` | 論理 CPU が 8 |
-| mac | \`mac-mini-2020.local\` | メモリが 8GB |
+| Alpha | \`host-a\` | 論理 CPU が最も多い |
+| Beta | \`host-b\` | 論理 CPU が 8 |
+| Gamma | \`host-c.local\` | メモリが 8GB |
 
 | データ | 置き場 |
 |---|---|
@@ -34,27 +34,26 @@ const MARKDOWN = `# マシン
 test('parsePlacement は2つの表を読み、ほかの表と段落は読まない', () => {
   const placement = parsePlacement(MARKDOWN);
   assert.deepEqual([...placement.repos.keys()], ['bp-carnet', 'weblav', 'mugenp', 'haruka']);
-  assert.deepEqual(placement.repos.get('haruka'), ['mac', 'Aero', 'Nano']);
+  assert.deepEqual(placement.repos.get('haruka'), ['Gamma', 'Alpha', 'Beta']);
   assert.deepEqual(placement.machines, [
-    { label: 'Aero', host: 'aero-13be' },
-    { label: 'Nano', host: 'x1-nano-g1' },
-    { label: 'mac', host: 'mac-mini-2020' },
+    { label: 'Alpha', host: 'host-a' },
+    { label: 'Beta', host: 'host-b' },
+    { label: 'Gamma', host: 'host-c' },
   ]);
 });
 
 test('candidatesFor はマシンの表の順で返し、無いものは理由を返す', () => {
   const placement = parsePlacement(MARKDOWN);
-  assert.deepEqual(candidatesFor(placement, 'Weblav').hosts, ['aero-13be', 'x1-nano-g1', 'mac-mini-2020']);
-  assert.deepEqual(candidatesFor(placement, 'bp-carnet').hosts, ['mac-mini-2020']);
+  assert.deepEqual(candidatesFor(placement, 'Weblav').hosts, ['host-a', 'host-b', 'host-c']);
+  assert.deepEqual(candidatesFor(placement, 'bp-carnet').hosts, ['host-c']);
   assert.match(candidatesFor(placement, 'unknown').error, /unknown が無い/);
-  placement.repos.set('odd', ['Aero', 'Pi']);
+  placement.repos.set('odd', ['Alpha', 'Pi']);
   assert.match(candidatesFor(placement, 'odd').error, /Pi が無い/);
 });
 
 test('loadOf は 5分の平均を読む', () => {
   assert.equal(loadOf('3.65 2.19 1.13 3/1542 45540'), 2.19);
-  assert.equal(loadOf('13:42  up 5 days, 21:52, 1 user, load averages: 3.33 6.88 8.15'), 6.88);
-  assert.equal(loadOf(' 13:42:01 up 2:01,  1 user,  load average: 0.70, 0.50, 0.40'), 0.5);
+  assert.equal(loadOf('{ 3.33 6.88 8.15 }'), 6.88);
   assert.equal(loadOf(''), null);
 });
 
@@ -73,12 +72,12 @@ test('parseProbe: Linux', () => {
 
 test('parseProbe: macOS（memory_pressure の空きの割合）', () => {
   const m = parseProbe(
-    'load 13:42  up 5 days, 21:52, 1 user, load averages: 3.33 6.88 8.15\ncpus 8\nmemtotal 8589934592\nmempct 49\nbranch wording\ndefault \ndirty        2\n',
+    'load { 3.33 6.88 8.15 }\ncpus 8\nmemtotal 8589934592\nmempct 49\nbranch wording\ndefault \ndirty        2\n',
   );
   assert.equal(m.cpuRatio, 6.88 / 8);
   assert.equal(m.memAvailable, 8589934592 * 0.49);
   assert.equal(m.branch, 'wording');
-  assert.equal(m.defaultBranch, 'main');
+  assert.equal(m.defaultBranch, null);
   assert.equal(m.dirty, 2);
 });
 
@@ -119,17 +118,20 @@ test('gitBlocker は既定のブランチ以外とコミットしていない変
   assert.match(gitBlocker(measure({ dirty: 3 }), 'C:\\Users\\u\\Projects\\a'), /3 件/);
   assert.equal(gitBlocker(measure({ branch: 'feat', dirty: 1 }), '/home/u/Projects/a/.claude/worktrees/feat'), '');
   assert.equal(gitBlocker(measure({ branch: null, dirty: null }), '/home/u/Projects/a'), '');
+  assert.equal(gitBlocker(measure({ branch: 'master', defaultBranch: null }), '/home/u/Projects/a'), '');
+  assert.match(gitBlocker(measure({ branch: 'master' }), '/home/u/Projects/a'), /master にいる（main でない）/);
+  assert.match(gitBlocker(measure({ branch: 'feat', defaultBranch: null }), '/home/u/Projects/a'), /feat にいる（main・master でない）/);
 });
 
 test('choose: 混んでいない最初のもの。とばしたものも行に残す', () => {
   const { chosen, lines } = choose([
-    { host: 'aero-13be', skip: 'つながっていない' },
-    { host: 'x1-nano-g1', measure: measure({ cpuRatio: 0.9, cpus: 8 }), sessions: 0 },
-    { host: 'mac-mini-2020', measure: measure({ cpus: 8 }), sessions: 1 },
+    { host: 'host-a', skip: 'つながっていない' },
+    { host: 'host-b', measure: measure({ cpuRatio: 0.9, cpus: 8 }), sessions: 0 },
+    { host: 'host-c', measure: measure({ cpus: 8 }), sessions: 1 },
   ]);
-  assert.equal(chosen, 'mac-mini-2020');
-  assert.match(lines[0], /^aero-13be: とばした（つながっていない）$/);
-  assert.match(lines[1], /^x1-nano-g1: CPU 90%（8 論理 CPU）・空きメモリ 8\.0 GiB・セッション 0 → 混んでいる（CPU 90%）$/);
+  assert.equal(chosen, 'host-c');
+  assert.match(lines[0], /^host-a: とばした（つながっていない）$/);
+  assert.match(lines[1], /^host-b: CPU 90%（8 論理 CPU）・空きメモリ 8\.0 GiB・セッション 0 → 混んでいる（CPU 90%）$/);
   assert.match(lines[2], /→ 選んだ$/);
 });
 

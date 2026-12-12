@@ -55,12 +55,20 @@ if (!/(^|[\\/])claude(\.exe)?$/i.test(program[0] ?? '')) skip(`-- の後は clau
 
 const map = machineMap();
 if (!map) skip(`hc machine ls を読めない（${hcError()}）`);
-if (opts.on === 'auto') opts.on = pickMachine(map);
+// --on auto で選んだときは、ホームの読み替えとフォルダーの確かめが済んでいる。
+let picked = null;
+if (opts.on === 'auto') {
+  picked = pickMachine(map);
+  opts.on = picked.name;
+  opts.cwd = picked.cwd;
+}
 const targetHost = opts.on ? map.byName.get(opts.on) : map.local;
 if (!targetHost) skip(`hc のマシン ${opts.on} が無い（hc machine ls）`);
 if (!map.connected.has(targetHost)) skip(`マシン ${opts.on} につながっていない`);
 
-if (opts.on) {
+if (picked) {
+  // 上で済んでいる。
+} else if (opts.on) {
   // ホームを引けなければ（時間切れなど）、読み替えも確かめもせずに起動する。前は引かずに起動していて、相手の形で渡されたパスなら通るため。
   const target = machineHome(opts.on);
   if (!target) log(`${opts.on} のホームを引けない（${hcError()}）。--cwd を読み替えずに起動する`);
@@ -147,7 +155,7 @@ for (let i = 0; i < 5 && !/^[^/\s]+-[0-9a-z]+\/[^/\s]+$/.test(title); i += 1) {
 }
 process.stdout.write(`OK\t${created}\t${name}\t${title}\tsid:${sid}\tparent:${parent ? me.title || me.terminal : 'ユーザー'}\n`);
 
-// --on auto の選び方（上の 0a）。返すのは、選んだマシンの hc の名前（手元なら undefined）。選べなければ SKIP する。
+// --on auto の選び方（上の 0a）。返すのは { name: 選んだマシンの hc の名前（手元なら undefined）, cwd: そのマシンの形の作業フォルダー }。選べなければ SKIP する。
 function pickMachine(map) {
   const { config, error } = loadConfig();
   if (error) skip(`--on auto: ${error}。--on <マシン> なら使える`);
@@ -157,8 +165,13 @@ function pickMachine(map) {
   if (found.error) skip(`--on auto: ${found.error}。--on <マシン> で渡す`);
   const listed = hc(['ls'])?.terminals;
   if (!Array.isArray(listed)) skip(`hc の端末の一覧を読めない（${hcError()}）`);
+  // 呼び出し元自身は数えない。子を起動した後は、ふつう結果を待つだけになるため。
+  const me = selfWho(map);
   const sessionsOn = (host) =>
-    listed.filter((t) => t?.state === 'live' && t.agent === 'claude-code' && splitAddress(t.address, map)?.machine === host).length;
+    listed.filter((t) => {
+      const where = t?.state === 'live' && t.agent === 'claude-code' ? splitAddress(t.address, map) : null;
+      return where?.machine === host && !(me && host === me.machine && where.terminal === me.terminal);
+    }).length;
   const candidates = found.hosts.map((host) => {
     const local = host === map.local;
     const name = local ? '' : map.byHost.get(host);
@@ -180,11 +193,13 @@ function pickMachine(map) {
     const measure = parseProbe(out);
     const blocker = gitBlocker(measure, cwd);
     if (blocker) return { host, skip: blocker };
-    return { host, measure, sessions: sessionsOn(host) };
+    return { host, measure, sessions: sessionsOn(host), name: local ? undefined : name, cwd };
   });
   const { chosen, lines } = choose(candidates);
   for (const line of lines) log(`--on auto: ${line}`);
   if (!chosen) skip('--on auto: どのマシンも混んでいるか使えない。待つか、--on <マシン> で渡す。何も変えていない');
   log(`--on auto: ${chosen} を選んだ`);
-  return chosen === map.local ? undefined : map.byHost.get(chosen);
+  const { name, cwd } = candidates.find((c) => c.host === chosen);
+  if (cwd !== opts.cwd) log(`--cwd を ${name} のホームに合わせた: ${cwd}`);
+  return { name, cwd };
 }
