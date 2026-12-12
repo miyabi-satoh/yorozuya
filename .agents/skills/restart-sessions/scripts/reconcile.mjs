@@ -69,7 +69,7 @@ if (childrenMode) {
   }
   for (const { row, state } of judged) {
     const head = `- ${label(row, state)}（${where(row)}、セッションID ${row.sid || '未取得'}）`;
-    if (state.kind === 'live') process.stdout.write(`${head}: 動いている（${state.terminal.status || '状態不明'}）\n`);
+    if (state.kind === 'live') process.stdout.write(`${head}: 実行中（${state.terminal.status || '状態不明'}）\n`);
     else if (state.kind === 'ended') {
       process.stdout.write(`${head}: 終わった ${when(row.ended_at)}${state.closeFailed ? '。端末を閉じられず残っている（止める）' : ''}\n  ${row.summary}\n`);
     } else if (state.kind === 'vanished') process.stdout.write(`${head}: 報告なしで消えた。戻すなら claude --resume ${row.sid}（${row.cwd}）\n`);
@@ -107,7 +107,7 @@ const sections = [
   ['親がいない（止めるか引き取る）', report.orphans, ({ row, state, parent }) => `- ${label(row, state)}（${where(row)}、${state.terminal?.status || '状態不明'}、親 ${parentLabel(parent)} は終わった）`],
   ['終わった', report.finished, ({ row, parent }) => `- ${label(row)}（${where(row)}、親 ${parentLabel(parent)}、${when(row.ended_at)}）: ${row.summary}`],
 ];
-const noticeLines = notices.length ? ['## マシンの知らせ', ...notices.map((notice) => noticeLine(notice, map, when))] : [];
+const noticeLines = notices.length ? ['## マシンの通知', ...notices.map((notice) => noticeLine(notice, map, when))] : [];
 const lines = [...noticeLines, ...sections.filter(([, list]) => list.length).flatMap(([head, list, line]) => [`## ${head}`, ...list.map(line)])];
 process.stdout.write(lines.length ? `${lines.join('\n')}\n` : '変わりなし\n');
 markNotices();

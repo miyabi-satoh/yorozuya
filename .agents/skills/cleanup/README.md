@@ -37,7 +37,7 @@
 
 この skill を読み込んだ `claude` で `/cleanup` と打つ（Codex では `$cleanup`）。消す操作を含むので、「ゴミ掃除して」と依頼するだけでは呼ばれない（`disable-model-invocation: true`。Codex 向けには `agents/openai.yaml` の `allow_implicit_invocation: false`）。
 
-## 中身
+## 内容
 
 | | |
 | --- | --- |

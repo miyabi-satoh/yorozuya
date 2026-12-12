@@ -41,7 +41,7 @@ if (!terminal) skip(`${target} に当たる、claude が動いている端末が
 const where = splitAddress(terminal.address, map);
 
 const me = selfWho(map);
-if (me && me.machine === where.machine && me.terminal === where.terminal) skip('自分自身は止めない。仕事が済んだら exit-self.mjs で終わる');
+if (me && me.machine === where.machine && me.terminal === where.terminal) skip('自分自身は止めない。仕事が完了したら exit-self.mjs で終わる');
 
 const looked = callRegistry('whoami', { sid: terminal.sid, ...where }).result;
 const row = looked?.self ?? null;

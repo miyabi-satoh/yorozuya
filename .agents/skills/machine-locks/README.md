@@ -20,7 +20,7 @@
 
 `.agents/skills/machine-locks/` を、input-takeover・heavy-task と同じように symlink で置く。Claude Code では、mod と hook が呼ぶので、自分で呼ぶことはない。ほかのエージェントは、方針の skill の手順のとおりに `node scripts/locks.cjs` を呼ぶ（`SKILL.md`）。
 
-## 中身
+## 内容
 
 | | |
 | --- | --- |

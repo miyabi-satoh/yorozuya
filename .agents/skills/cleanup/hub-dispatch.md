@@ -1,6 +1,6 @@
-# 片付けのセッションを起こす（相談役 hub の側）
+# クリーンアップのセッションを起動する（相談役 hub の側）
 
-空きの見張り（[README.md](README.md)「空きの見張り」）が、空きがラインを切った（`disk-low`）・戻った（`disk-recovered`）ことを、restart-sessions の `reconcile.mjs` の「マシンの知らせ」に出す。それを見た相談役（hub）が、そのマシンにクリーンアップのセッションを起動する手順。起動されたセッションは [machine-clean.md](machine-clean.md) でクリーンアップする。クリーンアップを hub に寄せるのは、ラインを切ったことをユーザーと hub が把握し、そのマシンの通知のあった場所（どのリポジトリの外も含む）を1つのセッションが見るため。
+空きの見張り（[README.md](README.md)「空きの見張り」）が、空きがラインを切った（`disk-low`）・戻った（`disk-recovered`）ことを、restart-sessions の `reconcile.mjs` の「マシンの通知」に出す。それを見た相談役（hub）が、そのマシンにクリーンアップのセッションを起動する手順。起動されたセッションは [machine-clean.md](machine-clean.md) でクリーンアップする。クリーンアップを hub に寄せるのは、ラインを切ったことをユーザーと hub が把握し、そのマシンの通知のあった場所（どのリポジトリの外も含む）を1つのセッションが見るため。
 
 通知の文は場所（ホームは `~`、ほかはそのマシンの見張りの設定に書いた場所）で始まる。「空きが」で始まり場所のない文は前のバージョンの見張りのもので、ホーム（`~`）として扱う。
 
@@ -11,7 +11,7 @@
 3. restart-sessions の `launch.mjs` で起動する。通知の行の `--on <名前>` をそのまま付ける（このマシンなら付けない）。`--cwd` は yorozuya の clone にする（どのマシンでも信頼済みのフォルダーにしておく。ホームは起動のたびにフォルダーの信頼を聞かれて止まるため。`launch.mjs` が相手のマシンのホームに読み替える）。
 
    ```bash
-   node <restart-sessions>/scripts/launch.mjs --title "ディスクの片付け" --name disk-cleanup --alongside --cwd <yorozuya の clone> [--on <名前>] -- claude "空きがラインを切った（<通知の文。複数ならすべて>）。<yorozuya の clone>/.agents/skills/cleanup/machine-clean.md に従って通知のあった場所をクリーンアップし、結果を親へ返して終わる。"
+   node <restart-sessions>/scripts/launch.mjs --title "ディスクのクリーンアップ" --name disk-cleanup --alongside --cwd <yorozuya の clone> [--on <名前>] -- claude "空きがラインを切った（<通知の文。複数ならすべて>）。<yorozuya の clone>/.agents/skills/cleanup/machine-clean.md に従って通知のあった場所をクリーンアップし、結果を親へ返して終わる。"
    ```
 
    `--alongside` は、同じリポジトリの判定を外すために付ける（どのマシンの yorozuya のセッションも同じリポジトリと数えられ、ほかのマシンのクリーンアップや yorozuya の作業で SKIP されるため）。

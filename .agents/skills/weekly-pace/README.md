@@ -28,7 +28,7 @@ Weekly 20%（稼働 12〜20時で経過 10h / 枠 56h、リセットまで残り
 
 [restart-sessions](../restart-sessions/README.md) がこのスクリプトを使い、Claude がハイペースで Codex に余裕があるときに、再起動した新セッションへ Codex に作業を依頼するよう書き添える。
 
-## 中身
+## 内容
 
 | | |
 | --- | --- |

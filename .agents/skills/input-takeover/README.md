@@ -23,7 +23,7 @@
 2. mod を使うなら、`mod/` をプラグインのフォルダーとして読み込ませる（`claude --plugin-dir <このディレクトリ>/mod`、または `~/.claude/settings.json` の `env` の `CLAUDE_CODE_PLUGIN_DIRS`）。新しく追加した mod は、実行中のセッションには、起動し直すまで読み込まれない
 3. 環境ごとの注意があれば、`~/.claude/input-takeover-rules.json` に書く（書き方は `SKILL.md` の「環境ごとの注意」）。なければ、このマシンのキーボードとマウスに触れないでもらうことだけを伝える
 
-## 中身
+## 内容
 
 | | |
 | --- | --- |
