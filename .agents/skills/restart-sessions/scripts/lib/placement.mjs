@@ -85,7 +85,8 @@ export function loadPlacement(file) {
 
 // 測るシェル。どちらも `key value` の行を出す。git は --cwd の作業フォルダーで見る。
 // ADR: 変更は追跡しているファイルだけを数える（-uno）。gitignore の漏れや書き出しの残りなどの未追跡ファイルで、そのマシンをずっと外さないため。
-// 未追跡のファイルを作っている途中のセッションは、同じリポジトリのセッションの確かめ（launch.mjs の 1）で止まる。
+// 未追跡のファイルを作っている途中のセッションが実行中なら、同じリポジトリのセッションの確かめ（launch.mjs の 1）で止まる。
+// 終わったセッションの残した未追跡のファイルは、新しいセッションの git status に出るので、そのセッションが扱う。
 // macOS の hc exec は PATH に /usr/sbin が無いので、sysctl・memory_pressure はパスで呼ぶ。負荷は uptime でなく sysctl で読む（uptime は小数点の形がロケールで変わる）。
 // Windows の LoadPercentage は瞬間の値で、平均ではない。平均を出すパフォーマンスカウンターは名前が表示の言語で変わるので使わない。
 export const PROBE_SCRIPT = {
