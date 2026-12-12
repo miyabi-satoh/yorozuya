@@ -1,0 +1,215 @@
+// launch.mjs の `--on auto`: リポジトリを置くマシンから、混み具合で起動先を選ぶ。
+// 置き場所と既定の順は、config.local.json の placement が指す Markdown の2つの表から読む（形は sessions.md「起動する」の `--on auto`）。
+// 測るのは読むだけのシェルで、選び違えても、起動するマシンが変わるだけ。
+
+import { readFileSync } from 'node:fs';
+import os from 'node:os';
+
+import { canonicalHost } from './registry.mjs';
+
+// ADR: heavy-task の hook は CPU の空きが 10% を切ると重い処理を止める。新しいセッションのビルドやテストがそこまで押し上げないよう、3割の余裕を残す。
+// 5分の平均を見るのは、1分は一つのビルドで跳ね、15分は今の混み具合に遅れるため。
+export const CPU_BUSY = 0.7;
+// ADR: 新しいセッションは claude 自身と、e2e やブラウザーのテストで数 GiB を使う（2026-12-12 に Aero で e2e がメモリ不足で打ち切られた）。
+// 4 GiB は、Claude Code が Linux でバックグラウンドの処理を打ち切る空きの下限と同じ。
+export const MEMORY_MIN = 4 * 1024 ** 3;
+// ADR: セッションごとに、ビルドやテストで2コアほどを使う見込み。
+export const CORES_PER_SESSION = 2;
+
+const cellsOf = (line) =>
+  line
+    .trim()
+    .replace(/^\||\|$/g, '')
+    .split('|')
+    .map((cell) => cell.trim());
+const isTableLine = (line) => /^\s*\|.*\|\s*$/.test(line);
+const isRule = (cells) => cells.every((cell) => /^:?-+:?$/.test(cell));
+const ticked = (cell) => cell.match(/`([^`]+)`/)?.[1] ?? '';
+
+// Markdown の表を { header, rows } の配列で返す。
+function tablesOf(markdown) {
+  const tables = [];
+  let current = null;
+  for (const line of String(markdown).split(/\r?\n/)) {
+    if (!isTableLine(line)) {
+      current = null;
+      continue;
+    }
+    const cells = cellsOf(line);
+    if (!current) tables.push((current = { header: cells, rows: [] }));
+    else if (!isRule(cells)) current.rows.push(cells);
+  }
+  return tables;
+}
+
+// リポジトリの表（見出しが「リポジトリ | 置くマシン」）と、マシンの表（見出しが「マシン | hostname」。行の順が既定の順）を読む。
+// 返すのは { repos: Map<小文字のリポジトリ名, ラベル[]>, machines: [{ label, host }] }。表が無ければその分が空。
+export function parsePlacement(markdown) {
+  const repos = new Map();
+  const machines = [];
+  for (const { header, rows } of tablesOf(markdown)) {
+    if (header[0] === 'リポジトリ' && header[1] === '置くマシン') {
+      for (const row of rows) {
+        const repo = ticked(row[0] ?? '');
+        if (repo) repos.set(repo.toLowerCase(), (row[1] ?? '').split('・').map((s) => s.trim()).filter(Boolean));
+      }
+    } else if (header[0] === 'マシン' && header[1] === 'hostname') {
+      for (const row of rows) {
+        const host = ticked(row[1] ?? '');
+        if (row[0] && host) machines.push({ label: row[0], host: canonicalHost(host) });
+      }
+    }
+  }
+  return { repos, machines };
+}
+
+// そのリポジトリの候補を、マシンの表の順で返す。返すのは { hosts } か { error }。
+export function candidatesFor(placement, repo) {
+  const labels = placement.repos.get(String(repo).toLowerCase());
+  if (!labels) return { error: `置き場所の表に ${repo} が無い` };
+  const unknown = labels.filter((label) => !placement.machines.some((m) => m.label === label));
+  if (unknown.length) return { error: `マシンの表に ${unknown.join('・')} が無い` };
+  return { hosts: placement.machines.filter((m) => labels.includes(m.label)).map((m) => m.host) };
+}
+
+// config の placement（Markdown のパス。~ は手元のホーム）を読む。返すのは { placement } か { error }。
+export function loadPlacement(file) {
+  if (typeof file !== 'string' || !file) return { error: 'config.local.json に placement（置き場所の表の Markdown のパス）が無い' };
+  const path = file.replace(/^~(?=$|[\\/])/, os.homedir());
+  try {
+    return { placement: parsePlacement(readFileSync(path, 'utf8')) };
+  } catch (error) {
+    return { error: `placement の ${path} を読めない: ${error.message}` };
+  }
+}
+
+// 測るシェル。どちらも `key value` の行を出す。git は --cwd の作業フォルダーで見る。
+// ADR: 変更は追跡しているファイルだけを数える（-uno）。gitignore の漏れや書き出しの残りなどの未追跡ファイルで、そのマシンをずっと外さないため。
+// 未追跡のファイルを作っている途中のセッションが実行中なら、同じリポジトリのセッションの確かめ（launch.mjs の 1）で止まる。
+// 終わったセッションの残した未追跡のファイルは、新しいセッションの git status に出るので、そのセッションが扱う。
+// macOS の hc exec は PATH に /usr/sbin が無いので、sysctl・memory_pressure はパスで呼ぶ。負荷は uptime でなく sysctl で読む（uptime は小数点の形がロケールで変わる）。
+// Windows の LoadPercentage は瞬間の値で、平均ではない。平均を出すパフォーマンスカウンターは名前が表示の言語で変わるので使わない。
+export const PROBE_SCRIPT = {
+  sh: [
+    'echo "load $(cat /proc/loadavg 2>/dev/null || /usr/sbin/sysctl -n vm.loadavg 2>/dev/null || sysctl -n vm.loadavg 2>/dev/null)"',
+    'echo "cpus $(getconf _NPROCESSORS_ONLN 2>/dev/null)"',
+    'if [ -r /proc/meminfo ]; then',
+    '  echo "memtotalkb $(sed -n "s/^MemTotal: *\\([0-9]*\\).*/\\1/p" /proc/meminfo)"',
+    '  echo "memavailkb $(sed -n "s/^MemAvailable: *\\([0-9]*\\).*/\\1/p" /proc/meminfo)"',
+    'else',
+    '  echo "memtotal $(/usr/sbin/sysctl -n hw.memsize 2>/dev/null)"',
+    '  echo "mempct $(/usr/bin/memory_pressure -Q 2>/dev/null | sed -n "s/.*free percentage: *\\([0-9]*\\)%.*/\\1/p")"',
+    'fi',
+    'echo "branch $(git rev-parse --abbrev-ref HEAD 2>/dev/null)"',
+    'echo "default $(git symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null)"',
+    'echo "dirty $(git status --porcelain -uno 2>/dev/null | wc -l)"',
+  ].join('\n'),
+  ps: [
+    'try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}',
+    '"cpupct " + (Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average',
+    '"cpus " + [Environment]::ProcessorCount',
+    '$o = Get-CimInstance Win32_OperatingSystem',
+    '"memtotalkb " + $o.TotalVisibleMemorySize',
+    '"memavailkb " + $o.FreePhysicalMemory',
+    '"branch " + (git rev-parse --abbrev-ref HEAD 2>$null)',
+    '"default " + (git symbolic-ref --short -q refs/remotes/origin/HEAD 2>$null)',
+    '"dirty " + @(git status --porcelain -uno 2>$null).Count',
+  ].join('; '),
+};
+
+const num = (text) => {
+  const value = Number(String(text ?? '').trim());
+  return text != null && String(text).trim() !== '' && Number.isFinite(value) ? value : null;
+};
+
+// 5分の平均。/proc/loadavg（「0.70 0.50 0.40 1/100 123」）と macOS の sysctl vm.loadavg（「{ 3.33 6.88 8.15 }」）。
+export function loadOf(text) {
+  return num(String(text ?? '').replace(/[{}]/g, ' ').trim().split(/\s+/)[1]);
+}
+
+// PROBE_SCRIPT の出力を読む。読めない値は null。
+export function parseProbe(text) {
+  const kv = new Map();
+  for (const line of String(text ?? '').split(/\r?\n/)) {
+    const at = line.indexOf(' ');
+    const key = at < 0 ? line.trim() : line.slice(0, at);
+    if (key) kv.set(key, at < 0 ? '' : line.slice(at + 1).trim());
+  }
+  const cpus = num(kv.get('cpus'));
+  let cpuRatio = null;
+  if (kv.has('cpupct')) {
+    const pct = num(kv.get('cpupct'));
+    cpuRatio = pct == null ? null : pct / 100;
+  } else {
+    const load = loadOf(kv.get('load'));
+    cpuRatio = load != null && cpus ? load / cpus : null;
+  }
+  let memTotal = null;
+  let memAvailable = null;
+  if (kv.has('memtotalkb')) {
+    const total = num(kv.get('memtotalkb'));
+    const avail = num(kv.get('memavailkb'));
+    memTotal = total == null ? null : total * 1024;
+    memAvailable = avail == null ? null : avail * 1024;
+  } else {
+    memTotal = num(kv.get('memtotal'));
+    const pct = num(kv.get('mempct'));
+    memAvailable = memTotal != null && pct != null ? (memTotal * pct) / 100 : null;
+  }
+  const dirty = num(kv.get('dirty'));
+  return {
+    cpuRatio,
+    cpus,
+    memAvailable,
+    memTotal,
+    branch: kv.get('branch') || null,
+    defaultBranch: (kv.get('default') || '').replace(/^origin\//, '') || null,
+    dirty,
+  };
+}
+
+const pct = (ratio) => `${Math.round(ratio * 100)}%`;
+const gib = (bytes) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
+
+// 混んでいる理由を [{ kind: 'cpu'|'memory'|'sessions', text }] で返す。空なら混んでいない。測れなかった値では混んでいるとしない。
+export function judge(measure, sessions) {
+  const busy = [];
+  if (measure.cpuRatio != null && measure.cpuRatio >= CPU_BUSY) busy.push({ kind: 'cpu', text: `CPU ${pct(measure.cpuRatio)}` });
+  if (measure.memAvailable != null && measure.memAvailable < MEMORY_MIN) busy.push({ kind: 'memory', text: `空きメモリ ${gib(measure.memAvailable)}` });
+  if (measure.cpus && sessions * CORES_PER_SESSION >= measure.cpus) busy.push({ kind: 'sessions', text: `セッション ${sessions}` });
+  return busy;
+}
+
+// 作業フォルダーの git が、選んでよい状態か。worktree はそれ自身のブランチにいるのが当たり前なので見ない。返すのは外す理由か ''。
+export function gitBlocker(measure, cwd) {
+  if (/[\\/]\.claude[\\/]worktrees[\\/]/.test(cwd)) return '';
+  // origin/HEAD が無い clone（remote を後から足したものなど）は、既定のブランチを main か master とみなす。
+  const defaults = measure.defaultBranch ? [measure.defaultBranch] : ['main', 'master'];
+  if (measure.branch && !defaults.includes(measure.branch)) return `${measure.branch} にいる（${defaults.join('・')} でない）`;
+  if (measure.dirty) return `コミットしていない変更が ${measure.dirty} 件`;
+  return '';
+}
+
+function describe(measure, sessions) {
+  const cpu = measure.cpuRatio == null ? 'CPU 不明' : `CPU ${pct(measure.cpuRatio)}`;
+  const cpus = measure.cpus ? `（${measure.cpus} 論理 CPU）` : '';
+  const mem = measure.memAvailable == null ? '空きメモリ 不明' : `空きメモリ ${gib(measure.memAvailable)}`;
+  return `${cpu}${cpus}・${mem}・セッション ${sessions}`;
+}
+
+// 候補（順に { host, skip } か { host, measure, sessions }）から選ぶ。
+// 混んでいない最初のもの。どれも混んでいれば、メモリが足りている最初のもの（CPU の取り合いは遅くなるだけだが、メモリが足りないと打ち切られるため）。
+// 返すのは { chosen: host か null, lines: 人が読む行 }。
+export function choose(candidates) {
+  const judged = candidates.map((c) => (c.skip ? c : { ...c, busy: judge(c.measure, c.sessions) }));
+  const free = judged.find((c) => !c.skip && c.busy.length === 0);
+  const fallback = free ? null : judged.find((c) => !c.skip && !c.busy.some((b) => b.kind === 'memory'));
+  const chosen = free ?? fallback ?? null;
+  const lines = judged.map((c) => {
+    if (c.skip) return `${c.host}: とばした（${c.skip}）`;
+    const why = c.busy.length ? `混んでいる（${c.busy.map((b) => b.text).join('・')}）` : '空いている';
+    return `${c.host}: ${describe(c.measure, c.sessions)} → ${c === chosen ? (fallback ? `${why}が、メモリが足りているので選んだ` : '選んだ') : why}`;
+  });
+  if (fallback) lines.push('どのマシンも混んでいるので、メモリが足りている最初のマシンを選んだ');
+  return { chosen: chosen?.host ?? null, lines };
+}

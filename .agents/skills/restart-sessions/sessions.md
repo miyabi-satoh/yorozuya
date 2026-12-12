@@ -17,14 +17,21 @@ claude のセッションを起動したセッションが親、起動された�
 - `registry.host`: 一覧を置くマシン。`hc machine ls` の `host` の形（`.local` は付けない）。どのマシンの設定にも同じ値を書く。
 - `registry.db`: 一覧のファイル（既定 `~/.claude/session-registry.sqlite`）。`registry.host` のマシンでだけ使う。
 - `registry.cli`: `registry.host` のマシンの `sessions.mjs` のパス（既定 `.claude/skills/restart-sessions/scripts/sessions.mjs`。ホームからの相対）。
+- `placement`: `launch.mjs --on auto` が読む、置き場所の表の Markdown のパス（`~` は手元のホーム）。書かなければ `--on auto` だけが SKIP する。表の形は「起動する」の `--on auto`。
 
 ## 起動する: `scripts/launch.mjs`
 
 ```
-launch.mjs --title <作業の題> --cwd <作業フォルダー> [--on <hc のマシン名>] [--name <端末の名前>] [--alongside] [--parent-user] -- claude [--model M --effort E] "<依頼>"
+launch.mjs --title <作業の題> --cwd <作業フォルダー> [--on <hc のマシン名>|auto] [--name <端末の名前>] [--alongside] [--parent-user] [--dry-run] -- claude [--model M --effort E] "<依頼>"
 ```
 
 - `--cwd` は呼び出し元のマシンの形で書いてよい（`~/Projects/<リポジトリ>` など）。`--on` のときは、呼び出し元のホームの下のパスを相手のマシンのホームの下に読み替える。起動先にそのフォルダーがなければ、起動せずに SKIP する。相手のホームを引けないときは、読み替えも確認もせずに起動する。
+- `--on auto` は、`placement` の Markdown の2つの表から起動先を選ぶ。
+  - リポジトリの表は、見出しの最初の2列が `リポジトリ | 置くマシン`。各行の1列目はリポジトリの名前をバッククォートで囲んだもの（後ろに注を書いてよい）、2列目はマシンのラベルを `・` で区切ったもの。
+  - マシンの表は、見出しの最初の2列が `マシン | hostname`。各行はラベルと、バッククォートで囲んだ hostname（`hc machine ls` の `host` の形）。行の順が既定の順。
+  - 候補はそのリポジトリの行のマシンを既定の順に並べたもの。つながっていない・応答がない（スリープなど）・フォルダーがない・clone が既定のブランチにいないか、追跡しているファイルにコミットしていない変更がある（worktree の `--cwd` では見ない。`origin/HEAD` のない clone は main か master を既定のブランチとみなす）マシンを外し、CPU（5分の平均÷論理 CPU。Windows は瞬間の値の LoadPercentage）・空きメモリ・claude のセッションの数（呼び出し元自身は数えない）で混んでいない最初のマシンを選ぶ。どれも混んでいれば、メモリが足りている最初のマシン。それもなければ SKIP する。線は `scripts/lib/placement.mjs` の冒頭。
+  - 選んだマシンと、各マシンの値・外した理由を stderr に出す。
+- `--dry-run` は、起動の前の確認（`--on auto` の選び方も）までを通し、起動せずに `DRY<TAB><hc のマシン名（手元なら空）><TAB><作業フォルダー>` を出して終わる。
 - 同じリポジトリ（worktree も含む）で、自分以外の claude のセッションが実行中であれば、全マシン分を並べて、起動せずに SKIP する。実行中のセッションに渡す・todo にする・`--alongside` を付けて起動する、のどれかをセッションが決める。
 - 起動したら、端末に作業の題を `task` のラベルで付け、呼び出し元を親として一覧に記録する。呼び出し元が claude の端末でなければ、親はユーザー。
 - `--parent-user` を付けると、呼び出し元が claude の端末でも親をユーザーにする。結果を呼び出し元が使わない依頼に限って使う。子は親に返さずに終わり、結果は hub の突き合わせで上がる。乱用すると、子の様子を親が見張れなくなる。

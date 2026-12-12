@@ -192,7 +192,7 @@ export function claudeBinOf(info) {
 }
 
 // ほかのマシンで流す小さなシェル。Windows 以外は、PATH が足りなくても起動できるよう sh をパスで呼ぶ。
-const shellArgv = (windows, script) =>
+export const shellArgv = (windows, script) =>
   windows ? ['powershell', '-NoProfile', '-NonInteractive', '-Command', script.ps] : ['/bin/sh', '-c', script.sh];
 const HOME_SCRIPT = { ps: 'try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}; $env:USERPROFILE', sh: 'printf %s "$HOME"' };
 
