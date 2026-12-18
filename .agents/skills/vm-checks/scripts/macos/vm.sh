@@ -197,13 +197,15 @@ ObjC.import("CoreGraphics");
 function run(argv) {
   const match = argv[0];
   const all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, $.kCGNullWindowID))) || [];
-  // ふつうの窓 (層 0) から探し、無ければ、常に最前面の窓 (3) と、前に出るパネル (8) も探す
-  let windows = [], hits = [];
-  for (const layers of [[0], [0, 3, 8]]) {
-    windows = all.filter((w) => layers.includes(w.kCGWindowLayer) && w.kCGWindowAlpha > 0);
-    hits = windows.filter((w) => w.kCGWindowOwnerName === match);
-    if (hits.length === 0) hits = windows.filter((w) => (w.kCGWindowName || "").includes(match));
-    if (hits.length > 0) break;
+  // 層 0 がふつうの窓、3 が常に最前面の窓、8 が前に出るパネル。アプリの名前・窓の題の順に、どちらもふつうの窓を先に探す
+  const windows = all.filter((w) => [0, 3, 8].includes(w.kCGWindowLayer) && w.kCGWindowAlpha > 0);
+  const byOwner = (w) => w.kCGWindowOwnerName === match;
+  const byTitle = (w) => (w.kCGWindowName || "").includes(match);
+  let hits = [];
+  for (const test of [byOwner, byTitle]) {
+    for (const normal of [true, false]) {
+      if (hits.length === 0) hits = windows.filter((w) => (w.kCGWindowLayer === 0) === normal && test(w));
+    }
   }
   if (hits.length !== 1) {
     const list = windows.map((w) => `${w.kCGWindowNumber}\t${w.kCGWindowOwnerName}\t${w.kCGWindowName || ""}`).join("\n");
@@ -474,6 +476,7 @@ setup)
   guest open 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture' || true
   guest osascript -e 'tell application "System Events" to get name of first process' >/dev/null 2>&1 &
   echo "VM の窓で、許可を $AGENT_BIN に与えるのを待っています"
+  check_permissions || true  # 足りない許可を出す
   deadline=$((SECONDS + minutes * 60 - 300))
   until check_permissions 2>/dev/null; do
     running || { echo 'VM が止まりました' >&2; exit 1; }
