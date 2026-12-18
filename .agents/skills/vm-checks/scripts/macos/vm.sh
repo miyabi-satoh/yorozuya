@@ -4,6 +4,7 @@
 #   vm.sh setup <VM> [--minutes N] [--wait N]
 #   vm.sh stage <VM> [--display <WxH>] [--minutes N] [--wait N]
 #   vm.sh run <VM> [--staging] [--minutes N] [--wait N] [--out <dir>] [--boot N] -- <host command...>
+#   vm.sh prepare <VM> [--japanese] [--no-notifications] [--node]
 #   vm.sh exec <VM> [-i] <command...>
 #   vm.sh put <VM> <host file> <guest file>
 #   vm.sh get <VM> <guest file> <host file>
@@ -16,7 +17,8 @@
 # (窓がフォーカスを取るので、呼ぶ側が input-takeover の鍵を取る)
 # stage は撮影の見た目 (2倍の Retina・日本語・ライト・既定の壁紙) を当てた状態を、別の VM (<VM>-staging) に作る
 # run はその回だけの複製 (<VM>-run-<pid>) を起動して、ホストのコマンドに VM_NAME・VM_TART_NAME・VM_OUT_DIR・VM_SH を
-# 渡し、終わったら複製を消す。run の --staging は <VM>-staging から複製する。exec・put・get・screenshot・record は run の中で使う
+# 渡し、終わったら複製を消す。run の --staging は <VM>-staging から複製する。prepare・exec・put・get・screenshot・record は run の中で使う
+# prepare は、確認に要る分だけ、起動した複製を整える (日本語・通知を出さない・ホストの node を ~/bin/node に置く)
 # put・get は大きなファイルを区切って運ぶ (tart exec の標準入出力は、一度に約 40MB を流すと Transport became inactive で切れる)
 set -euo pipefail
 
@@ -195,9 +197,16 @@ ObjC.import("CoreGraphics");
 function run(argv) {
   const match = argv[0];
   const all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, $.kCGNullWindowID))) || [];
-  const windows = all.filter((w) => w.kCGWindowLayer === 0 && w.kCGWindowAlpha > 0);
-  let hits = windows.filter((w) => w.kCGWindowOwnerName === match);
-  if (hits.length === 0) hits = windows.filter((w) => (w.kCGWindowName || "").includes(match));
+  // 層 0 がふつうの窓、3 が常に最前面の窓、8 が前に出るパネル。アプリの名前・窓の題の順に、どちらもふつうの窓を先に探す
+  const windows = all.filter((w) => [0, 3, 8].includes(w.kCGWindowLayer) && w.kCGWindowAlpha > 0);
+  const byOwner = (w) => w.kCGWindowOwnerName === match;
+  const byTitle = (w) => (w.kCGWindowName || "").includes(match);
+  let hits = [];
+  for (const test of [byOwner, byTitle]) {
+    for (const normal of [true, false]) {
+      if (hits.length === 0) hits = windows.filter((w) => (w.kCGWindowLayer === 0) === normal && test(w));
+    }
+  }
   if (hits.length !== 1) {
     const list = windows.map((w) => `${w.kCGWindowNumber}\t${w.kCGWindowOwnerName}\t${w.kCGWindowName || ""}`).join("\n");
     throw new Error(`当てはまる窓が ${hits.length} 個です:\n${list}`);
@@ -217,6 +226,14 @@ put() {
     dd if="$file" bs=1048576 skip=$((i * CHUNK_MB)) count="$CHUNK_MB" 2>/dev/null | guest -i sh -c 'cat >> "$1"' sh "$dest.part" || return 1
   done
   guest sh -c '[ "$(stat -f %z "$1.part")" = "$2" ] && mv -f "$1.part" "$1"' sh "$dest" "$size" || { echo "$dest を送れませんでした" >&2; return 1; }
+}
+# ホストの node を VM の ~/bin/node に置く。公式の配布物は1つの実行ファイルで動くが、Homebrew の node は別のライブラリに頼るので、動くかを見る
+put_node() {
+  local file
+  file=$(node -p process.execPath) || return 1
+  guest sh -c 'mkdir -p "$HOME/bin"' || return 1
+  put "$file" "/Users/$GUEST_USER/bin/node" || return 1
+  guest sh -c 'chmod +x "$HOME/bin/node" && "$HOME/bin/node" --version' || { echo "$file は VM で動きません。1つの実行ファイルで動く node (公式の配布物) を使ってください" >&2; return 1; }
 }
 get() {
   local src=$1 file=$2 size count i tmp
@@ -259,6 +276,7 @@ record() {
 }
 # 画面と入力を使う許可が、ゲストエージェントから動くコマンドにあるか。無い許可の名前を出して 1 で返す
 check_permissions() {
+  local rc=0
   guest osascript -l JavaScript -e '
 ObjC.import("ApplicationServices"); ObjC.import("CoreGraphics");
 // FIX: CGPreflightScreenCaptureAccess は JXA の橋渡しに無いので、関数を結び付ける
@@ -270,7 +288,11 @@ function run() {
   try { Application("System Events").processes.length; } catch (e) { missing.push("オートメーション (System Events)"); }
   if (missing.length) throw new Error("許可がありません: " + missing.join("・"));
   return "ok";
-}' >/dev/null
+}' >/dev/null || rc=1
+  # フルディスクアクセス: 無いと、サンドボックスのアプリのコンテナの読み書きが EPERM になる (27 ではダイアログも出ない)。
+  # システムの TCC.db で見る (利用者ごとの TCC.db は、作ったばかりの VM には無い)
+  guest head -c 1 '/Library/Application Support/com.apple.TCC/TCC.db' >/dev/null 2>&1 || { echo '許可がありません: フルディスクアクセス' >&2; rc=1; }
+  return "$rc"
 }
 # 画像を作ったときの Terminal と setup のシステム設定を閉じ、ログインのたびに窓を開き直さないようにする (開き直した窓が、
 # 確認の画面と撮った絵に写るため)。中から止める (shutdown) とログアウトを通らないので、前のログアウトで覚えた一覧も消す
@@ -349,7 +371,7 @@ out_path() {
 [[ $# -gt 0 ]] || bad
 case "$1" in -h|--help) usage; exit 0;; esac
 action=$1; shift
-case "$action" in create|setup|stage|run|exec|put|get|screenshot|record) ;; status) [[ $# == 0 ]] || bad; exec node "$LOCK" status;; *) bad;; esac
+case "$action" in create|setup|stage|run|prepare|exec|put|get|screenshot|record) ;; status) [[ $# == 0 ]] || bad; exec node "$LOCK" status;; *) bad;; esac
 [[ $# -gt 0 ]] || bad
 case "$1" in -h|--help) usage; exit 0;; esac
 VM=$1; shift
@@ -358,6 +380,16 @@ VM=$1; shift
 if [[ "$VM" =~ -run-[0-9]+$|-staging(-part|-old)?$ ]]; then echo "$VM は流し手が使う名前です。元の VM の名前を渡してください" >&2; exit 2; fi
 STATE="$STATE_ROOT/$VM"
 case "$action" in
+prepare)
+  trap - EXIT; (( $# )) || bad
+  node=0; items=()
+  for option in "$@"; do
+    case "$option" in --japanese|--no-notifications) items+=("${option#--}");; --node) node=1;; *) bad;; esac
+  done
+  load_env
+  if (( ${#items[@]} )); then guest -i bash -s -- "${items[@]}" < "$HERE/prepare-macos.sh" || exit 1; fi
+  if (( node )); then put_node || exit 1; fi
+  exit 0;;
 exec)
   trap - EXIT; load_env
   if [[ "${1:-}" == -i ]]; then shift; (( $# )) || bad; exec "$TART" exec -i "$TART_NAME" "$@"; fi
@@ -446,6 +478,7 @@ setup)
   guest open 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture' || true
   guest osascript -e 'tell application "System Events" to get name of first process' >/dev/null 2>&1 &
   echo "VM の窓で、許可を $AGENT_BIN に与えるのを待っています"
+  check_permissions || true  # 足りない許可を出す
   deadline=$((SECONDS + minutes * 60 - 300))
   until check_permissions 2>/dev/null; do
     running || { echo 'VM が止まりました' >&2; exit 1; }
