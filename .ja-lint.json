@@ -1,0 +1,5 @@
+{
+  "targets": [
+    { "files": ["AGENTS.md", "CLAUDE.md", ".agents/skills/**/*.md"], "context": "instructions" }
+  ]
+}

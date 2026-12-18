@@ -1,0 +1,8 @@
+{
+  "hubCwd": "~/Projects/hub",
+  "registry": {
+    "host": "my-mac",
+    "db": "~/.claude/session-registry.sqlite"
+  },
+  "placement": "~/path/to/machines.md"
+}

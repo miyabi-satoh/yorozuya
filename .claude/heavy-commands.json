@@ -1,0 +1,8 @@
+{
+	"defaults": true,
+	"heavy": [
+		{ "regex": "^node( -\\S+)* --test(?=\\s|$)" },
+		"claude plugin test"
+	],
+	"light": ["git push"]
+}

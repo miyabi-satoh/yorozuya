@@ -1,0 +1,6 @@
+{
+  "uuid": "vm-checks@yorozuya",
+  "name": "vm-checks",
+  "description": "vm-checks の撮影の VM で、窓の位置と大きさを D-Bus で返す",
+  "shell-version": ["46", "47", "48", "49", "50"]
+}

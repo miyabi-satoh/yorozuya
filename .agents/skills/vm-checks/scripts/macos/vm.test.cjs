@@ -1,0 +1,167 @@
+// node --test scripts/macos/vm.test.cjs
+// tart を偽物に置き換えて、macOS の流し手の鍵・複製・後片付けを見る。偽物の exec は VM の中のコマンドを
+// ホストで動かさない (stage-macos.sh の defaults の書き込みがホストに当たらないように)
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn, spawnSync } = require('node:child_process');
+
+const script = path.join(__dirname, 'vm.sh');
+const skip = process.platform === 'win32';
+
+const FAKE_TART = `#!/usr/bin/env bash
+vms="$FAKE_TART_HOME/vms"
+printf '%s\\n' "$*" >> "$FAKE_TART_HOME/calls"
+cmd=$1; shift
+case "$cmd" in
+  get) [[ -d "$vms/$1" ]];;
+  list) ls "$vms";;
+  clone) [[ ! -e "$vms/$2" ]] || exit 1; mkdir -p "$vms/$2";;
+  set) [[ -d "$vms/$1" ]];;
+  rename) mv "$vms/$1" "$vms/$2";;
+  delete) [[ ! -f "$vms/$1/running" ]] || { echo running >&2; exit 1; }; rm -rf "$vms/$1";;
+  stop) [[ -f "$vms/$1/running" ]] && kill "$(cat "$vms/$1/running")"; exit 0;;
+  ip) echo 127.0.0.1;;
+  run)
+    name=\${@: -1}
+    trap 'rm -f "$vms/$name/running"; exit 0' TERM
+    printf '%s\\n' "$$" > "$vms/$name/running"
+    while :; do sleep 0.1; done;;
+  exec)
+    [[ "$1" == -i ]] && shift
+    name=$1; shift
+    [[ -f "$vms/$name/running" ]] || exit 1
+    case "$*" in
+      *shutdown*) kill "$(cat "$vms/$name/running")";;
+      'mktemp '*) echo /tmp/vm-checks-capture.x;;
+      'stat -f %z '*) echo 3;;
+      'dd if='*) printf 'PNG';;
+      'bash -s'*) cat >/dev/null; echo staged;;
+      true) ;;
+      *) echo "exec: $*" >> "$FAKE_TART_HOME/exec";;
+    esac;;
+  *) exit 2;;
+esac
+`;
+
+function fixture(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vm-checks-mac-'));
+  const bin = path.join(root, 'bin');
+  fs.mkdirSync(path.join(root, 'vms', 'm27'), { recursive: true });
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'tart'), FAKE_TART, { mode: 0o755 });
+  fs.mkdirSync(path.join(root, '.claude'));
+  const env = { ...process.env, HOME: root, PATH: `${bin}:${process.env.PATH}`, FAKE_TART_HOME: root,
+    XDG_STATE_HOME: path.join(root, 'state'), VM_CHECKS_SETTLE: '0', VM_CHECKS_MIN_FREE_MB: '' };
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  return { root, env, vms: () => fs.readdirSync(path.join(root, 'vms')).sort() };
+}
+function start(env, args) {
+  const child = spawn(script, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let stdout = '', stderr = '';
+  child.stdout.on('data', (v) => { stdout += v; });
+  child.stderr.on('data', (v) => { stderr += v; });
+  return new Promise((resolve, reject) => {
+    child.on('error', reject);
+    child.on('close', (code) => resolve({ code, stdout, stderr }));
+  });
+}
+const lockState = (env) => JSON.parse(spawnSync(script, ['status'], { env, encoding: 'utf8' }).stdout).slots[0].state;
+
+test('終了コードを返し、複製を消して鍵を外す', { skip }, async (t) => {
+  const f = fixture(t), out = path.join(f.root, 'out'), marker = path.join(f.root, 'marker');
+  const result = await start(f.env, ['run', 'm27', '--out', out, '--', 'sh', '-c',
+    'echo "$VM_NAME $VM_TART_NAME" > "$1"; "$VM_SH" exec "$VM_NAME" true || exit 9; "$VM_SH" screenshot "$VM_NAME" "$VM_OUT_DIR/a.png" || exit 8; exit 7', 'sh', marker]);
+  assert.equal(result.code, 7, result.stderr);
+  assert.match(fs.readFileSync(marker, 'utf8'), /^m27 m27-run-\d+\n$/);
+  assert.equal(fs.readFileSync(path.join(out, 'a.png'), 'utf8'), 'PNG');
+  assert.equal(fs.readFileSync(path.join(out, 'end.png'), 'utf8'), 'PNG');
+  assert.deepEqual(f.vms(), ['m27']);
+  assert.equal(lockState(f.env), 'free');
+});
+
+test('前の回が残した複製を消してから流す', { skip }, async (t) => {
+  const f = fixture(t);
+  fs.mkdirSync(path.join(f.root, 'vms', 'm27-run-1'));
+  fs.mkdirSync(path.join(f.root, 'vms', 'other-run-1'));
+  fs.mkdirSync(path.join(f.root, 'vms', 'm27-run-book'));
+  const result = await start(f.env, ['run', 'm27', '--out', path.join(f.root, 'out'), '--', 'true']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(f.vms(), ['m27', 'm27-run-book', 'other-run-1']);
+});
+
+test('空きメモリが下限に戻らなければ 3 で終わり、複製と鍵を残さない', { skip }, async (t) => {
+  const f = fixture(t);
+  const result = await start({ ...f.env, VM_CHECKS_MIN_FREE_MB: '99999999' }, ['run', 'm27', '--wait', '0', '--out', path.join(f.root, 'out'), '--', 'true']);
+  assert.equal(result.code, 3, result.stderr);
+  assert.match(result.stderr, /空きメモリ/);
+  assert.deepEqual(f.vms(), ['m27']);
+  assert.equal(lockState(f.env), 'free');
+});
+
+test('撮影の VM が無ければ --staging は断る。stage で作ると使える', { skip }, async (t) => {
+  const f = fixture(t), out = path.join(f.root, 'out');
+  let result = await start(f.env, ['run', 'm27', '--staging', '--out', out, '--', 'true']);
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /vm\.sh stage m27/);
+  result = await start(f.env, ['stage', 'm27']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(f.vms(), ['m27', 'm27-staging']);
+  const calls = fs.readFileSync(path.join(f.root, 'calls'), 'utf8');
+  assert.match(calls, /^set m27-staging-part --display 2880x1800px@144 --no-display-refit$/m);
+  result = await start(f.env, ['run', 'm27', '--staging', '--out', out, '--', 'true']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(fs.readFileSync(path.join(f.root, 'calls'), 'utf8'), /^clone m27-staging m27-run-\d+$/m);
+  assert.equal(lockState(f.env), 'free');
+});
+
+test('ホストのコマンドを止めると、VM を止めて複製を消す', { skip }, async (t) => {
+  const f = fixture(t);
+  const child = spawn(script, ['run', 'm27', '--out', path.join(f.root, 'out'), '--', 'sleep', '30'], { env: f.env, stdio: 'ignore' });
+  const running = path.join(f.root, 'vms');
+  const end = Date.now() + 10000;
+  while (!fs.readdirSync(running).some((n) => n.startsWith('m27-run-') && fs.existsSync(path.join(running, n, 'running')))) {
+    if (Date.now() > end) throw new Error('起動しませんでした');
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  const code = await new Promise((resolve) => { child.on('close', resolve); child.kill('SIGTERM'); });
+  assert.equal(code, 143);
+  assert.deepEqual(f.vms(), ['m27']);
+  assert.equal(lockState(f.env), 'free');
+});
+
+test('create が途中で終わると、作りかけの VM を消す', { skip }, async (t) => {
+  const f = fixture(t);
+  const result = await start({ ...f.env, VM_CHECKS_MIN_FREE_MB: '99999999' }, ['create', 'm26', '--image', 'example/image:1', '--wait', '0']);
+  assert.equal(result.code, 3, result.stderr);
+  assert.deepEqual(f.vms(), ['m27']);
+  assert.equal(lockState(f.env), 'free');
+});
+
+test('stage をやり直すと、前の撮影の VM を新しいものに替える', { skip }, async (t) => {
+  const f = fixture(t);
+  fs.mkdirSync(path.join(f.root, 'vms', 'm27-staging'));
+  fs.writeFileSync(path.join(f.root, 'vms', 'm27-staging', 'old'), '');
+  const result = await start(f.env, ['stage', 'm27']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(f.vms(), ['m27', 'm27-staging']);
+  assert.equal(fs.existsSync(path.join(f.root, 'vms', 'm27-staging', 'old')), false);
+});
+
+test('無いフォルダへの画面写真は断る', { skip }, async (t) => {
+  const f = fixture(t), out = path.join(f.root, 'out');
+  const result = await start(f.env, ['run', 'm27', '--out', out, '--', 'sh', '-c', '"$VM_SH" screenshot "$VM_NAME" "$VM_OUT_DIR/none/a.png"']);
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /フォルダがありません/);
+});
+
+test('流し手が複製と撮影の VM に使う名前は断る', { skip }, async (t) => {
+  const f = fixture(t);
+  for (const name of ['m27-run-5', 'm27-staging', 'm27-staging-old']) {
+    const result = await start(f.env, ['create', name, '--image', 'example/image:1']);
+    assert.equal(result.code, 2, result.stderr);
+  }
+  assert.deepEqual(f.vms(), ['m27']);
+});

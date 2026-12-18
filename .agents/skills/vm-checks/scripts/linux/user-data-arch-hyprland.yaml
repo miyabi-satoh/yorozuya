@@ -1,0 +1,84 @@
+#cloud-config
+# vm-checks の共通の Arch のイメージ (vm.sh create)。Hyprland を uwsm の下で e2e の tty1 の自動ログインから立ち上げ、トレイを受ける
+# waybar と確認の道具 (ydotool・grim・wl-clipboard・Node) だけを入れる。アプリの依存は入れない
+users:
+  - name: e2e
+    uid: 1000
+    groups: [wheel]
+    shell: /bin/bash
+    sudo: 'ALL=(ALL) NOPASSWD:ALL'
+    lock_passwd: false
+    plain_text_passwd: e2e
+    ssh_authorized_keys:
+      - '@SSH_KEY@'
+ssh_pwauth: true
+package_update: true
+package_upgrade: true
+packages:
+  - hyprland
+  - uwsm
+  - xdg-desktop-portal-hyprland
+  - xdg-desktop-portal-gtk
+  - waybar
+  - foot
+  - wl-clipboard
+  - xdg-utils
+  - ydotool
+  - grim
+  - mesa
+  - nodejs
+  - python
+  - python-gobject
+  - noto-fonts-cjk
+write_files:
+  - path: /etc/systemd/system/getty@tty1.service.d/autologin.conf
+    content: |
+      [Service]
+      ExecStart=
+      ExecStart=-/sbin/agetty -o '-p -f -- \\u' --noclear --autologin e2e %I $TERM
+  # ydotool のキーを送る常駐。uinput は root が要る。ソケットはログインした e2e の /run/user/1000 に置くので、ログインを待つ
+  - path: /etc/systemd/system/ydotoold.service
+    content: |
+      [Unit]
+      Description=ydotool daemon for VM checks
+      [Service]
+      ExecStartPre=/bin/sh -c "until [ -d /run/user/1000 ]; do sleep 1; done"
+      ExecStart=/usr/bin/ydotoold --socket-path=/run/user/1000/.ydotool_socket --socket-own=1000:1000
+      Restart=always
+      RestartSec=2
+      [Install]
+      WantedBy=multi-user.target
+  - path: /home/e2e/.bash_profile
+    defer: true
+    owner: e2e:e2e
+    content: |
+      [ -f ~/.bashrc ] && . ~/.bashrc
+      if [ "$(tty)" = /dev/tty1 ] && [ -z "$WAYLAND_DISPLAY" ]; then
+        exec uwsm start -e -D Hyprland hyprland.desktop >~/.hyprland.log 2>&1
+      fi
+  - path: /home/e2e/.config/hypr/hyprland.lua
+    defer: true
+    owner: e2e:e2e
+    content: |
+      hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 1 })
+      -- 更新の案内と寄付の案内の窓を出さない。run はディスクに書かないので、更新した後は毎回出て前面を取る
+      hl.config({ ecosystem = { no_update_news = true, no_donation_nag = true } })
+      hl.on("hyprland.start", function()
+        -- portal と waybar の D-Bus の起動に、この画面の環境を渡す
+        hl.exec_cmd("dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP HYPRLAND_INSTANCE_SIGNATURE")
+        hl.exec_cmd("waybar")
+      end)
+# 1つのスクリプトにして、どれか1つでも失敗したら止める。最後まで通ったら VM_CHECKS_READY を出し、vm.sh はそれで出来上がりを見る
+runcmd:
+  - - bash
+    - -euxc
+    - |
+      chown -R e2e:e2e /home/e2e/.config
+      systemctl enable ydotoold.service
+      # プロジェクトの準備 (vm.sh create --setup) を root で流す
+      if [ @SETUP@ = 1 ]; then curl -fsS --retry 5 -o /root/vm-setup.sh http://10.0.2.2:@HTTP_PORT@/setup.sh; bash -eux /root/vm-setup.sh; fi
+      chown -R e2e:e2e /home/e2e
+      echo VM_CHECKS_READY
+power_state:
+  mode: poweroff
+  condition: true

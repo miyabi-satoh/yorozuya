@@ -1,0 +1,76 @@
+#cloud-config
+# vm-checks の共通の Ubuntu のイメージ (vm.sh create)。GNOME の素の構成 (ubuntu-desktop-minimal) に e2e で自動ログインし、
+# 確認の道具 (ydotool・wl-clipboard・AT-SPI・Node) だけを入れる。アプリの依存は入れない (配る形の依存の漏れを隠さないため)
+users:
+  - name: e2e
+    uid: 1000
+    groups: [sudo, adm]
+    shell: /bin/bash
+    sudo: 'ALL=(ALL) NOPASSWD:ALL'
+    lock_passwd: false
+    plain_text_passwd: e2e
+    ssh_authorized_keys:
+      - '@SSH_KEY@'
+ssh_pwauth: true
+write_files:
+  # ydotool のキーを送る常駐。uinput は root が要る。ソケットはログインした e2e の /run/user/1000 に置くので、ログインを待つ
+  - path: /etc/systemd/system/ydotoold.service
+    content: |
+      [Unit]
+      Description=ydotool daemon for VM checks
+      [Service]
+      ExecStartPre=/bin/sh -c "until [ -d /run/user/1000 ]; do sleep 1; done"
+      ExecStart=/usr/bin/ydotoold --socket-path=/run/user/1000/.ydotool_socket --socket-own=1000:1000
+      Restart=always
+      RestartSec=2
+      [Install]
+      WantedBy=multi-user.target
+# 1つのスクリプトにして、どれか1つでも失敗したら止める。最後まで通ったら VM_CHECKS_READY を出し、vm.sh はそれで出来上がりを見る
+runcmd:
+  - - bash
+    - -euxc
+    - |
+      export DEBIAN_FRONTEND=noninteractive
+      apt_get() { apt-get -o Acquire::Retries=5 -y "$@"; }
+      apt_get update
+      apt_get install wl-clipboard python3-gi gir1.2-atspi-2.0 cmake build-essential
+      # ydotool は 24.04 の版 (0.1.8) が古く書き方も違うので、1.0.4 をソースから組む (マニュアルは組まない)
+      curl -fsSL --retry 5 https://github.com/ReimuNotMoe/ydotool/archive/refs/tags/v1.0.4.tar.gz | tar -xz -C /tmp
+      # 26.04 の cmake (4 系) は、ydotool の古い cmake_minimum_required を断るので、その下限で読ませる
+      cmake -S /tmp/ydotool-1.0.4 -B /tmp/ydotool-1.0.4/build -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+      make -C /tmp/ydotool-1.0.4/build -j4 ydotool ydotoold
+      install -m755 /tmp/ydotool-1.0.4/build/ydotool /tmp/ydotool-1.0.4/build/ydotoold /usr/bin/
+      apt-get purge --autoremove -y cmake build-essential
+      systemctl enable ydotoold.service
+      # 回の途中で裏の apt が dpkg の鍵を持つと、確認が .deb を入れられないので、自動の更新を止める (更新は vm.sh update でする)
+      systemctl disable apt-daily.timer apt-daily-upgrade.timer
+      apt_get purge unattended-upgrades
+      # Node は 24.04 の版 (18) が古いので、公式の配布物の LTS を置く
+      V=$(curl -fsS --retry 5 https://nodejs.org/dist/index.json | python3 -c 'import json,sys; print([r["version"] for r in json.load(sys.stdin) if r["lts"]][0])')
+      curl -fsS --retry 5 "https://nodejs.org/dist/$V/node-$V-linux-x64.tar.xz" | tar -xJ -C /opt
+      ln -sf "/opt/node-$V-linux-x64/bin/node" /usr/local/bin/node
+      # プロジェクトの準備 (vm.sh create --setup) を root で流す。デスクトップを入れる前に置くのは、その間は外につながらないため
+      if [ @SETUP@ = 1 ]; then curl -fsS --retry 5 -o /root/vm-setup.sh http://10.0.2.2:@HTTP_PORT@/setup.sh; bash -eux /root/vm-setup.sh; fi
+      # デスクトップは最後に入れる。入れるとネットワークの管理が NetworkManager に移り、その間は外につながらないため
+      apt_get install ubuntu-desktop-minimal
+      printf '[daemon]\nAutomaticLoginEnable=true\nAutomaticLogin=e2e\n' > /etc/gdm3/custom.conf
+      systemctl set-default graphical.target
+      # GNOME の初回の案内 (Initial Setup) を出さない。確かめの窓の後ろに大きな窓が残り、前面を乱すため。
+      # 24.04 は自動で起動する .desktop と done のファイル (下) で止まる。26.04 は systemd のユーザーのサービスから立ち上げ、
+      # done のファイルがあると、版ごとの案内 (upgrade-login の「Welcome to Ubuntu 26.04」) を代わりに出す。
+      # 版で名前が増えても止まるよう、入っている gnome-initial-setup のユーザーのサービスをすべて止める
+      rm -f /etc/xdg/autostart/gnome-initial-setup-first-login.desktop
+      units=$(cd /usr/lib/systemd/user && ls gnome-initial-setup*.service 2>/dev/null || true)
+      if [ -n "$units" ]; then systemctl --global mask $units; fi
+      # 更新の知らせ (Software Updater) も、確かめの途中に出て前面を取るので、自動では立ち上げない
+      rm -f /etc/xdg/autostart/update-notifier.desktop
+      # 新しい版の Ubuntu へのアップグレードの案内も、ログインしたときに前面に出るので出さない
+      sed -i 's/^Prompt=.*/Prompt=never/' /etc/update-manager/release-upgrades
+      install -d /home/e2e/.config
+      echo yes > /home/e2e/.config/gnome-initial-setup-done
+      # write_files が作った途中のフォルダー (.local など) は root のものになるので、ホームの中をまとめて e2e に渡す
+      chown -R e2e:e2e /home/e2e
+      echo VM_CHECKS_READY
+power_state:
+  mode: poweroff
+  condition: true
