@@ -150,6 +150,17 @@ test('stage をやり直すと、前の撮影の VM を新しいものに替え�
   assert.equal(fs.existsSync(path.join(f.root, 'vms', 'm27-staging', 'old')), false);
 });
 
+test('prepare は、選んだ項目だけを VM の中で整える', { skip }, async (t) => {
+  const f = fixture(t), out = path.join(f.root, 'out');
+  let result = await start(f.env, ['run', 'm27', '--out', out, '--', 'sh', '-c', '"$VM_SH" prepare "$VM_NAME" --japanese --no-notifications']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(fs.readFileSync(path.join(f.root, 'calls'), 'utf8'), /^exec -i m27-run-\d+ bash -s -- japanese no-notifications$/m);
+  for (const args of ['', '--unknown']) {
+    result = await start(f.env, ['run', 'm27', '--out', out, '--', 'sh', '-c', `"$VM_SH" prepare "$VM_NAME" ${args}`]);
+    assert.equal(result.code, 2, result.stderr);
+  }
+});
+
 test('無いフォルダへの画面写真は断る', { skip }, async (t) => {
   const f = fixture(t), out = path.join(f.root, 'out');
   const result = await start(f.env, ['run', 'm27', '--out', out, '--', 'sh', '-c', '"$VM_SH" screenshot "$VM_NAME" "$VM_OUT_DIR/none/a.png"']);

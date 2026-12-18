@@ -44,6 +44,7 @@ description: |-
    - Linux は `scripts/linux/vm.sh run <VM> --out <記録の保存先> -- <ホストのコマンド>` で実行する。ホストのコマンドは、渡された `VM_SSH_PORT` などで ssh・scp し、途中の画面は `"$VM_SH" screenshot "$VM_NAME" <ファイル>` で撮る。使い方は `README.md`。
    - Windows は `scripts/windows/vm.ps1 run <VM> -GuestScript <ps1> [-Interactive] ...` で実行する。使い方は `README.md`。
    - macOS は `scripts/macos/vm.sh run <VM> --out <記録の保存先> -- <ホストのコマンド>` で実行する。ホストのコマンドは、`"$VM_SH" put`・`exec` でアプリを入れて動かし、`"$VM_SH" screenshot` で撮る。使い方は `README.md`。
+   - ホストで流していた確認を VM に移すときは、先に1〜2ファイルだけを流し、きれいな状態の VM との差（言語・入力ソース・通知・まだ無い記録）をなくしてから、全部を流す。準備の段で止まると、全部の項目が取り消しになり、1回分が無駄になるため。macOS で当たる差と直し方は `README.md`「macOS の確認を移すときに当たること」。
    - hc・Herdr の端末では、`heavy-task` の `run-in-tab.mjs` で流す。鍵の空きを待つのも流し手の中なので、セッションは待ち合わせず、タブの終わりを待つ。`--expect` には、鍵の待ちと確認の時間を足した分を書く。
    - プロジェクトのレシピ（`just linux-check-vm` など）は、そのリポジトリの `.claude/heavy-commands.json` の `heavy` に入れる（hook が別のタブへ回し、始める瞬間の CPU の鍵も取る）。
 4. 鍵を見る。`node <この skill>/scripts/vm-lock.cjs status` で、枠ごとの持ち主（何を・どのフォルダから・いつまで）が出る。持ち主が落ちた鍵と見込みを過ぎた鍵は、次に鍵を取る流し手が、その VM を止めてから外す（`reap` で今すぐ外してもよい）。

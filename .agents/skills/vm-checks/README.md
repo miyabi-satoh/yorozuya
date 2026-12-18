@@ -83,6 +83,7 @@ vm.sh create macos-27 --image ghcr.io/cirruslabs/macos-golden-gate-vanilla:27.3 
 vm.sh setup macos-27            # VM の窓を出し、ユーザーが中で許可を与えるのを待つ（呼ぶ側が input-takeover の鍵を取る）
 vm.sh stage macos-27            # 撮影の見た目を当てた別の VM（macos-27-staging）を作成する
 vm.sh run macos-27 [--staging] --out <記録の保存先> -- <ホストのコマンド>   # 使い捨ての複製を起動して実行する
+"$VM_SH" prepare "$VM_NAME" [--japanese] [--no-notifications] [--node]  # 確認の前に VM の中を整える
 "$VM_SH" exec "$VM_NAME" [-i] <コマンド>                # VM の中で実行する（-i は標準入力を渡す）
 "$VM_SH" put "$VM_NAME" <ホストのファイル> <VM のファイル>  # ファイルを送る（get は逆向き）
 "$VM_SH" screenshot "$VM_NAME" <file.png> [--window <アプリ・窓の題>]
@@ -93,13 +94,34 @@ vm.sh status
 - VM は Tart の置き場所（`~/.tart/vms`）に、名前のまま置く。`run` の複製は `<VM>-run-<pid>` で、終わったら消す。落ちた回の複製は、次に鍵を取った回が消す。ディスクは APFS の複製で、書いた分だけ増える
 - `create` は、画像を複製し、メモリ 4GB・CPU 4（`VM_CHECKS_MEM_MB`・`VM_CHECKS_CPUS`）にして起動し、パスワードの ssh（アカウントは画像の `admin`）で、ゲストエージェント（Cirrus Labs の Developer ID で署名した [tart-guest-agent](https://github.com/openai/tart-guest-agent)。ハッシュを確認する）を LaunchAgent として入れる。vanilla の画像が切っている Gatekeeper を入れ直し、更新の自動の確認を止め、ログインのたびに窓を開き直さないようにする（画像を作ったときの Terminal の窓が開き直して写るため）。ssh はこのときだけで、後は `tart exec` を使う
   - ssh は VM の私的な IP（192.168.64.x）へつなぐので、macOS のローカルネットワークの許可が要る。許可は、コマンドを起動したアプリ（Terminal.app から起動したコマンドは要らない。ほかの端末のアプリでは、そのアプリ）に付く。許可が無いと `No route to host` で断られる
-- `setup` は、画面と入力を使う許可（画面収録・アクセシビリティ（macOS 27.3 からは「システムとアプリの保護の上書き」）・System Events のオートメーション）を、ゲストエージェントに与える。macOS は SIP の下でこれらの許可を画面の操作でしか与えられないので、VM の窓を出し、ユーザーが VM の中の「システム設定」で `/usr/local/bin/tart-guest-agent` を追加するのを待つ。そろったら、出ている通知と画面収録の再確認を消して VM を止め、窓を出さずに起動し直して、許可が残ったかを確認する。許可がそろっていれば窓を出さずに完了する。VM ごとに1回でよい（`run` の複製と撮影の VM に引き継がれる）
+- `setup` は、画面と入力を使う許可（画面収録・アクセシビリティ（macOS 27.3 からは「システムとアプリの保護の上書き」）・System Events のオートメーション）と、アプリのデータを読み書きする許可（フルディスクアクセス）を、ゲストエージェントに与える。macOS は SIP の下でこれらの許可を画面の操作でしか与えられないので、VM の窓を出し、ユーザーが VM の中の「システム設定」で `/usr/local/bin/tart-guest-agent` を追加するのを待つ。そろったら、出ている通知と画面収録の再確認を消して VM を止め、窓を出さずに起動し直して、許可が残ったかを確認する。許可がそろっていれば窓を出さずに完了する。VM ごとに1回でよい（`run` の複製と撮影の VM に引き継がれる）
 - `run` は、ゲストエージェントが答える（ログインしたデスクトップが上がった）まで待ってから、ホストのコマンドに `VM_NAME`・`VM_TART_NAME`（複製の名前）・`VM_OUT_DIR`・`VM_SH` を渡して実行する。終了コードはそのコマンドのもの。終わった時の画面 `end.png` を `VM_OUT_DIR` に置く
 - `run` は、ホストのコマンドの前に1度撮り、画面収録の再確認（macOS 15.1 から、`screencapture` のような古い撮り方に定期的に出る。フォーカスも取る）が出れば VM の中で「許可」を押す。replayd の記録に遠い先の日付を書いて止める方法は、macOS 27 ではファイルに書けず使えない。撮影の回では、ゲストエージェントを知らせる通知と、26 の画像がログインのたびに開く Terminal・システム設定も閉じる（`scripts/macos/desktop.js`）
+- フルディスクアクセスは、「プライバシーとセキュリティ」の「フルディスクアクセス」で与える。26 では `tart-guest-agent` が一覧に出ていて、スイッチを入れてパスワード（`admin`）を打つ。27 では「+」→ Command+Shift+G で `/usr/local/bin/tart-guest-agent` → 「追加」→ システムの保護を飛ばすボタン（英語では「Bypass System Protections」）→ 内訳をすべて確認 →「オンにする」→ パスワード。無いと、サンドボックスのアプリのコンテナ（`~/Library/Containers/<識別子>`）の読み書きが `Operation not permitted`（EPERM）になる。27 ではダイアログも出ず、「Data Access Blocked」の通知だけが出る
+- `prepare` は、`run` の中で、その回の複製だけを整える（`scripts/macos/prepare-macos.sh`）
+  - `--japanese`: きれいな状態の VM は英語で、日本語入力も無い。言語と地域を日本にし、日本語入力を有効にする（選ぶのは英字の配列のまま）。後から開くアプリに効き、ログインし直さなくてよい
+  - `--no-notifications`: 右上に出る通知（ログイン項目の追加・OS のヒントなど）は、重なった所へのクリックを受けてしまう。通知センターを止めて、出ないようにする。アプリの出す通知を確かめる回では使わない
+  - `--node`: ホストの `node` を VM の `~/bin/node` に置く。1つの実行ファイルで動く配布物（公式のもの）だけが使える
 - `put`・`get` は、16MB ずつ区切って運ぶ。`tart exec` の標準入出力は、一度に約 40MB を流すと `Transport became inactive` で切れる（20MB は通った）
 - 起動の前に、ホストの空きメモリ（`memory_pressure` の free percentage × 総メモリ）が下限に戻るまで、`--wait` の分まで待つ。下限は `~/.claude/vm-checks.json` の `{ "tart": { "minFreeMB": <MB> } }` に書く（`VM_CHECKS_MIN_FREE_MB` で上書き。なければ待たない）。メモリ 8GB の Mac mini では、VM を起動すると空きが約 2.4GB 減ったので、ほかに残したい空き（2GB）を加えて 4500 にしている
 - `stage` は、きれいな状態の VM を複製し、画面を 2880×1800（144ppi。`--display` で変更可能）にし、VM の中で 2倍のモードを選び、言語・地域・時刻を日本にし、日本語入力を追加し（選ぶのは英字の配列のまま）、外観をライトにし、デスクトップのアイコンとウィジェットを消し、Dock を Finder・実行中のアプリ・ゴミ箱だけにする（`scripts/macos/stage-macos.sh`）。起動し直して、画面の画素と論理の大きさ・言語・外観を確認してから `<VM>-staging` に置き換える。前に選んだ画面のモードを覚えている VM（26 の画像）は、2倍のモードを一覧に出さないので、覚えた設定を消してから起動し直して選ぶ
 - 失敗や中断でも、VM を止め、複製を消して鍵を外す
+
+### macOS の確認を移すときに当たること
+
+ホストで流していた確認を VM に移したときに、実際に落ちた所と直し方。
+
+| 起きること | 直し方 |
+| --- | --- |
+| `defaults read` の「無い」の判定が外れる。まっさらな VM にはドメインごと無く、27 では文も `Domain '…' not found.`・`Could not find key …` に変わった | 文でなく終了コード（1）で見る |
+| フルディスクアクセスの有無を、利用者ごとの `TCC.db` を開けるかで見ると、ファイルが無くて落ちる | システムの `/Library/Application Support/com.apple.TCC/TCC.db` で見る |
+| システム設定・Dock の文が英語で、読めない | `prepare --japanese`。それでも 26 と 27 で説明の文が違う所があるので、両方の文を受ける |
+| Finder で選ばれているファイルが読めない（既定がアイコン表示） | `defaults write com.apple.finder FXPreferredViewStyle Nlsv` の後に `killall Finder` |
+| クリックが右上の通知に当たり、システム設定やヒントが開く | `prepare --no-notifications`。相手の窓を下へずらすだけでは、通知が2枚重なると当たる |
+| クリックが自分のアプリの窓に落ちる（画面が 1024×768 で、中央に出る窓がほかの窓に重なる） | 相手の窓を画面の端に寄せ、自分の窓が届かない所を押す |
+| システム設定の一覧が、出そろう前に読まれる | 続けて同じ内容に読めるまで待つ |
+| ビルドの新しさの確かめなど、git やソースの木が要る処理が VM で動かない | VM を起動する前に、ホストで済ませる（VM とビルドを同時に動かさないためにも） |
+| 同じ VM で続けて試すと、前の回が残した窓（システム設定など）で次の回が落ちる | 残った窓を閉じてから流すか、新しい `run` で流す |
 
 ### Windows の流し手
 
@@ -150,6 +172,7 @@ vm.ps1 status
 | `scripts/vm-lock.test.cjs` | そのテスト（`node --test scripts/vm-lock.test.cjs`） |
 | `scripts/macos/vm.sh` | macOS の流し手（Tart） |
 | `scripts/macos/stage-macos.sh` | 撮影の見た目を VM の中で当てる・確認する（`vm.sh stage` が呼ぶ） |
+| `scripts/macos/prepare-macos.sh` | 確認の前に、使い捨ての複製を整える（`vm.sh prepare` が呼ぶ） |
 | `scripts/macos/desktop.js` | VM の中で、画面収録の再確認の「許可」を押す・通知を閉じる（アクセシビリティ。`vm.sh` が `tart exec` で流す） |
 | `scripts/macos/vm.test.cjs` | tart を偽物に置き換えた流し手のテスト。鍵・複製の作成と後片付け・空きメモリの待ち・撮影の VM の扱いを見る（`node --test scripts/macos/vm.test.cjs`） |
 | `scripts/linux/vm.sh` | Linux の流し手（qemu） |
