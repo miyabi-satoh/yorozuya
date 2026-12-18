@@ -276,6 +276,7 @@ record() {
 }
 # 画面と入力を使う許可が、ゲストエージェントから動くコマンドにあるか。無い許可の名前を出して 1 で返す
 check_permissions() {
+  local rc=0
   guest osascript -l JavaScript -e '
 ObjC.import("ApplicationServices"); ObjC.import("CoreGraphics");
 // FIX: CGPreflightScreenCaptureAccess は JXA の橋渡しに無いので、関数を結び付ける
@@ -287,10 +288,11 @@ function run() {
   try { Application("System Events").processes.length; } catch (e) { missing.push("オートメーション (System Events)"); }
   if (missing.length) throw new Error("許可がありません: " + missing.join("・"));
   return "ok";
-}' >/dev/null || return 1
+}' >/dev/null || rc=1
   # フルディスクアクセス: 無いと、サンドボックスのアプリのコンテナの読み書きが EPERM になる (27 ではダイアログも出ない)。
   # システムの TCC.db で見る (利用者ごとの TCC.db は、作ったばかりの VM には無い)
-  guest head -c 1 '/Library/Application Support/com.apple.TCC/TCC.db' >/dev/null 2>&1 || { echo '許可がありません: フルディスクアクセス' >&2; return 1; }
+  guest head -c 1 '/Library/Application Support/com.apple.TCC/TCC.db' >/dev/null 2>&1 || { echo '許可がありません: フルディスクアクセス' >&2; rc=1; }
+  return "$rc"
 }
 # 画像を作ったときの Terminal と setup のシステム設定を閉じ、ログインのたびに窓を開き直さないようにする (開き直した窓が、
 # 確認の画面と撮った絵に写るため)。中から止める (shutdown) とログアウトを通らないので、前のログアウトで覚えた一覧も消す
