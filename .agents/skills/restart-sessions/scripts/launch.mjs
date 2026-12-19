@@ -10,8 +10,8 @@
 //    hc run は cwd が無いと「cannot start "claude"」と program が無いような文で落ち、読み違えるため（2026-12-09 に実際に起きた）。
 // 1. 同じリポジトリ（worktree も含む）で動いている claude のセッションを、全マシン分並べる。あれば起動せずに SKIP する。
 //    渡す・新しく起動する・todo にするは、呼び出し元のセッションが決める（判断はセッションが持つ）。起動すると決めたら --alongside で流し直す。
-// 1a. 依頼（program の最後の引数）の末尾に、起動先のマシンの形で exit-self.md などの絶対パスを足す（lib/prompts.mjs の appendExitGuide）。子が終わり方を探さずに読めるようにするため。
-//    起動先のホームを引けなければ足さない。
+// 1a. 依頼（program の最後の引数）の末尾に、どの依頼にも共通の決まり（途中経過を送らない・問いはそのペインで聞く・終わり方）を足す（lib/prompts.mjs の appendChildGuide）。
+//    終わり方は、起動先のマシンの形で exit-self.md などの絶対パスを書く。起動先のホームを引けなければ、終わり方だけを足さない。
 // 2. 起動は `hc run --bg --no-parent`。--no-parent は、呼び出し元の program が終わっても道連れにしないため（親が先に終わることもある）。
 //    hc は core が起動し直しても program を流し直さないので、同じ会話の claude が2つ動くことは無い。
 //    端末には作業の題を task のラベルで付ける（hc の画面で見分けるため。ラベルは hc rm で消えるので、記録には使わない）。
@@ -27,7 +27,7 @@ import os from 'node:os';
 import { basename } from 'node:path';
 
 import { reporter } from './lib/cli.mjs';
-import { appendExitGuide } from './lib/prompts.mjs';
+import { appendChildGuide } from './lib/prompts.mjs';
 import { liveClaudeTerminals, machineMap, selfWho, splitAddress } from './lib/fleet.mjs';
 import { loadConfig } from './lib/config.mjs';
 import { CLAUDE_NAME, cwdForMachine, execStdout, folderExists, hc, hcError, hcErrorKind, machineHome, NAME_PATTERN, sessionOf, shellArgv, sleep, slugName, terminalInfo, waitForStart } from './lib/hc.mjs';
@@ -91,7 +91,7 @@ if (picked) {
   if (!fs.statSync(opts.cwd, { throwIfNoEntry: false })?.isDirectory()) skip(`${opts.cwd} というフォルダーが無い。このマシンにある作業フォルダーを --cwd に渡す。何も変えていない`);
   targetHomeDir = os.homedir();
 }
-program = appendExitGuide(program, targetHomeDir);
+program = appendChildGuide(program, targetHomeDir);
 
 const fleet = liveClaudeTerminals(map);
 if (!fleet) skip(`hc の端末の一覧を読めない（${hcError()}）`);
