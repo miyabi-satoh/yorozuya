@@ -4,5 +4,6 @@
     "host": "my-mac",
     "db": "~/.claude/session-registry.sqlite"
   },
-  "placement": "~/path/to/machines.md"
+  "placement": "~/path/to/machines.md",
+  "paceNote": true
 }
