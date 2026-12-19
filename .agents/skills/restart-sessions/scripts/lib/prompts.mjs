@@ -38,25 +38,30 @@ export const SKILL_DIR = dirname(GUIDE).replaceAll('\\', '/');
 // 進め方の文に書いた `<skill-dir>` を、このスキルの置き場の絶対パスにする。
 const withSkillDir = (text) => text.replaceAll('<skill-dir>', SKILL_DIR);
 
-// launch.mjs が起動する子への依頼の末尾に、終わり方の置き場を起動先のマシンの絶対パスで足す。home は起動先のホーム。
-// 依頼文は「exit-self.md のとおり終わる」と書くが、skill のフォルダーは symlink で、`find` は辿らず、置き場を推すと外れる。
-// 子が探さずに読めるようにする（2026-12-15 に Windows で2つのセッションが見つけられず、1つは親へ返さなかった）。
+// どの子への依頼にも足す、終わり方のほかの決まり。
+const CHILD_RULES = '途中経過は送らない。問いはこのペインで聞き、答えを待つ。';
+
+// launch.mjs が起動する子への依頼の末尾に、どの依頼にも共通の決まり（途中経過を送らない・問いはそのペインで聞く・終わり方）を足す。
+// 呼び出し元が依頼のたびに書かずに済むようにするため。
+// 終わり方の置き場は、起動先のマシンの絶対パスで書く。home は起動先のホームで、引けなければ終わり方だけを足さない。
+// skill のフォルダーは symlink で、`find` は辿らず、置き場を推すと外れるので、子が探さずに読めるようにする（2026-12-15 に Windows で2つのセッションが見つけられず、1つは親へ返さなかった）。
 // 区切りは上と同じ理由で `/` にそろえる。1行の依頼を複数行にしないよう、空白でつなぐ（複数行は貼り付けとして囲まれる。上の注）。
-export function withExitGuide(request, { home } = {}) {
-  if (!home) return request;
+export function withChildGuide(request, { home } = {}) {
+  const guided = `${request.trimEnd()} ${CHILD_RULES}`;
+  if (!home) return guided;
   const dir = `${String(home).replaceAll('\\', '/').replace(/\/+$/, '')}/.claude/skills/restart-sessions`;
-  return `${request.trimEnd()} 終わるときは "${dir}/exit-self.md" に従う。親の宛名は「node "${dir}/scripts/sessions.mjs" parent」で引き、終わるのは「node "${dir}/scripts/exit-self.mjs" <要約>」。`;
+  return `${guided}終わるときは "${dir}/exit-self.md" に従う。親の宛名は「node "${dir}/scripts/sessions.mjs" parent」で引き、終わるのは「node "${dir}/scripts/exit-self.mjs" <要約>」。`;
 }
 
-// launch.mjs の `-- claude [引数] "<依頼>"` の依頼に withExitGuide を当てた、新しい引数の並びを返す。
+// launch.mjs の `-- claude [引数] "<依頼>"` の依頼に withChildGuide を当てた、新しい引数の並びを返す。
 // ADR: 依頼と見るのは、最後の引数が - で始まらず、1つ前も - で始まらず、空白か ASCII 以外の文字を含む（文の形の）ときだけ。
 // claude のオプションの表を持たずに、オプションの値（`--model opus`・`--resume <ID>`・`--append-system-prompt "<文>"`・`--allowedTools Bash Edit`）を
 // 依頼と取り違えないため。見分けられない依頼（値を取らないオプションの直後・1語の英字）には足さず、足しそこねる側に倒す。
-export function appendExitGuide(program, home) {
+export function appendChildGuide(program, home) {
   const last = program.length - 1;
   if (last < 1 || program[last].startsWith('-') || program[last - 1].startsWith('-')) return program;
   if (!/[\s\u0080-\uffff]/.test(program[last])) return program;
-  return [...program.slice(0, last), withExitGuide(program[last], { home })];
+  return [...program.slice(0, last), withChildGuide(program[last], { home })];
 }
 
 const HOW_TO_PROCEED = '資料の先頭の「再起動した先の進め方」に従って引き継ぐこと。';

@@ -14,8 +14,8 @@ import {
   selfRestartSteps,
   SKILL_DIR,
   WITH_GUIDE_SUFFIX,
-  withExitGuide,
-  appendExitGuide,
+  withChildGuide,
+  appendChildGuide,
 } from './prompts.mjs';
 
 const exitSelf = `${SKILL_DIR}/exit-self.md`;
@@ -92,25 +92,26 @@ test('新セッションへの依頼は、つないだファイルを指す1行'
   assert.equal(selfRestartRequest('/tmp/a-with-guide.md'), '@/tmp/a-with-guide.md このセッション自身の再起動です。資料の先頭の「自己再起動の手順」に従うこと。');
 });
 
-test('子への依頼の末尾に、起動先のホームの形で終わり方の置き場を足す。区切りは / にそろえ、1行のままにする', () => {
-  const win = withExitGuide('作業して。', { home: 'C:\\Users\\me' });
-  assert.ok(win.startsWith('作業して。 '));
+test('子への依頼の末尾に、共通の決まりと、起動先のホームの形で終わり方の置き場を足す。区切りは / にそろえ、1行のままにする', () => {
+  const win = withChildGuide('作業して。', { home: 'C:\\Users\\me' });
+  assert.ok(win.startsWith('作業して。 途中経過は送らない。問いはこのペインで聞き、答えを待つ。'));
   assert.ok(!win.includes('\n'));
   assert.ok(!win.includes('\\'));
   assert.ok(win.includes('"C:/Users/me/.claude/skills/restart-sessions/exit-self.md"'));
   assert.ok(win.includes('node "C:/Users/me/.claude/skills/restart-sessions/scripts/sessions.mjs" parent'));
   assert.ok(win.includes('node "C:/Users/me/.claude/skills/restart-sessions/scripts/exit-self.mjs" <要約>'));
-  const posix = withExitGuide('作業して。\n', { home: '/home/me/' });
-  assert.ok(posix.startsWith('作業して。 終わるときは "/home/me/.claude/skills/restart-sessions/exit-self.md"'));
+  const posix = withChildGuide('作業して。\n', { home: '/home/me/' });
+  assert.ok(posix.startsWith('作業して。 途中経過は送らない。問いはこのペインで聞き、答えを待つ。終わるときは "/home/me/.claude/skills/restart-sessions/exit-self.md"'));
 });
 
-test('起動先のホームが分からなければ、依頼をそのまま返す', () => {
-  assert.equal(withExitGuide('作業して。', { home: null }), '作業して。');
-  assert.equal(withExitGuide('作業して。'), '作業して。');
+test('起動先のホームが分からなければ、終わり方の置き場だけを足さない', () => {
+  const rules = '作業して。 途中経過は送らない。問いはこのペインで聞き、答えを待つ。';
+  assert.equal(withChildGuide('作業して。', { home: null }), rules);
+  assert.equal(withChildGuide('作業して。'), rules);
 });
 
 test('依頼の引数だけに足し、オプションの値や依頼の無い起動は変えない', () => {
-  const guided = (p) => appendExitGuide(p, '/home/me').at(-1).includes('exit-self.md');
+  const guided = (p) => appendChildGuide(p, '/home/me').at(-1).includes('exit-self.md');
   assert.ok(guided(['claude', '作業して。']));
   assert.ok(guided(['claude', '--model', 'opus', '--effort', 'high', '作業して。']));
   assert.ok(!guided(['claude']));
@@ -123,8 +124,9 @@ test('依頼の引数だけに足し、オプションの値や依頼の無い�
   assert.ok(!guided(['claude', 'fix!']));
   assert.ok(guided(['claude', '--model', 'opus', 'run the checks']));
   assert.ok(!guided(['claude', '--allowedTools', 'Bash', 'Edit']));
-  assert.deepEqual(appendExitGuide(['claude', '作業して。'], null), ['claude', '作業して。']);
+  assert.deepEqual(appendChildGuide(['claude', '作業して。'], null), ['claude', '作業して。 途中経過は送らない。問いはこのペインで聞き、答えを待つ。']);
+  assert.deepEqual(appendChildGuide(['claude', '--resume', 'abc'], null), ['claude', '--resume', 'abc']);
   const program = ['claude', '作業して。'];
-  appendExitGuide(program, '/home/me');
+  appendChildGuide(program, '/home/me');
   assert.deepEqual(program, ['claude', '作業して。']);
 });
