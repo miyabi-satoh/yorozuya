@@ -4,10 +4,11 @@
 // 再起動のたびに入るので、毎回のプロンプトで差し込む hook を各セッションに置かずに済む。
 // 最長で約28秒かかる（使用量 API 10秒・画面の読み取り3秒・画面からの判定3秒・codex の問い合わせ12秒）ので、呼び出し側は事前の確かめより前に呼ぶ（確かめてから /exit までを空けない）。
 // 読み違えても、新セッションが作業をどちらに回すかが変わるだけで、後戻りできない操作には進まない。
-// 取れないとき（使用量 API も画面も読めない・codex が無い）は何も添えない。
+// 取れないとき（使用量 API も画面も読めない・codex が無い）と、config.local.json の paceNote が false のとき（Claude の週次枠を控えずに使う環境）は何も添えない。
 
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { loadConfig } from './config.mjs';
 import { currentPane } from './herdr.mjs';
 import { hcEnv } from './hc.mjs';
 import { isHc } from './mux.mjs';
@@ -56,6 +57,8 @@ function claudePace(pane) {
 
 // 既定は呼び出し元自身のペイン（hc なら端末の address）。
 export function paceNote(pane = isHc() ? process.env.HC_TERMINAL_ID : currentPane()?.pane_id) {
+  if (loadConfig().config.paceNote === false) return '';
+
   const claude = claudePace(pane);
   if (!claude || claude.projected === null || claude.projected <= 100) return '';
 
