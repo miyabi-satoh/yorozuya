@@ -38,13 +38,14 @@ export const SKILL_DIR = dirname(GUIDE).replaceAll('\\', '/');
 // 進め方の文に書いた `<skill-dir>` を、このスキルの置き場の絶対パスにする。
 const withSkillDir = (text) => text.replaceAll('<skill-dir>', SKILL_DIR);
 
+// どの子への依頼にも足す、終わり方のほかの決まり。
+const CHILD_RULES = '途中経過は送らない。問いはこのペインで聞き、答えを待つ。';
+
 // launch.mjs が起動する子への依頼の末尾に、どの依頼にも共通の決まり（途中経過を送らない・問いはそのペインで聞く・終わり方）を足す。
 // 呼び出し元が依頼のたびに書かずに済むようにするため。
 // 終わり方の置き場は、起動先のマシンの絶対パスで書く。home は起動先のホームで、引けなければ終わり方だけを足さない。
 // skill のフォルダーは symlink で、`find` は辿らず、置き場を推すと外れるので、子が探さずに読めるようにする（2026-12-15 に Windows で2つのセッションが見つけられず、1つは親へ返さなかった）。
 // 区切りは上と同じ理由で `/` にそろえる。1行の依頼を複数行にしないよう、空白でつなぐ（複数行は貼り付けとして囲まれる。上の注）。
-const CHILD_RULES = '途中経過は送らない。問いはこのペインで聞き、答えを待つ。';
-
 export function withChildGuide(request, { home } = {}) {
   const guided = `${request.trimEnd()} ${CHILD_RULES}`;
   if (!home) return guided;
