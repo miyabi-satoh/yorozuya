@@ -64,7 +64,7 @@ Playwright は、`playwright install` を実行したプロジェクトの `play
 
 `cargo` は設定ファイル（`.cargo/config.toml`）を、`Cargo.toml` の場所でなく、実行したフォルダーとその親から探す。外から `--manifest-path` で指すと、そのプロジェクトの `target-dir`・`build-dir` が効かずに何も消えないか、実行したフォルダーの設定が効いて別のプロジェクトの出力先を消す。そのため、出力先を調べるのも消すのも、`--manifest-path` を使わず、`Cargo.toml` のあるフォルダー（ワークスペースならルート）に移動して、同じ環境変数のまま実行する。
 
-1. `Cargo.toml` を `find <dir> \( -name .git -o -name node_modules -o -name target \) -prune -o -name Cargo.toml -print` で挙げ（git で追跡していないものと submodule の中も含む）、それぞれのフォルダーで `cargo metadata --no-deps --offline --format-version 1` を実行し、`target_directory` と `build_directory`（中間の成果物の場所。ふつうは `target_directory` と同じ。出ないバージョンの cargo では見なくてよい）を読む。この skill の手順と目録の `target/` は、名前が違っても、この2つを指す。`workspace_root` が同じものは1つにまとめ、そのフォルダーで消す。
+1. `Cargo.toml` を `find <dir> \( -name .git -o -name node_modules -o -name target \) -prune -o -name Cargo.toml -print` で挙げ、それぞれのフォルダーで `cargo metadata --no-deps --offline --format-version 1` を実行し、`target_directory` と `build_directory`（中間の成果物の場所。ふつうは `target_directory` と同じ。出ないバージョンの cargo では見なくてよい）を読む。この skill の手順と目録の `target/` は、名前が違っても、この2つを指す。`workspace_root` が同じものは1つにまとめ、そのフォルダーで消す。
 2. `target_directory` と `build_directory` のそれぞれについて、シンボリックリンクやジャンクションをたどった実体のパスを引き、どちらも次をすべて満たすときだけ消す。`cargo clean` は両方を消し、`--target-dir` を付けても `build-dir` の先は残らないので、片方でも外れたら、そのプロジェクトでは `cargo clean` もフォルダーの削除もしない。
    - そのプロジェクトの作業フォルダー（clone か worktree）の中にある。外にあるものは、ほかのプロジェクトと共有していることがある。
    - 同じリポジトリのほかの作業フォルダー（`git worktree list`）の出力先と重ならない。clone の中に作成した worktree は、親をたどって clone の設定を読み、clone と同じ出力先を使うことがある。
