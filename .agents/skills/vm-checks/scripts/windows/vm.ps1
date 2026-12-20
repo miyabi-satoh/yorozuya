@@ -442,6 +442,19 @@ function Copy-GuestResults($Session, [string]$Out) {
         }
     }
 }
+function Copy-ToGuest($Session, [string]$Path, [string]$Destination, [switch]$Recurse) {
+    # FIX: VM の中で送ったばかりのファイルを別のプロセスが開いていると、Copy-Item は共有違反で失敗する (中身を書く所でも、後で時刻を書く所でも)。短い間隔で送り直す
+    for ($try = 1; ; $try++) {
+        try { Copy-Item -ToSession $Session -LiteralPath $Path -Destination $Destination -Recurse:$Recurse -Force; return }
+        catch {
+            # 文は言語で変わるので HResult (0x80070020 は共有違反) で見分ける。VM の中の例外の HResult は SerializedRemoteException にあり、時刻を書く所の失敗はその内側に入る
+            $remote = $_.Exception.SerializedRemoteException
+            if ($try -ge 5 -or @($_.Exception.HResult, $remote.HResult, $remote.InnerException.HResult) -notcontains -2147024864) { throw }
+            Write-Warning "使用中のため送り直します ($try 回目): $($_.Exception.Message)"
+            Start-Sleep -Seconds 2
+        }
+    }
+}
 function Invoke-GuestRun($Session, [string]$Name, [string]$User, [string]$GuestScript, [string]$AdminScript, [string[]]$Files, [string[]]$GuestArgs, [bool]$Interactive, [datetime]$Deadline, [datetime]$BootDeadline, [bool]$Hidden = $false) {
     $root = 'C:\vm-checks'
     $os = Invoke-Command -Session $Session {
@@ -454,10 +467,10 @@ function Invoke-GuestRun($Session, [string]$Name, [string]$User, [string]$GuestS
     Write-Host "VM: $Name / $os"
     # 省いた -Files・-GuestArgs は @($null) で届くので、空の要素を除く
     $Files = @($Files | Where-Object { $_ }); $GuestArgs = @($GuestArgs | Where-Object { $null -ne $_ })
-    foreach ($file in $Files) { Copy-Item -ToSession $Session -LiteralPath $file -Destination "$root\files" -Recurse -Force }
-    Copy-Item -ToSession $Session -LiteralPath $GuestScript -Destination "$root\scripts\guest.ps1"
-    Copy-Item -ToSession $Session -LiteralPath (Join-Path $PSScriptRoot 'capture.ps1') -Destination "$root\lib\capture.ps1"
-    if ($AdminScript) { Copy-Item -ToSession $Session -LiteralPath $AdminScript -Destination "$root\scripts\admin.ps1" }
+    foreach ($file in $Files) { Copy-ToGuest $Session $file "$root\files" -Recurse }
+    Copy-ToGuest $Session $GuestScript "$root\scripts\guest.ps1"
+    Copy-ToGuest $Session (Join-Path $PSScriptRoot 'capture.ps1') "$root\lib\capture.ps1"
+    if ($AdminScript) { Copy-ToGuest $Session $AdminScript "$root\scripts\admin.ps1" }
     $json = ConvertTo-Json -InputObject @($GuestArgs) -Compress
     # FIX: 引数のモードでは -ArgumentList の中の [bool]$x が型の変換にならないので、先に変数にする
     $hasAdmin = [bool]$AdminScript

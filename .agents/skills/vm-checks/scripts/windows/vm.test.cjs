@@ -166,3 +166,31 @@ test('run -Variant はそのチェックポイントから流し、無ければ 
 test('run は -Staging と -Variant を一緒に受けない', { skip: !available }, async t => {
   const f = fixture(t); const r = await start(f.env, ['run', 't4', '-Staging', '-Variant', 'sac', '-GuestScript', f.guest]).done; assert.equal(r.code, 2);
 });
+test('VM へのコピーは共有違反のときだけ送り直し、直らなければ止める', { skip: !available }, t => {
+  const f = fixture(t), script = path.join(f.root, 'copy.ps1');
+  // vm.ps1 は読み込むとコマンドを実行するので、関数だけを取り出して、Copy-Item と待ちを偽物にする
+  fs.writeFileSync(script, `\ufeff
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$ast = [Management.Automation.Language.Parser]::ParseFile($args[0], [ref]$null, [ref]$null)
+. ([scriptblock]::Create($ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Copy-ToGuest' }, $true).Extent.Text))
+function Start-Sleep { }
+function Copy-Item { param($ToSession, $LiteralPath, $Destination, [switch]$Recurse, [switch]$Force) $script:calls++; if ($script:calls -le $script:failures) { throw $script:failure } }
+function Get-Failure($outer, $inner) {
+    $e = [Exception]::new('x')
+    $e | Add-Member SerializedRemoteException ([pscustomobject]@{ HResult = $outer; InnerException = [pscustomobject]@{ HResult = $inner } })
+    return $e
+}
+$busy = -2147024864
+foreach ($case in @(
+    @('内側', (Get-Failure -2146233087 $busy), 2), @('遠隔', (Get-Failure $busy 0), 2), @('手元', [IO.IOException]::new('x', $busy), 2),
+    @('ほか', (Get-Failure -2146233087 -2147024893), 9), @('直らない', (Get-Failure $busy 0), 9))) {
+    $name, $script:failure, $script:failures = $case; $script:calls = 0; $result = 'ok'
+    try { Copy-ToGuest 'fake' 'a' 'b' 3>$null } catch { $result = 'throw' }
+    "$name $result $($script:calls)"
+}
+`);
+  const r = spawnSync('pwsh', ['-NoProfile', '-File', script, runner], { env: f.env, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.stdout.trim().split(/\r?\n/), ['内側 ok 3', '遠隔 ok 3', '手元 ok 3', 'ほか throw 1', '直らない throw 5']);
+});
