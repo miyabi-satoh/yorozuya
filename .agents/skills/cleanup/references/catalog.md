@@ -54,11 +54,21 @@ Playwright は、`playwright install` を実行したプロジェクトの `play
 
 | もの | 探し方 | 消し方 | 失うもの |
 | --- | --- | --- | --- |
-| Rust `target/` | `find <dir> -type d -name target -prune`（隣に `Cargo.toml` があるもの） | `cargo clean`（`--manifest-path` で場所を指す） | 依存から再作成する、次のビルド時間。release など、最近使ったプロファイルとターゲットも消える（クリーンアップの中では、下の2行と `self-clean.md` の手順を踏んでから最後に使う） |
+| Rust `target/` | `find <dir> -type d -name target -prune`（隣に `Cargo.toml` があるもの）。消してよい出力先かは、下の「Rust の出力先」で確認する | 「Rust の出力先」のとおり、そのフォルダーの中で `cargo clean` | 依存から再作成する、次のビルド時間。release など、最近使ったプロファイルとターゲットも消える（クリーンアップの中では、下の2行と `self-clean.md` の手順を踏んでから最後に使う） |
 | Rust `target/<profile>/incremental/` | `target/` の中 | 削除 | ワークスペースのクレートの次のビルド時間（依存は再作成しない） |
-| Rust `target/` の中の `debug` 以外のプロファイル・ターゲット | `target/` 直下のフォルダー | `cargo clean --release`、`cargo clean --profile <名前>`（`dev` は `debug/`）。三つ組のフォルダーは削除（`cargo clean --target <三つ組>` は `target/` を丸ごと消すので使わない） | そのプロファイル・ターゲットの次のビルド時間。実行中のバイナリがあれば、その再起動 |
+| Rust `target/` の中の `debug` 以外のプロファイル・ターゲット | `target/` 直下のフォルダー | 同じくそのフォルダーの中で `cargo clean --release`、`cargo clean --profile <名前>`（`dev` は `debug/`）。三つ組のフォルダーは削除（`cargo clean --target <三つ組>` は `target/` を丸ごと消すので使わない） | そのプロファイル・ターゲットの次のビルド時間。実行中のバイナリがあれば、その再起動 |
 | `node_modules/` | `find <dir> -type d -name node_modules -prune`（隣に lockfile があるもの） | 削除 | 次の `install`。それまでそのプロジェクトのスクリプトが動かない。pnpm がストアと clone やハードリンクでファイルを共有していると、消しても空きはほとんど戻らない（戻った量は `df` で測る） |
 | `.next/` `.nuxt/` `.svelte-kit/` `.turbo/` | 同上 | 削除 | 次のビルド時間 |
+
+### Rust の出力先
+
+`cargo` は設定ファイル（`.cargo/config.toml`）を、`Cargo.toml` の場所でなく、実行したフォルダーとその親から探す。外から `--manifest-path` で指すと、そのプロジェクトの `target-dir`・`build-dir` が効かずに何も消えないか、実行したフォルダーの設定が効いて別のプロジェクトの出力先を消す。そのため、出力先を調べるのも消すのも、`--manifest-path` を使わず、`Cargo.toml` のあるフォルダー（ワークスペースならルート）に移動して、同じ環境変数のまま実行する。
+
+1. そのフォルダーで `cargo metadata --no-deps --offline --format-version 1` を実行し、`target_directory` と `build_directory`（中間の成果物の場所。ふつうは `target_directory` と同じ。出ないバージョンの cargo では見なくてよい）を読む。以下と `self-clean.md` の `target/` は、この2つを指す。`incremental/` は `build_directory` の中にある。
+2. 2つとも、シンボリックリンクやジャンクションをたどった実体のパスで次を満たすときだけ消す。`cargo clean` は両方を消し、`--target-dir` を付けても `build-dir` の先は残らないので、片方でも外れたら、そのプロジェクトでは `cargo clean` もフォルダーの削除もしない。
+   - そのプロジェクトの作業フォルダー（clone か worktree）の中にある。外にあるものは、ほかのプロジェクトと共有していることがある。
+   - 同じリポジトリのほかの作業フォルダー（`git worktree list`）の出力先と重ならない。clone の中に作成した worktree は、親をたどって clone の設定を読み、clone と同じ出力先を使うことがある。
+3. 外したものと、`Cargo.toml` の隣にあるが現在の出力先でない `target/` は、消さずにパスと大きさを結果に書く。
 
 ## Docker
 
