@@ -55,7 +55,7 @@ Playwright は、`playwright install` を実行したプロジェクトの `play
 | もの | 探し方 | 消し方 | 失うもの |
 | --- | --- | --- | --- |
 | Rust `target/` | 下の「Rust の出力先」の手順1で引き、手順2の条件を満たすもの | 「Rust の出力先」のとおり、そのフォルダーの中で `cargo clean` | 依存から再作成する、次のビルド時間。release など、最近使ったプロファイルとターゲットも消える（クリーンアップの中では、下の2行と `self-clean.md` の手順を踏んでから最後に使う） |
-| Rust `target/<profile>/incremental/` | `target/` の中 | 削除 | ワークスペースのクレートの次のビルド時間（依存は再作成しない） |
+| Rust `target/<profile>/incremental/` | `build_directory` の中 | 削除 | ワークスペースのクレートの次のビルド時間（依存は再作成しない） |
 | Rust `target/` の中の `debug` 以外のプロファイル・ターゲット | `target/` 直下のフォルダー | 同じくそのフォルダーの中で `cargo clean --release`、`cargo clean --profile <名前>`（`dev` は `debug/`）。三つ組のフォルダーは削除（`cargo clean --target <三つ組>` は `target/` を丸ごと消すので使わない） | そのプロファイル・ターゲットの次のビルド時間。実行中のバイナリがあれば、その再起動 |
 | `node_modules/` | `find <dir> -type d -name node_modules -prune`（隣に lockfile があるもの） | 削除 | 次の `install`。それまでそのプロジェクトのスクリプトが動かない。pnpm がストアと clone やハードリンクでファイルを共有していると、消しても空きはほとんど戻らない（戻った量は `df` で測る） |
 | `.next/` `.nuxt/` `.svelte-kit/` `.turbo/` | 同上 | 削除 | 次のビルド時間 |
