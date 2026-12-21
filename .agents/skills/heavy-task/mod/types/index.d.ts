@@ -1,4 +1,4 @@
-export type HeavyWaitWaiting = { command: string; since: number } | null
+export type HeavyWaitWaiting = { command: string; since: number; kind: 'judge' | 'memory'; seen: string[] } | null
 
 declare module 'claude-code' {
   interface PluginState {

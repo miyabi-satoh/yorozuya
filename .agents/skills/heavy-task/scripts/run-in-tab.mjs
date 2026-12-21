@@ -2,7 +2,10 @@
 // コマンドを hc・Herdr の別の端末（タブ）で流し、出力・終了コード・止まった理由をファイルに残す。
 // hc の端末（HC_TERMINAL_ID がある）なら hc の新しい端末、Herdr の中（HERDR_ENV=1）なら Herdr のタブ。
 //
-//   node run-in-tab.mjs [--label <用途>] [--cwd <場所>] [--dir <置き場>] [--tail <行数>] [--expect <分>] -- '<コマンド>'
+//   node run-in-tab.mjs [--label <用途>] [--cwd <場所>] [--dir <置き場>] [--tail <行数>] [--expect <分>] [--heavy <id>] -- '<コマンド>'
+//
+// 重い処理は、hook（guard-heavy-commands.cjs）が始めると決めたときに一覧（heavy-jobs.cjs）へ予約を載せる。
+// 待つ側がこのセッションの予約（--heavy で渡した id、--admit の id）を見つけ、タブの側が引き取って、処理の終わるまで載せておく。
 //   node run-in-tab.mjs --attach <置き場> [--expect <分>]    待つ側だけが終わったときに、待ち直す
 //
 // --expect を過ぎても終わらなければ、タブの処理は止めずに、待つ側だけが EXIT_OVERRUN で返る。
@@ -16,7 +19,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 import { parseArgs } from 'node:util';
+
+// 重い処理の一覧（heavy-jobs.cjs）。hook が始めると決めて載せた予約を、タブの側が引き取り、処理の終わるまで載せておく。
+const heavyJobs = createRequire(import.meta.url)('./heavy-jobs.cjs');
 
 const POLL_MS = 1000;
 // シェルの起動が遅い場合より長く、起動に失敗したのに気づくのが遅れすぎない長さ。
@@ -101,6 +108,18 @@ function runner(dir) {
     }
   };
   write(process.stdout, `[run-in-tab] ${startedAt.toISOString()} 開始\n[run-in-tab] cwd: ${job.cwd}\n`);
+  // 一覧を扱えなくても、処理は流す。
+  const heavy = (fn) => {
+    if (!job.heavy) return;
+    try {
+      fn();
+    } catch {
+      // 一覧に載らないだけ。
+    }
+  };
+  heavy(() =>
+    heavyJobs.adopt(job.heavy, { process: process.pid, label: job.purpose, expectMs: job.expect ? job.expect * 60_000 : undefined, session: job.session, root: job.cwd, what: job.command.slice(0, 80) }),
+  );
   // Windows では、呼び出し元の環境で見つけた Git Bash（job.bash）を先に使う。runner はタブ（hc の core・Herdr のペイン）の環境で動き、
   // 呼び出し元の CLAUDE_CODE_GIT_BASH_PATH や PATH を継がないため。
   const env = job.bash ? { ...process.env, CLAUDE_CODE_GIT_BASH_PATH: job.bash } : process.env;
@@ -138,6 +157,7 @@ function runner(dir) {
       seconds: Math.round((endedAt - startedAt) / 1000),
     };
     write(process.stdout, `[run-in-tab] ${endedAt.toISOString()} 終了 ${describe(result)}\n`);
+    heavy(() => heavyJobs.end(job.heavy));
     // 途中まで書いた exit.json を待つ側が読まないよう、rename で置く。
     writeAtomic(exitFile(dir), JSON.stringify(result));
     process.exit(exitCode(result));
@@ -312,7 +332,7 @@ function readArgs(argv) {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
-    options: Object.fromEntries(['label', 'cwd', 'dir', 'tail', 'attach', 'runner', 'expect'].map((name) => [name, { type: 'string' }])),
+    options: Object.fromEntries(['label', 'cwd', 'dir', 'tail', 'attach', 'runner', 'expect', 'heavy'].map((name) => [name, { type: 'string' }])),
   });
   const tail = Number(values.tail ?? DEFAULT_TAIL_LINES);
   if (!Number.isInteger(tail) || tail < 1) throw new Error(`--tail は1以上の整数で書く: ${values.tail}`);
@@ -366,7 +386,16 @@ function callerBash() {
   return shell === 'pwsh' ? undefined : shell;
 }
 
-function start({ command, label, cwd, dir }) {
+// hook が始めると決めて載せた、このセッションの予約を探して延ばす（--heavy で id を渡されたらその予約）。見つからなければ一覧に載せない。
+function heavyReservation(command, id) {
+  try {
+    return heavyJobs.claimTab({ session: process.env.CLAUDE_CODE_SESSION_ID, command, id }) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function start({ command, label, cwd, dir, expect, heavy }) {
   const name = label ?? command.trim().split(/\s+/).slice(0, 2).join(' ');
   const jobDir = dir ? path.resolve(fromGitBashPath(dir)) : defaultDir(name);
   fs.mkdirSync(jobDir, { recursive: true });
@@ -375,11 +404,12 @@ function start({ command, label, cwd, dir }) {
   const jobCwd = path.resolve(fromGitBashPath(cwd) ?? process.cwd());
   const tabName = `${ownerName(jobCwd)}: ${name}`;
   const bash = callerBash();
+  const heavyFields = { heavy: heavyReservation(command, heavy), session: process.env.CLAUDE_CODE_SESSION_ID, purpose: name, expect };
   const runCommand = `node "${fileURLToPath(import.meta.url)}" --runner "${jobDir}"`;
-  if (inHc()) return startInHc(jobDir, { command, cwd: jobCwd, label: tabName, bash });
+  if (inHc()) return startInHc(jobDir, { command, cwd: jobCwd, label: tabName, bash, ...heavyFields });
   const workspace = process.env.HERDR_WORKSPACE_ID ? ['--workspace', process.env.HERDR_WORKSPACE_ID] : [];
   const created = JSON.parse(herdr('tab', 'create', ...workspace, '--cwd', jobCwd, '--label', tabName, '--no-focus')).result;
-  const job = { command, cwd: jobCwd, label: tabName, bash, pane: created.root_pane.pane_id, tab: created.tab.tab_id };
+  const job = { command, cwd: jobCwd, label: tabName, bash, ...heavyFields, pane: created.root_pane.pane_id, tab: created.tab.tab_id };
   fs.writeFileSync(jobFile(jobDir), JSON.stringify(job, null, 2));
   // 待つ側が打ち切られても待ち直せるよう、始めにここへ出す。
   console.log(`タブ: ${tabName}（${job.tab}）\n置き場: ${jobDir}`);
