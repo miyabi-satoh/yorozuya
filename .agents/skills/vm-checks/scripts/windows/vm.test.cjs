@@ -35,7 +35,7 @@ function Start-VmIfOff($n) { $script:state = 'Running' }
 function Open-GuestSession($n, $c, $d) { return 'fake' }
 function Close-GuestSession($s) { }
 function Save-VmScreenshot($n, $f) { Set-Content $f 'image' }
-function Copy-GuestResults($s, $out) { Set-Content (Join-Path $out 'output.txt') 'copied' }
+function Copy-GuestResults($s, $out) { if ($env:TEST_FAIL_COPY_BACK) { throw 'copy back failed' }; Set-Content (Join-Path $out 'output.txt') 'copied' }
 $script:dvd = 'C:\iso\setup.iso'
 function Get-VMHardDiskDrive { [pscustomobject]@{ Path = 'C:\VM\t.vhdx' } }
 function Set-VMFirmware { Add-Content $env:TEST_LOG 'firmware-disk' }
@@ -55,6 +55,8 @@ function Checkpoint-VM { param($Name, $SnapshotName) Add-Content $env:TEST_LOG "
 function Invoke-GuestRun($s, $n, $u, $g, $a, $f, $ga, $i, $d, $b, $h) {
   Add-Content $env:TEST_LOG "guest $(Split-Path -Leaf $g) interactive=$i hidden=$([bool]$h) args=$($ga -join ',')"
   Add-Content $env:TEST_LOG "start $n $([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
+  # 見込みを過ぎて鍵を刈られ、次の流し手 (生きているテストのプロセス) が同じ VM の鍵を取った形にする
+  if ($env:TEST_LOSE_LOCK) { & node $VmLock release --pid $PID | Out-Null; & node $VmLock acquire --vm $n --pid $env:TEST_OTHER_PID --kind hyperv --wait 0 | Out-Null }
   Start-Sleep -Seconds ([int]$env:TEST_SLEEP)
   Add-Content $env:TEST_LOG "end $n $([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
   return [int]$env:TEST_CODE
@@ -91,6 +93,22 @@ test('引数と設定の誤りは鍵を取らない', { skip }, async t => {
   const f = fixture(t); assert.equal((await start(f.env, ['run']).done).code, 2);
   assert.equal((await start(f.env, ['run', 'missing', '-GuestScript', f.guest]).done).code, 1);
   assert.equal(status(f.env).slots[0].state, 'free');
+});
+test('引数の誤りは使い方を標準エラーに出して 2 で終わる', { skip }, async t => {
+  const f = fixture(t);
+  for (const args of [['run'], ['status', 'x'], ['run', 't1', '-Unknown', 'x'], ['nope']]) {
+    const r = await start(f.env, args).done;
+    assert.equal(r.code, 2, args.join(' ')); assert.match(r.stderr, /vm\.ps1 run <VM> -GuestScript/, args.join(' ')); assert.equal(r.stdout, '', args.join(' '));
+  }
+});
+test('VM の中の処理が成功でも、出力を持ち帰れなければ失敗で終わる', { skip }, async t => {
+  const f = fixture(t), r = await start({ ...f.env, TEST_FAIL_COPY_BACK: '1' }, ['run', 't1', '-Out', path.join(f.root, 'out'), '-GuestScript', f.guest]).done;
+  assert.equal(r.code, 1, r.stderr); assert.match(fs.readFileSync(f.log, 'utf8'), /stop t1/); assert.equal(status(f.env).slots[0].state, 'free');
+});
+test('鍵を刈られていたら、次の流し手の VM を止めず、その鍵も外さない', { skip }, async t => {
+  const f = fixture(t), r = await start({ ...f.env, TEST_LOSE_LOCK: '1', TEST_OTHER_PID: String(process.pid) }, ['run', 't1', '-Out', path.join(f.root, 'out'), '-GuestScript', f.guest]).done;
+  assert.equal(r.code, 0, r.stderr); assert.doesNotMatch(fs.readFileSync(f.log, 'utf8').split(/end t1/)[1], /stop t1/); assert.match(r.stderr + r.stdout, /VM は止めません/);
+  const slot = status(f.env).slots[0]; assert.equal(slot.state, 'held'); assert.match(JSON.stringify(slot), new RegExp(String(process.pid)));
 });
 test('停止に失敗したら鍵を残す', { skip }, async t => {
   const f = fixture(t), run = start({ ...f.env, TEST_FAIL_STOP: '1' }, ['run', 't1', '-Out', path.join(f.root, 'out'), '-GuestScript', f.guest]);
@@ -175,7 +193,7 @@ test('VM へのコピーは共有違反のときだけ送り直し、直らな�
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $ast = [Management.Automation.Language.Parser]::ParseFile($args[0], [ref]$null, [ref]$null)
-. ([scriptblock]::Create($ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Copy-ToGuest' }, $true).Extent.Text))
+foreach ($fn in 'Copy-ToGuest', 'Invoke-SharedCopy') { . ([scriptblock]::Create($ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fn }.GetNewClosure(), $true).Extent.Text)) }
 function Start-Sleep { }
 function Copy-Item { param($ToSession, $LiteralPath, $Destination, [switch]$Recurse, [switch]$Force) $script:calls++; if ($script:calls -le $script:failures) { throw $script:failure } }
 function Get-Failure($outer, $inner) {
