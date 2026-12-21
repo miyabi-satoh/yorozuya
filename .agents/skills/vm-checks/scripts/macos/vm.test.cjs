@@ -9,7 +9,8 @@ const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 
 const script = path.join(__dirname, 'vm.sh');
-const skip = process.platform === 'win32';
+// vm.sh は macOS のホストで tart を動かす流し手で、ホストの stat -f %z など BSD のコマンドを使うため、ほかの OS では流さない
+const skip = process.platform !== 'darwin' && 'macOS の流し手は macOS のホストでだけ動く';
 
 const FAKE_TART = `#!/usr/bin/env bash
 vms="$FAKE_TART_HOME/vms"

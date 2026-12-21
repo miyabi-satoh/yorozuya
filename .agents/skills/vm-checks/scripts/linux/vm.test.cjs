@@ -6,6 +6,8 @@ const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 
 const script = path.join(__dirname, 'vm.sh');
+// vm.sh は Linux のホストで qemu を動かす流し手で、GNU の realpath -m と /proc を使うため、ほかの OS では流さない
+const skip = process.platform !== 'linux' && 'Linux の流し手は Linux のホストでだけ動く';
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vm-checks-test-'));
@@ -59,7 +61,7 @@ function alive(pid) {
 }
 function pidAt(file) { try { return Number(fs.readFileSync(file, 'utf8')); } catch { return 0; } }
 
-test('終了コードを返し、VM と鍵を片付ける', async (t) => {
+test('終了コードを返し、VM と鍵を片付ける', { skip }, async (t) => {
   const f = fixture(t), marker = path.join(f.root, 'marker');
   const run = start(f.env, ['run', 't1', '--boot', '1', '--', 'sh', '-c', 'echo "$VM_NAME $VM_SSH_PORT" > "$1"; sleep 1; exit 7', 'sh', marker]);
   await until(() => pidAt(f.pidfile('t1')) > 0);
@@ -72,7 +74,7 @@ test('終了コードを返し、VM と鍵を片付ける', async (t) => {
   assert.equal(JSON.parse(status.stdout).slots[0].state, 'free');
 });
 
-test('別の VM は枠が空くまで待つ', { timeout: 60000 }, async (t) => {
+test('別の VM は枠が空くまで待つ', { skip, timeout: 60000 }, async (t) => {
   const f = fixture(t), firstEnd = path.join(f.root, 'end'), secondStart = path.join(f.root, 'start');
   const one = start(f.env, ['run', 't1', '--wait', '2', '--boot', '1', '--', 'sh', '-c', 'date +%s%N > "$1.start"; sleep 3; date +%s%N > "$1"', 'sh', firstEnd]);
   await until(() => fs.existsSync(`${firstEnd}.start`));
@@ -83,7 +85,7 @@ test('別の VM は枠が空くまで待つ', { timeout: 60000 }, async (t) => {
   assert.ok(BigInt(fs.readFileSync(secondStart, 'utf8').trim()) >= BigInt(fs.readFileSync(firstEnd, 'utf8').trim()));
 });
 
-test('落ちた流し手の VM を次の流し手が止める', { timeout: 60000 }, async (t) => {
+test('落ちた流し手の VM を次の流し手が止める', { skip, timeout: 60000 }, async (t) => {
   const f = fixture(t), marker = path.join(f.root, 'started');
   const one = start(f.env, ['run', 't1', '--boot', '1', '--', 'sh', '-c', 'touch "$1"; sleep 30 >/dev/null 2>&1', 'sh', marker]);
   await until(() => fs.existsSync(marker));
@@ -103,7 +105,7 @@ function running(pid) {
 
 for (const [signal, code, ignore] of [['SIGTERM', 143, false], ['SIGINT', 130, false], ['SIGTERM', 143, true]]) {
   const name = ignore ? `TERM を無視するホストのコマンドの途中の ${signal} で、10 秒後に KILL して` : `ホストのコマンドの途中の ${signal} で、`;
-  test(`${name}孫まで止めてから VM を止めて鍵を外す`, { timeout: 30000 }, async (t) => {
+  test(`${name}孫まで止めてから VM を止めて鍵を外す`, { skip, timeout: 30000 }, async (t) => {
     const f = fixture(t), marker = path.join(f.root, 'started'), grandchild = path.join(f.root, 'grandchild');
     const body = `${ignore ? "trap '' TERM; " : ''}sleep 20 & echo $! > "$2"; touch "$1"; wait`;
     const run = start(f.env, ['run', 't1', '--boot', '1', '--', 'sh', '-c', body, 'sh', marker, grandchild]);
@@ -123,7 +125,7 @@ for (const [signal, code, ignore] of [['SIGTERM', 143, false], ['SIGINT', 130, f
   });
 }
 
-test('引数の誤りは 2 で終わる', (t) => {
+test('引数の誤りは 2 で終わる', { skip }, (t) => {
   const f = fixture(t);
   for (const args of [['run'], ['run', 't1'], ['unknown'], ['run', 't1', '--staging'], ['update', 't1', '--staging'],
     ['screenshot', 't1', 'a.png', '--window'], ['screenshot', 't1', 'a.png', '--window', '@focused'], ['screenshot', 't1', 'a.png', '--focused', 'x'], ['stage', 't3']]) {
@@ -132,7 +134,7 @@ test('引数の誤りは 2 で終わる', (t) => {
   }
 });
 
-test('--staging は撮影のディスクと 3840x2160 の画面で起動し、無ければ stage を案内する', async (t) => {
+test('--staging は撮影のディスクと 3840x2160 の画面で起動し、無ければ stage を案内する', { skip }, async (t) => {
   const f = fixture(t), dir = path.join(f.env.VM_CHECKS_DIR, 't1');
   const missing = await start(f.env, ['run', 't1', '--staging', '--boot', '1', '--', 'true']).done;
   assert.equal(missing.code, 1);
@@ -149,7 +151,7 @@ test('--staging は撮影のディスクと 3840x2160 の画面で起動し、�
   assert.doesNotMatch(plainArgs, /xres=/);
 });
 
-test('update はもとのディスクを変えるので、撮影のディスクを消す', { timeout: 30000 }, async (t) => {
+test('update はもとのディスクを変えるので、撮影のディスクを消す', { skip, timeout: 30000 }, async (t) => {
   const f = fixture(t), staging = path.join(f.env.VM_CHECKS_DIR, 't1', 'staging.qcow2');
   fs.writeFileSync(staging, '');
   const result = await start(f.env, ['update', 't1', '--', 'true']).done;
