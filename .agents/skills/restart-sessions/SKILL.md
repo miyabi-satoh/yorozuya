@@ -104,8 +104,8 @@ description: hc（herdr-core）・Herdr 上の Claude セッションを、会�
 5. `scripts/restart.mjs <pane> <name> <資料の絶対パス>` を実行する。
    終了・起動・読み込みを一息で行う。**ターンをまたがせない。**
 
-   `/exit` を送る前に、対象のモードライン（画面の最終行、`⏵⏵ auto mode on · N shells · ← for agents` の形）を読み、
-   バックグラウンドのシェル・Monitor が見えていれば SKIP する。**対象の自己申告は当てにしない。**
+   `/exit` を送る前に、対象のモードライン（画面の最終行、`⏵⏵ auto mode on · N shells · ← for agents`、Claude Code 2.1.353 からは `⏵⏵ auto mode on · N background tasks · ↓ to manage` の形）を読み、
+   バックグラウンドのシェル・Monitor・サブエージェントが見えていれば SKIP する。**対象の自己申告は当てにしない。**
    自己申告と実際のハーネスの追跡がずれることがある。
 
    SKIP になったら、対象に「モードラインに◯件動いていると出ている」旨を伝えて確認してもらう。

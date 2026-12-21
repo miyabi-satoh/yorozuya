@@ -215,6 +215,8 @@ const AGENT_LIST_LINE = /^(?:❯|\s)\s*(?:[├└]\s)?[⏺●◯]\s/;
 // 末尾の数行だけを見ると押し出される。モードの名前（auto・accept edits など）には頼らない。
 // 見つからなければ null（バックグラウンド無し、または読めなかった。呼び出し側は SKIP にしない）。
 // 実測: 2026-09-23・2026-09-24 に「1 monitor」「1 shell」「2 shells」を確認。
+// 2.1.353 から、シェル・Monitor・サブエージェントをまとめて「3 background tasks」の形で出す（2026-12-21 に Windows で確認）。
+// 数と名詞の間の background を許し、agents も数える（サブエージェントを数えるのは止まる側）。
 export function backgroundWorkHint(pane) {
   return backgroundHintFromScreen(readScreen(pane));
 }
@@ -227,7 +229,7 @@ export function backgroundHintFromScreen(screen) {
   if (bottom < 0) return null;
   for (const line of lines.slice(bottom + 1)) {
     if (AGENT_LIST_LINE.test(line) || !line.includes(' · ')) continue;
-    const total = [...line.matchAll(/(\d+)\s+(?:shells?|monitors?|tasks?)\b/g)].reduce((sum, m) => sum + Number(m[1]), 0);
+    const total = [...line.matchAll(/(\d+)\s+(?:background\s+)?(?:shells?|monitors?|tasks?|agents?)\b/g)].reduce((sum, m) => sum + Number(m[1]), 0);
     if (total > 0) return line.trim();
   }
   return null;
