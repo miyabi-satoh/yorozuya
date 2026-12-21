@@ -56,7 +56,7 @@
 
 ## 使い方
 
-1. このディレクトリを、使う側のプロジェクトの `.claude/skills/restart-sessions/` に置く（clone した先への symlink にする。コピーしたなら、`config.local.json` を使う側の `.gitignore` に追加する）。週次枠のペースを添えるなら、`weekly-pace` も隣に置く
+1. このディレクトリを、ユーザーの `~/.claude/skills/restart-sessions/` に置く（clone した先への symlink にする）。プロジェクトの `.claude/skills/` には置かない。起動した子は別のプロジェクトで動くことがあり、子に読ませる終わり方の手順とスクリプトを、起動先のマシンのこの場所で指すため。週次枠のペースを添えるなら、`weekly-pace` も隣に置く
 2. ターミナルで [Herdr](https://herdr.dev) を起動し、使う側のプロジェクトのディレクトリで `claude` を起動する（hc なら `hc run --bg --no-parent --cwd <使う側のプロジェクト> --name <名前> claude`。hc の core は、立ち上げた側の環境を端末に引き継ぐので、claude の中からでなく、ログインしたままの環境で立ち上げておく）
 
 あとは Claude に依頼する。**スクリプトを直接叩く必要はない。**

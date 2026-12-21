@@ -8,6 +8,7 @@
 //                            [--what <何をするか>] [--minutes <この回の長さ。既定 120>] [--wait <空きを待つ分。既定 60>]
 //   node vm-lock.cjs release --pid <流し手の pid> [--slot <枠>]
 //   node vm-lock.cjs status
+//   node vm-lock.cjs holds --pid <流し手の pid>（その流し手が今も鍵を持っているか。見込みを過ぎて刈られていれば false）
 //   node vm-lock.cjs reap（持ち主の落ちた鍵と見込みを過ぎた鍵の VM を止め、鍵を外す）
 // 共通: --max <数>（無ければ ~/.claude/vm-checks.json の max、それも無ければ 1）・--root <作業フォルダ>・--home <ホーム>（試すとき）
 // 終了コード: 0 は答えを出したとき。1 は鍵を扱えなかったとき。2 は引数の誤り。3 は待っても空かなかったとき。
@@ -170,6 +171,13 @@ function status(options = {}) {
   return { max: maxSlots(options), slots: slotsOf(options).map((slot) => ({ slot, ...locks.status(slot, { ...options, now }) })) };
 }
 
+// 流し手が今も鍵を持っているか。見込みの時刻を過ぎても、刈られる前なら持っている。
+// 刈られた流し手が後片付けで、同じ VM を起動した次の流し手の VM を止めないため。
+function holds(options) {
+  const session = sessionOf(options.pid);
+  return { holds: status(options).slots.some((s) => (s.lock ?? s.last)?.session === session) };
+}
+
 // 空いた枠に鍵を置く。同じ VM が生きた鍵の下で動いていれば、空くまで待つ。
 // ADR: max が 2 以上だと、同じ VM の流し手が2つ同時にここを抜け、別の枠を取りうる。私たちのマシンでは max が 1 で、
 // 流し手も動いている VM を起動しないので、閉じる手順は足さない。
@@ -259,7 +267,7 @@ function parseArgs(argv) {
     else if (name === '--home') options.home = value();
     else throw new Error(`知らない引数: ${name}`);
   }
-  if (!['acquire', 'release', 'status', 'reap'].includes(command)) throw new Error('acquire・release・status・reap のどれかを書く');
+  if (!['acquire', 'release', 'status', 'reap', 'holds'].includes(command)) throw new Error('acquire・release・status・reap・holds のどれかを書く');
   options.root ??= process.cwd();
   if (command === 'acquire') {
     if (!VM_NAME.test(options.vm ?? '')) throw new Error('--vm に VM の名前（英数字と . _ -）を書く');
@@ -270,7 +278,7 @@ function parseArgs(argv) {
   // 流し手の pid は、Node から見えるその OS の pid（pwsh の $PID・bash の $$）。Git Bash の $$ は Windows の pid と違い、
   // 渡すとすぐに落ちたものとみなされて、動いている VM を止められるので、生きていない pid は断る。
   if (command === 'acquire' && !locks.pidAlive(options.pid)) throw new Error(`--pid ${options.pid} のプロセスが無い（Windows では pwsh の $PID を渡す）`);
-  if (command === 'release' && options.pid === undefined) throw new Error('--pid に流し手の pid を書く');
+  if ((command === 'release' || command === 'holds') && options.pid === undefined) throw new Error('--pid に流し手の pid を書く');
   if (options.slot !== undefined && !/^vm-\d+$/.test(options.slot)) throw new Error('--slot は vm-<番号>');
   return { command, options };
 }
@@ -285,7 +293,7 @@ function main(argv) {
   }
   const { command, options } = parsed;
   try {
-    const result = command === 'reap' ? { reaped: reap(options) } : { acquire, release, status }[command](options);
+    const result = command === 'reap' ? { reaped: reap(options) } : { acquire, release, status, holds }[command](options);
     process.stdout.write(`${JSON.stringify(result)}\n`);
     return command === 'acquire' && !result.ok ? 3 : 0;
   } catch (error) {
@@ -297,5 +305,5 @@ function main(argv) {
 if (require.main === module) {
   process.exitCode = main(process.argv.slice(2));
 } else {
-  module.exports = { acquire, release, status, reap, maxSlots };
+  module.exports = { acquire, release, status, reap, holds, maxSlots };
 }

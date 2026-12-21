@@ -75,10 +75,20 @@ shutdown_vm() {
   wait "$tart_pid" 2>/dev/null || true
   started=0
 }
+# 鍵を失ったと分かったときだけ偽。確かめられなければ（node の失敗など）持っているとみなし、今までどおり VM を止めて鍵を外す。
+still_holds() {
+  local out
+  out=$(node "$LOCK" holds --pid "$$" 2>/dev/null) || true
+  [[ "$out" == *'"holds":false'* ]] && return 1
+  [[ "$out" == *'"holds":true'* ]] || echo 'VM の鍵を持っているか確かめられないので、持っているとみなして片付けます' >&2
+  return 0
+}
 cleanup() {
   local code=$?
   trap - EXIT
   if [[ -n "$host_pid" ]]; then stop_host; fi
+  # 見込みの時間を過ぎて鍵を刈られていたら、同じ VM と状態のフォルダーを次の流し手が使っているので、触れない。
+  if (( locked )) && ! still_holds; then echo 'VM の鍵がほかの流し手に移ったので、VM と状態のフォルダーには触れません' >&2; started=0; locked=0; fi
   if (( started )); then
     if [[ -z "$clone" ]]; then shutdown_vm || true; fi
     stop_vm || echo 'tart run を止められませんでした' >&2

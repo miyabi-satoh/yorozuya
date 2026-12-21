@@ -41,15 +41,16 @@ const PM_PREFIX = `(?:(?:pnpm|npm|yarn|bun)${PM_OPTIONS}|yarn workspace \\S+|yar
 // プロジェクトの heavy-commands.json を置き忘れても、それらが見張りを素通りしないため (2026-12-11 に、素通りした処理がメモリ不足で打ち切られた)。
 const DEFAULT_HEAVY = [
   ...['b', 'build', 't', 'test', 'c', 'check', 'clippy', 'r', 'run', 'install'].map((sub) => `cargo ${sub}`),
-  ...['pnpm', 'npm', 'yarn'].flatMap((pm) => ['install', 'i', 'ci', 'add'].map((sub) => `${pm} ${sub}`)),
+  // `pnpm install`・`pnpm --filter web add zod`・`pnpm -r install`・`npm --prefix web ci` など。オプションはスクリプトの既定と同じく挟んでよい。
+  { regex: `^${PM_PREFIX} (?:install|i|ci|add)(?=\\s|$)` },
   // `pnpm test`・`npm t`・`npm run test:e2e`・`pnpm --filter web run build:web`・`yarn workspace web verify:merge` など。
   { regex: `^${PM_PREFIX}(?: run(?:-script)?${PM_OPTIONS})? (?:t|build|test|e2e|verify|check|lint|dev)(?:[:._-][\\w:.-]*)?(?=\\s|$)` },
   // `npx playwright test`・`pnpm exec vitest run`・`pnpm dlx svelte-check`・`pnpm vitest` など。
   { regex: `^(?:(?:npx|pnpx|bunx|bun x)${PM_OPTIONS}|${PM_PREFIX}(?: (?:exec|dlx)${PM_OPTIONS})?)(?: --)? (?:playwright|vitest|jest|svelte-check|vite)(?=\\s|$)` },
   'go build',
   'go test',
-  'docker build',
-  'docker compose up',
+  // `docker build`・`docker buildx build`・`docker compose -f x.yml build`・`docker-compose --profile p up` など。オプションを挟んでよい。
+  { regex: `^(?:docker${PM_OPTIONS} (?:compose${PM_OPTIONS} (?:build|up)|build|(?:image|builder) build|buildx${PM_OPTIONS} (?:build|bake))|docker-compose${PM_OPTIONS} (?:build|up))(?=\\s|$)` },
 ];
 
 // heredoc・here-string の本文と引用の中身は、コミットメッセージや検索語なので見ない。
@@ -70,7 +71,10 @@ function stripLiterals(command, quoted = []) {
   const text = kept.join('\n');
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
-    if (c === "'" || c === '"') {
+    if (c === '#' && (i === 0 || /[\s;&|()]/.test(text[i - 1]))) {
+      // コメントは行の終わりまで飛ばす。中のアポストロフィ（don't など）を引用の始まりと読むと、後ろの行を見落とすため。
+      while (i + 1 < text.length && text[i + 1] !== '\n') i++;
+    } else if (c === "'" || c === '"') {
       let j = i + 1;
       while (j < text.length && text[j] !== c) j += c === '"' && text[j] === '\\' ? 2 : 1;
       const content = text.slice(i + 1, j);
@@ -358,6 +362,7 @@ function outsideTabReason(tool, dir = __dirname) {
   return [
     `重い処理は、${tool} の別の${tool === 'hc' ? '端末' : 'タブ'}で流してください。ログと終了コードが残り、途中で打ち切られても理由が分かります。`,
     `node ${path.join(dir, 'run-in-tab.mjs').replace(/\\/g, '/')} --label <用途> -- '<コマンド>'`,
+    ...(process.platform === 'win32' ? ['タブのコマンドは Windows でも Git Bash で動くので、PowerShell の書き方（Set-Location・$env: など）でなく bash の書き方で渡します。'] : []),
     `タブで流せない事情があるときだけ、コマンドの頭に ${FORCE_MARK} を付けます。`,
   ].join('\n');
 }

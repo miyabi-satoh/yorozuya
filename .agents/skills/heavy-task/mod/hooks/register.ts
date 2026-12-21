@@ -23,6 +23,21 @@ const commandOf = (e: unknown) => {
   return typeof script === 'string' ? 'Workflow' : '(コマンド不明)'
 }
 
+// 止められた処理を流し直したかを見る。同じコマンドのほか、強行の印（CLAUDE_FORCE_HEAVY=1）を頭に付けた形と、
+// 別の端末へ渡した形（run-in-tab.mjs … -- '<コマンド>'）も流し直しとみなす。止められた文を引数に含むだけのもの
+// （echo・git commit -m・pnpm test:unit など）は数えない。待ちが解けて、空いた知らせが出なくなるため。
+export const rerunOf = (command: string, stopped: string) => {
+  // 強行の印と、末尾のリダイレクト（2>&1・> log）を外す。
+  const strip = (text: string) => text.trim().replace(/^CLAUDE_FORCE_HEAVY=1\s+/, '').replace(/(?:\s+\d*>>?&?\s*\S+)+$/, '').trim()
+  const target = strip(stopped)
+  if (target === '') return false
+  if (strip(command) === target) return true
+  const sent = command.match(/run-in-tab\.mjs\s(?:.*?\s)?--\s+'((?:[^']|'\\'')*)'/s)
+  if (sent !== null && strip(sent[1].replace(/'\\''/g, "'")) === target) return true
+  // cd web && CLAUDE_FORCE_HEAVY=1 pnpm test・pnpm test 2>&1 | tail のように、区切った1つのコマンドが同じもの。
+  return !/[;&|\n]/.test(target) && command.split(/&&|\|\||[;|\n]/).some(part => strip(part) === target)
+}
+
 // 止めた hook と同じ判断で測る（このスキルの scripts/guard-heavy-commands.cjs を --ready で呼ぶ）。
 // 空き（測れなければ null）と、ほかのセッションが重い処理を始めたところか。どちらも分からなければ null。
 // mod のフォルダーは symlink で読み込まれることがあるので、実体のパスからスキルのフォルダーを割り出す。
@@ -79,7 +94,7 @@ export const register: Register = on => {
       await update($, waiting, current => current ?? { command, since })
     } else if (result.deny === undefined) {
       const command = commandOf(e)
-      await update($, waiting, current => current !== null && current.command !== '' && command === current.command ? null : current)
+      await update($, waiting, current => current !== null && rerunOf(command, current.command) ? null : current)
     }
     return result
   })

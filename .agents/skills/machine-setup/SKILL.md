@@ -63,7 +63,7 @@ disable-model-invocation: true
 8. **対話を求めるコマンドは、非対話のフラグで Claude が打つか、別の端末で打ってもらう。** 非対話のフラグの例: apt / dnf / flatpak の `-y`、winget の `--silent --accept-source-agreements --accept-package-agreements`。フラグで避けられない対話（`gh auth login`、パスワードの入力、規約の同意、y/n 以外の選択など）は、別の端末で打ってもらうコマンドとして扱う。`!` で打ったコマンドは出力を会話に取り込むだけで、入力を受け付けない。エラーを出さずに何もせず終わることもある。Claude Code 自身の案内が対話式のコマンドに `!` を勧めても、別の端末で打ってもらう。
 9. **管理者権限が必要なコマンドは、1本のスクリプトのファイルにまとめ、別の端末で1行だけ打ってもらう。** 長いコマンドを端末に貼ってもらうと、折り返しで途中から切れる。スクリプトは最初の失敗で止まるようにする（bash は `set -e`、PowerShell は `$ErrorActionPreference = 'Stop'`）。打ち終わったら、中の操作を1つずつ確認して進み具合に書き、それからファイルを消す。途中で失敗していたら、完了した操作を外してから打ち直してもらう。
    - macOS / Linux / WSL: まず `sudo -n true` で、パスワードなしで実行できるかを見る。実行できなければ、そのステップで sudo が必要なコマンドをまとめ、`bash <ファイルのパス>` と打ってもらう。別の端末で打った `sudo -v` は、Claude のコマンドには効かない。ログインシェルの変更も本人のパスワードを聞くので、`sudo chsh -s <シェルのパス> <ユーザー名>` としてスクリプトに入れる
-   - Windows: 管理者権限が必要なコマンドを `.ps1` にまとめ、管理者として開いた PowerShell で `powershell -NoProfile -ExecutionPolicy Bypass -File "<ファイルのパス>"` と打ってもらう。既定の実行ポリシーでは `.ps1` をそのまま実行できないので、その実行だけ許す（試していない）
+   - Windows: 管理者権限が必要なコマンドを `.ps1` にまとめ、管理者として開いた PowerShell で `powershell -NoProfile -ExecutionPolicy Bypass -File "<ファイルのパス>"` と打ってもらう。既定の実行ポリシーでは `.ps1` をそのまま実行できないので、その実行だけ許す（試していない）。ファイルは BOM 付きの UTF-8 で書く。Windows PowerShell 5.1 は BOM のない UTF-8 をシステムの文字コード（日本語の Windows では Shift_JIS）で読むので、日本語のメッセージが文字化けし、引用符が崩れて構文の誤りにもなる
 10. **ユーザーに任せるもの:** アカウントの認証（`gh auth login` など）、Claude Code の API キー、GUI アプリのログイン、管理者権限の確認画面（UAC など。マシンの前でしか押せない）。
 
 ### ステップ

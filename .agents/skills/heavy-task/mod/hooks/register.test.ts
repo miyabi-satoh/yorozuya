@@ -1,6 +1,6 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 
-import { isHeavyDeny } from './register'
+import { isHeavyDeny, rerunOf } from './register'
 
 const DENY = 'PreToolUse:Bash hook error: CPU の空きが 4.2% で、10% を切っているため、重い処理を止めました。\nheavy-wait の mod があれば…'
 
@@ -28,6 +28,25 @@ describe('isHeavyDeny', () => {
     expect(isHeavyDeny('PreToolUse:Bash hook error: ほかのセッションが重い処理を始めたところなので、重い処理を止めました (/p の「just ci」、あと40秒)。')).toBe(true)
     expect(isHeavyDeny('command not found')).toBe(false)
     expect(isHeavyDeny('PreToolUse:Bash hook error: 重い処理は、Herdr の別のタブで流してください。')).toBe(false)
+  })
+})
+
+describe('rerunOf', () => {
+  test('同じコマンド・強行の印を付けた形・別の端末へ渡した形を、流し直しとみなす', () => {
+    expect(rerunOf('pnpm test', 'pnpm test')).toBe(true)
+    expect(rerunOf('CLAUDE_FORCE_HEAVY=1 pnpm test', 'pnpm test')).toBe(true)
+    expect(rerunOf('cd web && CLAUDE_FORCE_HEAVY=1 pnpm test', 'pnpm test')).toBe(true)
+    expect(rerunOf('pnpm test 2>&1 | tail -20', 'pnpm test')).toBe(true)
+    expect(rerunOf("node run-in-tab.mjs -- 'pnpm test' 2>&1 | tail", 'pnpm test')).toBe(true)
+    expect(rerunOf("node run-in-tab.mjs --label t -- 'pnpm test'", 'pnpm test')).toBe(true)
+    expect(rerunOf("node run-in-tab.mjs -- 'echo '\\''a'\\'' && pnpm test'", "echo 'a' && pnpm test")).toBe(true)
+  })
+  test('別のコマンドや、止められた文を含むだけのものは流し直しとみなさない', () => {
+    expect(rerunOf('git status', 'pnpm test')).toBe(false)
+    expect(rerunOf("echo 'pnpm test'", 'pnpm test')).toBe(false)
+    expect(rerunOf('pnpm test:unit', 'pnpm test')).toBe(false)
+    expect(rerunOf("node run-in-tab.mjs -- 'pnpm test:unit'", 'pnpm test')).toBe(false)
+    expect(rerunOf('pnpm test', '')).toBe(false)
   })
 })
 

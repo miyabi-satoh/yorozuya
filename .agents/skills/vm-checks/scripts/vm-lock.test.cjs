@@ -101,6 +101,16 @@ test('見込みを過ぎた鍵は、持ち主が生きていても固まった�
   assert.equal(vmLock.status({ home: dir }).slots[0].state, 'free');
 });
 
+test('流し手が鍵を持つかは、見込みを過ぎても刈られるまでは true、刈られた後は false', () => {
+  const dir = home();
+  const start = Date.now();
+  vmLock.acquire(opts(dir, { vm: 'ubuntu', pid: process.pid, minutes: 1, clock: () => start }));
+  assert.equal(vmLock.holds({ home: dir, pid: process.pid, now: start + 2 * 60 * 1000 }).holds, true);
+  assert.equal(vmLock.holds({ home: dir, pid: process.ppid }).holds, false);
+  vmLock.reap(opts(dir, { now: start + 2 * 60 * 1000 }));
+  assert.equal(vmLock.holds({ home: dir, pid: process.pid }).holds, false);
+});
+
 test('外せるのは自分の pid の鍵だけ', () => {
   const dir = home();
   vmLock.acquire(opts(dir, { vm: 'a', pid: process.pid }));

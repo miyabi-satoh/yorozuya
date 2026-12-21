@@ -6,7 +6,7 @@
 
 - **[machine-locks](../machine-locks/README.md) が隣のフォルダーに必要。** mod は鍵を machine-locks の `scripts/locks.cjs` で扱う。なければ、入力を奪う操作をすべて止める
 - **mod は Claude Code 用。** Claude Code の function hooks（早期アクセスの API）に頼っていて、バージョンごとに変わりうる。Claude Code 2.1.332 で確認した。`SKILL.md` の手順そのものは、ほかのエージェントでも読める
-- **mod が見分けるのは、コマンドの名前と API の名前だけ。** `osascript`・`cliclick`・`xdotool`・`screencapture`（ウィンドウか範囲を指して撮るだけのものを除く）と、PowerShell の SendKeys・UI Automation。スクリプトの中で使うものは見分けられないので、`SKILL.md` の手順で自分で鍵を置く
+- **mod が見分けるのは、コマンドの名前と API の名前だけ。** `osascript`・`cliclick`・`xdotool`・`screencapture`（ウィンドウか範囲を指して撮るだけのものを除く）と、PowerShell の SendKeys・SendInput・マウスの API（`SetCursorPos`・`mouse_event`）・窓を前に出す API（`AppActivate`・`SetForegroundWindow`）・UI Automation。スクリプトの中で使うものは見分けられないので、`SKILL.md` の手順で自分で鍵を置く
 - **鍵は、鍵を見るセッションどうしのかち合いだけを減らす。** 鍵を見ないエージェントやユーザーの手元の操作には効かない
 
 ## できること

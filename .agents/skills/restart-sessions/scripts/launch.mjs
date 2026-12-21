@@ -97,9 +97,15 @@ const fleet = liveClaudeTerminals(map);
 if (!fleet) skip(`hc の端末の一覧を読めない（${hcError()}）`);
 
 // 名前: 渡されなければ作業の題から、題が英字を含まなければフォルダーの名前から作る。生きた端末の名前と重ねない。
-const name = opts.name ?? (slugName(opts.title) || slugName(basename(opts.cwd.replace(/[\\/]+$/, '').replace(/\\/g, '/'))));
-if (name && !NAME_PATTERN.test(name)) skip(`端末の名前は英小文字・数字・_ - の32字以内にする: ${name}`);
+// 作った名前が重なれば、末尾に -2・-3… を付けて空いたものにする（日本語の題ではフォルダーの名前になり、
+// 同じリポジトリのセッションが同じ名前を持っていることが多いため）。--name で渡した名前は付け替えない。
+const baseName = opts.name ?? (slugName(opts.title) || slugName(basename(opts.cwd.replace(/[\\/]+$/, '').replace(/\\/g, '/'))));
+if (baseName && !NAME_PATTERN.test(baseName)) skip(`端末の名前は英小文字・数字・_ - の32字以内にする: ${baseName}`);
 const taken = (hc(['ls'])?.terminals ?? []).filter((t) => t?.state === 'live' && splitAddress(t.address, map)?.machine === targetHost).map((t) => t.name);
+let name = baseName;
+if (name && taken.includes(name) && opts.name === undefined) {
+  for (let n = 2; taken.includes(name); n += 1) name = `${baseName.slice(0, 31 - String(n).length)}-${n}`;
+}
 if (name && taken.includes(name)) skip(`端末の名前 ${name} はそのマシンで使われている。--name で別の名前を渡す`);
 
 // 同じリポジトリで動いているセッション。一覧が読めなければ、題と親を添えずに並べる。

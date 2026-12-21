@@ -124,7 +124,7 @@ if (guideProblem) skip(guideProblem);
 // シェルに戻っても名前はすぐには外れないので、外れたのを確かめてから起動させる。
 const recovery =
   `新しいセッションで続けるなら、'herdr agent list' で名前 ${name} が消えたのを確かめてから ` +
-  `'herdr agent start ${name} --kind claude --pane ${pane}' を実行し、起動したら '@${sent}' を打つ。` +
+  `'herdr agent start ${name} --kind claude --pane ${pane}' を実行し、起動したら「${restartRequest(sent)}」を打つ。` +
   `元の会話に戻るなら、ペインで 'claude --resume ${sid}'`;
 
 // 入力欄に書きかけがあれば送らない。/exit が書きかけの末尾につながり、書きかけごと送信される。
@@ -183,11 +183,11 @@ if (!startAgent(name, pane)) {
   // agent_not_ready（起動が遅い・ダイアログが出ている）のときは claude は上がっていて名前も握っている。
   // そこへ claude --resume を打つと、新しいセッションへのプロンプトとして送られてしまう。
   fail(
-    `起動できない（${herdrError()}）。ペインを見ること。claude が上がっていれば（確認やダイアログが出ていれば答えてから）'@${sent}' を打つ。シェルのままなら、${recovery}`,
+    `起動できない（${herdrError()}）。ペインを見ること。claude が上がっていれば（確認やダイアログが出ていれば答えてから）「${restartRequest(sent)}」を打つ。シェルのままなら、${recovery}`,
   );
 }
 if (!prompt(name, restartRequest(sent))) {
-  fail(`起動はしたが資料を渡せなかった（${herdrError()}）。ペインで @${sent} と打てば読める`);
+  fail(`起動はしたが資料を渡せなかった（${herdrError()}）。ペインで「${restartRequest(sent)}」と打てば読める`);
 }
 
 process.stdout.write(`OK\t${pane}\t${name}\t${handoff}\tresume:${sid}\n`);

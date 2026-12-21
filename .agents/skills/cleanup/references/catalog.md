@@ -43,7 +43,7 @@ PR のないブランチ（作業中か、main に入れない試作）と stash
 | uv | `uv cache dir` | `uv cache clean`（実行中の uv の終了を待たされたら、この行は飛ばして失敗にまとめる） | 同上 |
 | Go ビルドキャッシュ | `go env GOCACHE` | `go clean -cache` | 次のビルド時間 |
 | Go モジュール | `go env GOMODCACHE` | `go clean -modcache` | 再ダウンロード。その間オフラインでビルドできない |
-| Cargo レジストリ | `~/.cargo/registry` の `cache/` と `src/` | 削除（`index/` は残す） | 同上 |
+| Cargo レジストリ | `$CARGO_HOME/registry`（`CARGO_HOME` がなければ `~/.cargo/registry`）の `cache/` と `src/` | 削除（`index/` は残す） | 同上 |
 | Homebrew | `brew --cache` | `brew cleanup --prune=all`（先に `brew cleanup -n` で一覧を見せる） | **（聞いてから）** ダウンロード済みのファイル、**インストール済みの古いバージョン**、使われていないと判断された依存フォーミュラ（autoremove） |
 
 ## ツール
@@ -131,7 +131,7 @@ Playwright は、`playwright install` を実行したプロジェクトの `play
 | yarn（2 以降） | `%LOCALAPPDATA%\Yarn\Berry\cache` |
 | pnpm のストア | `%LOCALAPPDATA%\pnpm\store`（`pnpm store path` で確認する） |
 | bun | `%USERPROFILE%\.bun\install\cache` |
-| Cargo レジストリ | `%USERPROFILE%\.cargo\registry` |
+| Cargo レジストリ | `%CARGO_HOME%\registry`（`CARGO_HOME` がなければ `%USERPROFILE%\.cargo\registry`） |
 | Rust のツールチェーン | `%USERPROFILE%\.rustup\toolchains` |
 | Playwright | `%LOCALAPPDATA%\ms-playwright` |
 | Electron | `%LOCALAPPDATA%\electron\Cache` |

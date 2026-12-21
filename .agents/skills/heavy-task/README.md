@@ -11,7 +11,7 @@
 - **hook が検出するコマンドには、`SKILL.md` の手順は不要。** hook が同じ目安で測って待ち、空かなければ止める。手順を使うのは、hook のないエージェントと、hook が検出しないコマンド（下の「hook の見方」）
 - **mod は Claude Code の function hooks（早期アクセスの API）に頼っている。** 版ごとに変わりうる。Claude Code 2.1.289 で確認した
 - **止めて通知するところまで実物で通したのは macOS だけ。** hook が CPU の厳しさで止め、mod が空きを測り続けて通知するところまで、macOS（Claude Code 2.1.289）で確認した。始める瞬間の鍵は、macOS（Claude Code 2.1.332）で、hook が置き、ほかのセッションの重い処理を止めるところまでテストで確認した。Windows 11（Claude Code 2.1.296・Node.js 26.5.0）では、CPU の空きを測るところまで確認した。hook が止めるところと mod は試していない。Linux の測り方（`os.cpus()`）はコードにあるが、実物では試していない
-- **`run-in-tab.mjs` を実物で通したのは macOS（Herdr 0.9.3・hc 0.1.21）だけ。** Windows は Git Bash を優先し、なければ `pwsh` で実行するが、実機では未確認
+- **`run-in-tab.mjs` を実物で通したのは、macOS（Herdr 0.9.3・hc 0.1.21）と Windows 11 の hc の端末。** Windows は Git Bash を優先し、なければ `pwsh` で実行する。Windows で Git Bash が選ばれ、終了コードが残ることを hc の端末で確認した。Windows の Herdr のペインでは試していない
 - **`run-in-tab.mjs` のタブ名の頭には、作ったセッションの名前を付ける。** hc では、呼び出し元の端末の title（`<名前>/<マシン>`）から読む。title を読めなければ、Claude Code の内部のファイル（`~/.claude/sessions/<pid>.json`）の名前が `<リポジトリ>-XX` の形のときだけそれを使い、ほかはリポジトリの名前を付ける。内部のファイルは公開された API ではないので、バージョンによって読めなくなりうる
 - **CPU の空きだけを見る。** 測れないとき・入力が読めないときは、止めずに通す
 
