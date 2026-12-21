@@ -609,7 +609,7 @@ function Save-VmScreenshot([string]$Name, [string]$File) {
 if ($env:VM_CHECKS_HYPERV_SHIM) { . $env:VM_CHECKS_HYPERV_SHIM }
 
 # 頭のコメント (2行目から、# で始まる行が続く間) を使い方として出す
-function Get-Usage { foreach ($line in (Get-Content -LiteralPath $PSCommandPath | Select-Object -Skip 1)) { if ($line -notmatch '^#') { break }; $line -replace '^# ?', '' } }
+function Get-Usage { foreach ($line in (Get-Content -LiteralPath $PSCommandPath -Encoding UTF8 | Select-Object -Skip 1)) { if ($line -notmatch '^#') { break }; $line -replace '^# ?', '' } }
 # 引数の誤り。Linux・macOS の流し手と同じく、使い方を標準エラーに出して 2 で終わる
 function Exit-Usage { foreach ($line in Get-Usage) { [Console]::Error.WriteLine($line) }; exit 2 }
 if ($args.Count -eq 0 -or $args[0] -in '-h','--help') {

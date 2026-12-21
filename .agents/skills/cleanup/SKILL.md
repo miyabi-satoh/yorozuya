@@ -41,7 +41,7 @@ disable-model-invocation: true
 
 ## 手順
 
-1. **空き容量を記録する。** 測る場所（ホームと作業ディレクトリ。シンボリックリンクやジャンクションなら実体）のボリュームごとに測る。macOS / Linux は `df -h <場所>`、Windows は `(Get-Item -LiteralPath '<場所>').PSDrive`。作業ディレクトリをジャンクションで別のドライブ（D: など）に置いた機では、消した分はそのドライブで空くので、C: だけを測ると空いた量が出ない。
+1. **空き容量を記録する。** 測る場所（ホームと作業ディレクトリ）を実体のパスに直し（`node -e "console.log(require('fs').realpathSync.native(process.argv[1]))" '<場所>'`。Windows のジャンクションもたどる）、そのボリュームごとに測る。macOS / Linux は `df -h <場所>`、Windows は `(Get-Item -LiteralPath '<場所>').PSDrive`。作業ディレクトリをジャンクションで別のドライブ（D: など）に置いた機では、消した分はそのドライブで空くので、C: だけを測ると空いた量が出ない。
 
 2. **調査をサブエージェントに任せて、ターンを終える。**
    バックグラウンドで動くサブエージェント（Claude Code なら Agent ツール）に、[references/survey.md](references/survey.md) の手順で調べるよう依頼する。依頼に書くこと:
