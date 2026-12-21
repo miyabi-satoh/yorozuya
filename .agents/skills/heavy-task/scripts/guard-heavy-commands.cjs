@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-// PreToolUse の hook。マシンが厳しいときに、重い処理 (ビルド・テスト・push など) を始めさせない。
-// 目安は heavy-task skill（このスキルの SKILL.md）に合わせる。
-// CPU の空きが 10% を切っていれば止める。
+// PreToolUse の hook。重い処理 (ビルド・テスト・push など) を始める前に、同じマシンのほかの重い処理と資源の様子を見る。
+// ほかに重い処理が実行中でなく、資源も空いていれば、一覧 (heavy-jobs.cjs) に載せて通す。そうでなければ、材料
+// (実行中の重い処理・同じマシンのセッション・CPU とメモリの空き) を添えて止め、始めるかをセッションに判断させる
+// (heavy-task skill の SKILL.md「重ねるかを決める」)。セッションが始めると決めたら、見た一覧の印を付けて実行し直す。
+// メモリが尽きかけているときだけは、判断にかかわらず止める。
 //
 // 何が重いかはプロジェクトによるので、プロジェクトの `.claude/heavy-commands.json` に書く。
 // このファイルが無いプロジェクトでは、既定だけを見る (置き忘れたプロジェクトで何も止まらないのを避ける)。
@@ -18,18 +20,17 @@
 // ペインへ送るコマンドも同じように見る (ビルドやテストもペインで流すことがあるため)。
 // hc の端末と Herdr の中では、重い処理をペインの外で流すのも止める。ログと終了コードがタブの側に残り、途中で打ち切られても理由が分かるため。
 // 測れないときや入力が読めないときは、何もせずに通す (hook の不具合で作業を止めないため)。
-// 重い処理を通したら、始める瞬間の鍵 (machine-locks skill の cpu の鍵) を START_WINDOW_MS のあいだ置き、その間のほかのセッションの重い処理を止める。
-// 3つの OS で同じに動くよう、負荷は node の os モジュールで測る。
+// 通した処理は、始める前に一覧に載せる。タブで流すものは run-in-tab.mjs のタブの側が引き取り、終わるまで載せておく。
 
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
+const jobs = require('./heavy-jobs.cjs');
+
 // ユーザーが強行を認めたときに、ツールの入力に含めて通すための印。
 const FORCE_MARK = 'CLAUDE_FORCE_HEAVY=1';
-// heavy-wait の mod（mod/hooks/register.ts）が同じ値で空いたかを見るので、変えるときはそちらも合わせる。止めた理由の文も mod が読み取るので、文の形は変えない。
-const CPU_IDLE_MIN = 10;
 const CONFIG_PATH = path.join('.claude', 'heavy-commands.json');
 
 // パッケージマネージャーのオプション (`--filter web`・`-C dir`・`-r` など)。値を取るかは見分けず、後ろの語を取り違えたら正規表現の後戻りで読み直す。
@@ -147,7 +148,8 @@ function commandSegments(command, nested = false) {
     const sendsToPane = words[0] === 'herdr' || tool === 'hc' || (words[0] === 'node' && /(^|[\\/])run-in-tab\.mjs$/.test(words[1] ?? ''));
     const sent = !nested && sendsToPane ? paneCommand(segment, quotes, tool) : null;
     if (sent === null) continue;
-    for (const inner of commandSegments(sent, true)) segments.push(Object.assign(inner, { inPane: true }));
+    const viaTab = words[0] === 'node';
+    for (const inner of commandSegments(sent, true)) segments.push(Object.assign(inner, { inPane: true, viaTab, sent }));
   }
   return segments;
 }
@@ -308,8 +310,8 @@ function heavySegments(command, config, prePush, context) {
   });
 }
 
+// 強行の印があっても重いとみなす（印は、判断と歯止めを飛ばすだけで、一覧には載せる）。
 function isHeavy(input, config, prePush, context) {
-  if (JSON.stringify(input.tool_input ?? {}).includes(FORCE_MARK)) return false;
   if (input.tool_name === 'Workflow') return config.defaults;
   const command = input.tool_input?.command;
   if (typeof command !== 'string') return false;
@@ -322,27 +324,6 @@ function runsOutsideTab(input, config, prePush, context) {
   const command = input.tool_input?.command;
   if (typeof command !== 'string') return false;
   return heavySegments(command, config, prePush, context).some((words) => !words.inPane);
-}
-
-function cpuTotals() {
-  let idle = 0;
-  let total = 0;
-  for (const cpu of os.cpus()) {
-    idle += cpu.times.idle;
-    for (const time of Object.values(cpu.times)) total += time;
-  }
-  return { idle, total };
-}
-
-// 1秒の間の CPU の空き (%)。GUARD_HEAVY_CPU_IDLE (テスト専用) があれば、測らずにその値を使う。
-async function cpuIdlePercent() {
-  const fixed = process.env.GUARD_HEAVY_CPU_IDLE;
-  if (fixed !== undefined && fixed !== '' && Number.isFinite(Number(fixed))) return Number(fixed);
-  const before = cpuTotals();
-  await new Promise((resolve) => setTimeout(resolve, 1000));
-  const after = cpuTotals();
-  const total = after.total - before.total;
-  return total > 0 ? ((after.idle - before.idle) / total) * 100 : null;
 }
 
 function output(hookSpecificOutput) {
@@ -367,7 +348,27 @@ function outsideTabReason(tool, dir = __dirname) {
   ].join('\n');
 }
 
-// toolName は hook のときのツールの名前。--admit で測ったときは undefined。
+// --- 始めるかの判断 ---
+
+// セッションが一覧を見て始めると決めたときに付ける印。値は、そのとき見た一覧の id（無ければ none）。
+// 見た後に増えた処理があれば、もう一度止めて材料を返す（2つのセッションが同じ一覧を見て、互いを知らずに始めないため）。
+const SEEN_MARK = 'CLAUDE_HEAVY_SEEN';
+const SEEN_PATTERN = new RegExp(`${SEEN_MARK}=[\\\\'"]*([\\w,-]+)`);
+
+function seenOf(input) {
+  const match = SEEN_PATTERN.exec(JSON.stringify(input.tool_input ?? {}));
+  if (!match) return null;
+  return match[1] === 'none' ? [] : match[1].split(',').filter(Boolean);
+}
+
+function seenHint(toolName, ids) {
+  const value = ids.length > 0 ? ids.join(',') : 'none';
+  if (toolName === undefined) return `--seen ${value} を付けて --admit を実行し直します。`;
+  if (toolName === 'Workflow') return `script に // ${SEEN_MARK}=${value} の注釈を足して実行し直します。`;
+  if (toolName === 'PowerShell') return `$env:${SEEN_MARK}='${value}'; を前に置いて実行し直します。`;
+  return `コマンドの頭に ${SEEN_MARK}=${value} を付けて実行し直します。`;
+}
+
 function forceHint(toolName) {
   if (toolName === undefined) return '強行を認められたときだけ、--admit を通さずに流します。';
   return toolName === 'Workflow'
@@ -375,94 +376,99 @@ function forceHint(toolName) {
     : `Bash ではコマンドの頭に ${FORCE_MARK} を付け、PowerShell では $env:${FORCE_MARK}; を前に置いてください。`;
 }
 
-const WAIT_HINT =
-  'heavy-wait の mod があれば、空きを測り続け、空いたとき (15分たっても厳しいときも) にプラグインのメッセージで知らせるので、その間は軽い作業を進めてください。mod が無ければ、5分待って確かめ直すのを3回 (計15分) 繰り返します。';
+// heavy-wait の mod（mod/hooks/register.ts）が、止めた理由の書き出しで見分けるので、書き出しの形は変えない。
+const JUDGE_HEAD = '重い処理を始める前に判断が要るので、止めました';
+const MEMORY_HEAD = 'メモリが尽きかけているため、重い処理を止めました';
 
-function denyReason(toolName, idle) {
+function judgeReason({ toolName, why, ids, text }) {
   return [
-    `CPU の空きが ${idle.toFixed(1)}% で、${CPU_IDLE_MIN}% を切っているため、重い処理を止めました。`,
-    WAIT_HINT,
-    `それでも厳しいままなら、待ち続けるか強行するかをユーザーに確かめてください。強行を認められたときだけ、${FORCE_MARK} を含めて実行し直します。`,
-    forceHint(toolName),
+    `${JUDGE_HEAD}（${why}）。`,
+    text,
+    '決め方は heavy-task skill の「重ねるかを決める」: 待つ・軽い形にする（テストを絞る・ワーカーを減らす）・先に軽い作業を進める・始める、のどれか。',
+    `始めると決めたら、${seenHint(toolName, ids)}その後に増えた重い処理があれば、もう一度止めて材料を返します。`,
+    'heavy-wait の mod があれば、実行中の処理が終わったときか空いたときに、材料を添えて通知するので、待つ間は軽い作業を進めてください。',
   ].join('\n');
 }
 
-// ほかのセッションが重い処理を始めて START_WINDOW_MS のうちは、空きを測っても、始めた処理の負荷がまだ出ていないことがあるので止める。
-// 2つのセッションがほぼ同時に測ると、どちらも空いて見えて両方が始めるため。
-// ADR: 鍵を持つのは始めてから決まった時間だけで、処理が終わるまでではない（ユーザーの決定）。空いていれば重い処理どうしも並べられ、終わりを取りこぼして皆が待つことも無いため。
-const START_WINDOW_MS = 60 * 1000;
-
-// heavy-wait の mod が、止めた理由の書き出しで見分けるので、文の形は変えない。
-function windowReason(toolName, held, now) {
-  const seconds = Math.max(1, Math.ceil((held.until - now) / 1000));
+function memoryReason({ toolName, text }) {
   return [
-    `ほかのセッションが重い処理を始めたところなので、重い処理を止めました (${held.root} の「${held.what}」、あと${seconds}秒)。始めた処理の負荷が CPU の空きに出るまで待つためです。`,
-    WAIT_HINT,
+    `${MEMORY_HEAD}。どう判断しても、今は重ねません（実行中の処理まで、打ち切りやスワップで落ちるか止まるため）。`,
+    text,
+    'heavy-wait の mod があれば、メモリが戻ったときに通知するので、待つ間は軽い作業を進めてください。',
     `急ぐ事情があればユーザーに確かめ、強行を認められたときだけ ${FORCE_MARK} を含めて実行し直します。`,
     forceHint(toolName),
   ].join('\n');
 }
 
-// 鍵の土台 (machine-locks skill)。同じリポジトリの隣の skill にある (hook は symlink を解いたパスで読まれる)。
-// 無ければ、始める瞬間の鍵を使わずに、空きだけを見る。
-function loadLocks() {
-  try {
-    return require(path.join(__dirname, '..', '..', 'machine-locks', 'scripts', 'locks.cjs'));
-  } catch {
-    return null;
-  }
+// 判断を求める理由。others は実行中の重い処理。
+function whyJudge(others, measured, added) {
+  if (added) return `一覧を見た後に、ほかの重い処理が ${added} 件増えた`;
+  if (others.length > 0) return `ほかの重い処理を ${others.length} 件実行中`;
+  if (measured.idle !== null && measured.idle < jobs.CPU_IDLE_MIN) return `CPU の空きが ${measured.idle.toFixed(0)}% で、${jobs.CPU_IDLE_MIN}% を切っている`;
+  return 'メモリの空きが少ない';
 }
 
-// 鍵を扱えないとき (ファイルを書けないなど) は、鍵を使わずに空きだけで決める (hook の不具合で作業を止めないため)。
-function tryLocks(fn) {
-  try {
-    return fn();
-  } catch {
-    return null;
-  }
-}
-
-// 重い処理を始めてよいか。session が無いときは、空きだけを見る。
-// ほかのセッションの始める瞬間の鍵を先に見るのは、効いていれば1秒かけて測らずに済むため。置くときにもう一度見るので、その間に置かれても重ならない。
-const HOOK_WAIT_MS = 5 * 60 * 1000;
-// GUARD_HEAVY_WAIT_MS と GUARD_HEAVY_POLL_MS はテスト専用のミリ秒指定。
-function testMillis(name, fallback) {
-  const value = process.env[name];
-  return value !== undefined && /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : fallback;
-}
-
-async function admit({ session, root, what, toolName, waitMs = 0 }) {
-  const locks = session ? loadLocks() : null;
-  const start = Date.now();
-  for (;;) {
-    let held = locks && tryLocks(() => locks.status('cpu', {}).lock);
-    let idle;
-    if (!held || held.session === session) {
-      idle = await cpuIdlePercent();
-      if (idle === null) return { ok: true, idle };
-      if (idle >= CPU_IDLE_MIN) {
-        const taken = locks && tryLocks(() => locks.acquire('cpu', { session, root, what, ms: START_WINDOW_MS }));
-        if (!taken || taken.ok) return { ok: true, idle };
-        held = taken.heldBy;
-      } else held = null;
+// 重い処理を始めてよいか決め、始めてよければ一覧に載せる。
+// 返すのは { ok: true, job? } か { ok: false, reason }。session が無ければ一覧に載せず、資源だけで決める。
+async function decide({ session, root, what, command, tab, foreground, ms, toolName, seen, force }) {
+  const measured = await jobs.measure();
+  const self = { session, terminal: process.env.HC_TERMINAL_ID || undefined };
+  const text = (list) => jobs.materials({ jobs: list, measured, terms: jobs.terminals(), self: session, selfTerminal: self.terminal });
+  if (measured.memory.critical && !force) return { ok: false, kind: 'memory', reason: memoryReason({ toolName, text: text(jobs.list()) }) };
+  const mode = force ? 'force' : seen ? 'seen' : jobs.roomy(measured) ? 'quiet' : null;
+  let admitted = null;
+  if (mode && session) {
+    try {
+      admitted = jobs.admit({ mode, seen: seen ?? undefined, session, terminal: self.terminal, root, what, command, tab, foreground, ms });
+    } catch {
+      // 一覧を扱えないとき（ファイルを書けないなど）は、一覧を使わずに資源だけで決める (hook の不具合で作業を止めないため)。
+      admitted = null;
     }
-    const now = Date.now();
-    const reason = held ? windowReason(toolName, held, now) : denyReason(toolName, idle);
-    const delay = held ? Math.max(0, held.until - now) + Math.random() * 1000 : testMillis('GUARD_HEAVY_POLL_MS', 15000);
-    if (waitMs === 0 || now - start >= waitMs) {
-      const waited = now - start;
-      const suffix = waitMs > 0 ? `\n${Math.ceil(waited / 1000)}秒待ちました。` : '';
-      return { ok: false, idle, reason: reason.replace('\n', `${suffix}\n`) };
-    }
-    await new Promise((resolve) => setTimeout(resolve, Math.min(delay, waitMs - (now - start))));
+    if (admitted === null) return { ok: true };
+    if (admitted.ok) return { ok: true, job: admitted.job };
+  } else if (mode) {
+    return { ok: true };
   }
+  const others = admitted?.jobs ?? jobs.list() ?? [];
+  const why = whyJudge(others, measured, seen && admitted ? admitted.added.length : 0);
+  return { ok: false, kind: 'judge', reason: judgeReason({ toolName, why, ids: others.map((job) => job.id), text: text(others) }) };
 }
 
-// 鍵に書く「何をするか」。止めたほかのセッションに見せる。
+// 鍵に書く「何をするか」と、タブへ渡したコマンド（run-in-tab.mjs が自分の予約を見つけるのに使う）。
 function describe(input, config, prePush, context) {
-  if (input.tool_name === 'Workflow') return 'Workflow';
-  const text = (heavySegments(input.tool_input?.command ?? '', config, prePush, context)[0] ?? []).join(' ');
-  return text.length > 80 ? `${text.slice(0, 79)}…` : text || '(重い処理)';
+  if (input.tool_name === 'Workflow') return { what: 'Workflow', tab: false };
+  const segment = heavySegments(input.tool_input?.command ?? '', config, prePush, context)[0] ?? [];
+  const text = segment.join(' ');
+  return { what: text.length > 80 ? `${text.slice(0, 79)}…` : text || '(重い処理)', tab: Boolean(segment.viaTab), command: segment.viaTab ? segment.sent : undefined };
+}
+
+// run-in-tab.mjs の --heavy で、--admit で載せた一覧の id を渡していれば true。--admit で判断して載せてあるので、二重に載せない。
+// id が、このセッションの --admit の載せたまだ始まっていない処理として一覧に生きていなければ（切れた・打ち間違い・ほかのセッションの id）、ふつうに判断する。
+function admittedTab(input, session) {
+  const command = input.tool_input?.command;
+  if (typeof command !== 'string') return false;
+  for (const words of commandSegments(command)) {
+    if (words.inPane || !/(^|[\\/])node(\.exe)?$/.test(words[0]) || !/(^|[\\/])run-in-tab\.mjs$/.test(words[1] ?? '')) continue;
+    const options = words.indexOf('--') < 0 ? words : words.slice(0, words.indexOf('--'));
+    const at = options.findIndex((word) => word === '--heavy' || word.startsWith('--heavy='));
+    const id = at < 0 ? undefined : words[at].startsWith('--heavy=') ? words[at].slice(8) : words[at + 1];
+    if (!id || !session) continue;
+    try {
+      if ((jobs.list() ?? []).some((job) => job.id === id && !job.adopted && !job.tab && (job.session === session || session.startsWith(`${job.session}:`)))) return true;
+    } catch {
+      // 一覧を読めなければ、ふつうに判断する。
+    }
+  }
+  return false;
+}
+
+// 始めるところとして一覧に載せておく長さ。タブで流すものはタブの側が引き取る（heavy-jobs.cjs の RESERVE_TAB_MS）。
+// 前景で流すものは Bash の timeout まで（既定 2 分・上限 10 分）、後ろで流すものと Workflow は終わりが分からないので 30 分。
+function reserveMs(input, tab) {
+  if (tab) return 5 * 60 * 1000;
+  if (input.tool_name === 'Workflow' || input.tool_input?.run_in_background) return 30 * 60 * 1000;
+  const timeout = Number(input.tool_input?.timeout);
+  return Math.min(Number.isFinite(timeout) && timeout > 0 ? timeout : 120_000, 600_000) + 30_000;
 }
 
 async function main() {
@@ -491,9 +497,15 @@ async function main() {
     return;
   }
   if (!isHeavy(input, config, prePush, context)) return;
+  const session = input.session_id ? (input.agent_id ? `${input.session_id}:${input.agent_id}` : input.session_id) : undefined;
+  // タブへ渡すものだけが重いときに限る（同じ行のタブの外の重い処理は、ふつうに判断する）。
+  if (admittedTab(input, session) && heavySegments(input.tool_input?.command ?? '', config, prePush, context).every((words) => words.inPane)) return;
 
-  const { ok, reason } = await admit({ session: input.agent_id ? `${input.session_id}:${input.agent_id}` : input.session_id, root: cwd, what: describe(input, config, prePush, context), toolName: input.tool_name, waitMs: testMillis('GUARD_HEAVY_WAIT_MS', HOOK_WAIT_MS) });
-  if (!ok) output({ permissionDecision: 'deny', permissionDecisionReason: reason });
+  const force = JSON.stringify(input.tool_input ?? {}).includes(FORCE_MARK);
+  const described = describe(input, config, prePush, context);
+  const foreground = !described.tab && input.tool_name !== 'Workflow' && !input.tool_input?.run_in_background;
+  const result = await decide({ session, root: cwd, ...described, foreground, ms: reserveMs(input, described.tab), toolName: input.tool_name, seen: seenOf(input), force });
+  if (!result.ok) output({ permissionDecision: 'deny', permissionDecisionReason: result.reason });
 }
 
 function argValue(name) {
@@ -501,41 +513,63 @@ function argValue(name) {
   return i === -1 ? undefined : process.argv[i + 1];
 }
 
-// heavy-wait の mod が、止めた後に流し直してよいかを測り直すのに使う。
-// 空き (測れなければ null) と、ほかのセッションの始める瞬間の鍵 (無ければ null) を JSON で1行出す。
+// heavy-wait の mod が、止めた後に判断し直す材料が出たかを見るのに使う。JSON を1行出す。
+// ids は実行中の重い処理の id、roomy は資源が空いているか、critical はメモリが尽きかけているか、text は材料の文。
 async function ready(session) {
-  const locks = loadLocks();
-  const held = locks && tryLocks(() => locks.status('cpu', {}).lock);
-  const idle = await cpuIdlePercent();
-  process.stdout.write(`${JSON.stringify({ idle, heldBy: held && held.session !== session ? held : null })}\n`);
+  const measured = await jobs.measure();
+  const list = jobs.list();
+  const text = jobs.materials({ jobs: list, measured, terms: jobs.terminals(), self: session, selfTerminal: process.env.HC_TERMINAL_ID });
+  process.stdout.write(`${JSON.stringify({ ids: (list ?? []).map((job) => job.id), roomy: jobs.roomy(measured), critical: measured.memory.critical, idle: measured.idle, text })}\n`);
 }
 
 // hook が拾わない重い処理を始める前に、hook と同じ判断をする (heavy-task skill の手順)。
-// 始めてよければ 0、待つなら理由を出して 1 で返す。
+// 始めてよければ一覧に載せて 0、判断が要るか止めたなら材料を出して 1 で返す。
 async function admitCommand() {
   const session = argValue('--session') ?? process.env.CLAUDE_CODE_SESSION_ID;
   const what = argValue('--what');
-  if (!session || !what) {
-    process.stderr.write('--what <何をするか> と、--session <自分を見分ける文字列> (Claude Code なら無くてよい) が要る\n');
+  const minutesText = argValue('--minutes') ?? '60';
+  const minutes = Number(minutesText);
+  if (!session || !what || !(minutes > 0)) {
+    process.stderr.write('--what <何をするか> と、--session <自分を見分ける文字列> (Claude Code なら無くてよい) が要る。--minutes は正の数\n');
     return 2;
   }
-  const wait = argValue('--wait');
-  const waitMs = wait !== undefined && /^\d+(?:\.\d+)?$/.test(wait) ? Number(wait) * 1000 : 0;
-  const result = await admit({ session, root: process.cwd(), what, waitMs });
-  const idle = result.idle == null ? '測れなかった' : `${result.idle.toFixed(1)}%`;
-  process.stdout.write(result.ok ? `始めてよい (CPU の空き: ${idle})\n` : `${result.reason}\n`);
-  return result.ok ? 0 : 1;
+  const seenText = argValue('--seen');
+  const seen = seenText === undefined ? null : seenText === 'none' ? [] : seenText.split(',').filter(Boolean);
+  const result = await decide({ session, root: process.cwd(), what, ms: minutes * 60_000, seen });
+  if (!result.ok) {
+    process.stdout.write(`${result.reason}\n`);
+    return 1;
+  }
+  const id = result.job?.id;
+  process.stdout.write(id ? `始めてよい（一覧の id: ${id}）。run-in-tab.mjs で流すなら --heavy ${id} を付け、ほかの流し方なら終わったときに --done ${id} を実行する。\n` : '始めてよい（一覧には載せていない）。\n');
+  return 0;
 }
 
-if (require.main === module && process.argv.includes('--ready')) {
-  ready(argValue('--ready')).catch(() => {});
-} else if (require.main === module && process.argv.includes('--admit')) {
-  admitCommand().then(
-    (code) => (process.exitCode = code),
+// 材料だけを出す。
+async function statusCommand() {
+  const session = argValue('--session') ?? process.env.CLAUDE_CODE_SESSION_ID;
+  const measured = await jobs.measure();
+  process.stdout.write(`${jobs.materials({ jobs: jobs.list(), measured, terms: jobs.terminals(), self: session, selfTerminal: process.env.HC_TERMINAL_ID })}\n`);
+  return 0;
+}
+
+function doneCommand() {
+  const id = argValue('--done');
+  if (!id) return 2;
+  process.stdout.write(jobs.end(id) ? `一覧から外した: ${id}\n` : `一覧に無かった: ${id}\n`);
+  return 0;
+}
+
+const commands = { '--ready': () => ready(argValue('--ready')), '--admit': admitCommand, '--status': statusCommand, '--done': doneCommand };
+const command = Object.keys(commands).find((name) => process.argv.includes(name));
+if (require.main === module && command) {
+  Promise.resolve(commands[command]()).then(
+    (code) => (process.exitCode = code ?? 0),
+    // 測れない・一覧を扱えないときは、止めずに始めてよいとする (--admit。hook と同じ)。
     () => (process.exitCode = 0),
   );
 } else if (require.main === module) {
   main().catch(() => {});
 } else {
-  module.exports = { commandSegments, hasPrePushHookAt, isHeavy, loadConfig, runsOutsideTab, outsideTabReason, segmentContext };
+  module.exports = { commandSegments, hasPrePushHookAt, isHeavy, loadConfig, runsOutsideTab, outsideTabReason, segmentContext, seenOf };
 }

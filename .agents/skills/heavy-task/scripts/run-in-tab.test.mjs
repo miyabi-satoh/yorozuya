@@ -56,6 +56,11 @@ function fakeBin(tool) {
     NODE_OPTIONS: [process.env.NODE_OPTIONS, preload].filter(Boolean).join(' '),
     PATH: `${bin}${path.delimiter}${process.env.PATH}`,
     SHELL: '/bin/sh',
+    // 重い処理の一覧（heavy-jobs.cjs）は、試しのホームに置き、ほんとうのセッションの予約を見つけない。
+    HOME: state,
+    USERPROFILE: state,
+    CLAUDE_CODE_SESSION_ID: '',
+    CLAUDE_PID: '',
   };
   return { env, state };
 }
@@ -336,4 +341,25 @@ test('hc の端末が終わりを記録しないまま終わった・消えた�
     assert.equal(result.status, 125);
     assert.match(result.stdout, /タブが閉じられました/);
   }
+});
+
+test('hook が載せたセッションの予約を、タブの側が引き取って処理の間だけ載せ、終われば外す', async () => {
+  const { env, state } = fakeHc();
+  const { createRequire } = await import('node:module');
+  const heavyJobs = createRequire(import.meta.url)('./heavy-jobs.cjs');
+  const options = { home: state };
+  const reserved = heavyJobs.admit({ ...options, mode: 'force', session: 's1', root: state, what: 'just ci', tab: true, command: 'just ci', ms: 60_000 }).job;
+  const dir = tmp();
+  const jobsFile = path.join(state, '.claude', 'locks', 'heavy-jobs.json');
+  const result = run({ ...env, CLAUDE_CODE_SESSION_ID: 's1' }, '--dir', dir, '--label', 'CI', '--expect', '5', '--', shellCommand(`cat '${jobsFile}'; echo`, `Get-Content '${jobsFile}'`));
+  assert.equal(result.status, 0, result.stdout);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'job.json'), 'utf8')).heavy, reserved.id);
+  const log = fs.readFileSync(path.join(dir, 'output.log'), 'utf8');
+  const during = JSON.parse(/^\[\{.*\}\]$/m.exec(log)?.[0] ?? assert.fail(log));
+  assert.equal(during[0].id, reserved.id);
+  assert.equal(during[0].adopted, true);
+  assert.equal(during[0].label, 'CI');
+  assert.ok(Number.isInteger(during[0].process));
+  assert.ok(during[0].expectEnd > Date.now());
+  assert.deepEqual(heavyJobs.list(options), []);
 });
