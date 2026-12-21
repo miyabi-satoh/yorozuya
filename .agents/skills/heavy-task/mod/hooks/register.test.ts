@@ -35,6 +35,9 @@ describe('rerunOf', () => {
   test('同じコマンド・強行の印を付けた形・別の端末へ渡した形を、流し直しとみなす', () => {
     expect(rerunOf('pnpm test', 'pnpm test')).toBe(true)
     expect(rerunOf('CLAUDE_FORCE_HEAVY=1 pnpm test', 'pnpm test')).toBe(true)
+    expect(rerunOf('cd web && CLAUDE_FORCE_HEAVY=1 pnpm test', 'pnpm test')).toBe(true)
+    expect(rerunOf('pnpm test 2>&1 | tail -20', 'pnpm test')).toBe(true)
+    expect(rerunOf("node run-in-tab.mjs -- 'pnpm test' 2>&1 | tail", 'pnpm test')).toBe(true)
     expect(rerunOf("node run-in-tab.mjs --label t -- 'pnpm test'", 'pnpm test')).toBe(true)
     expect(rerunOf("node run-in-tab.mjs -- 'echo '\\''a'\\'' && pnpm test'", "echo 'a' && pnpm test")).toBe(true)
   })

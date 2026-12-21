@@ -722,6 +722,7 @@ describe('入力を奪う操作', () => {
     expect(takesInputInBash("x=\"$(bash <<'EOF'\nosascript -e x\nEOF\n)\"")).toBe(true)
     expect(takesInputInBash("bash -c \"$(cat <<'EOF'\nosascript -e x\nEOF\n)\"")).toBe(true)
     expect(takesInputInBash("eval \"$(cat <<'EOF'\nxdotool key a\nEOF\n)\"")).toBe(true)
+    expect(takesInputInBash("osascript -e \"$(cat <<'EOF'\ntell application \\\"System Events\\\" to keystroke \\\"a\\\"\nEOF\n)\"")).toBe(true)
     expect(takesInputInBash("echo \"<<'EOF'\"\nosascript -e x")).toBe(true)
   })
 

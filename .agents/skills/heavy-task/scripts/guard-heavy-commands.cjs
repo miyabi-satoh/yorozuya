@@ -50,7 +50,7 @@ const DEFAULT_HEAVY = [
   'go build',
   'go test',
   // `docker build`・`docker buildx build`・`docker compose -f x.yml build`・`docker-compose --profile p up` など。オプションを挟んでよい。
-  { regex: `^(?:docker${PM_OPTIONS} (?:compose${PM_OPTIONS} (?:build|up)|build|buildx${PM_OPTIONS} build)|docker-compose${PM_OPTIONS} (?:build|up))(?=\\s|$)` },
+  { regex: `^(?:docker${PM_OPTIONS} (?:compose${PM_OPTIONS} (?:build|up)|build|(?:image|builder) build|buildx${PM_OPTIONS} (?:build|bake))|docker-compose${PM_OPTIONS} (?:build|up))(?=\\s|$)` },
 ];
 
 // heredoc・here-string の本文と引用の中身は、コミットメッセージや検索語なので見ない。

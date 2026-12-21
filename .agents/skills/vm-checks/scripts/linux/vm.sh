@@ -47,7 +47,13 @@ stop_vm() {
   return 0
 }
 # 鍵を失ったと分かったときだけ偽。確かめられなければ（node の失敗など）持っているとみなし、今までどおり VM を止めて鍵を外す。
-still_holds() { ! node "$LOCK" holds --pid "$$" 2>/dev/null | grep -q '"holds":false'; }
+still_holds() {
+  local out
+  out=$(node "$LOCK" holds --pid "$$" 2>/dev/null) || true
+  [[ "$out" == *'"holds":false'* ]] && return 1
+  [[ "$out" == *'"holds":true'* ]] || echo 'VM の鍵を持っているか確かめられないので、持っているとみなして片付けます' >&2
+  return 0
+}
 cleanup() {
   local code=$?
   trap - EXIT

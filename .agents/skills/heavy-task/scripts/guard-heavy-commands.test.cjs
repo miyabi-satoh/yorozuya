@@ -66,6 +66,8 @@ test('設定に書いたものと既定を重いとみなす', () => {
     'docker compose -f x.yml build',
     'docker-compose --profile p up',
     'docker --context c build .',
+    'docker image build .',
+    'docker buildx bake',
     "# don't skip this\njust ci",
     "echo ok # it's fine\njust ci",
   ]) {

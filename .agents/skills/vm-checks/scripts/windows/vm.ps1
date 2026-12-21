@@ -679,7 +679,9 @@ try {
                 }
                 # 見込みの時間を過ぎて鍵を刈られていたら、同じ VM を次の流し手が起動しているので、VM に触れない。
                 # 鍵を失ったと分かったときだけ触れない。確かめられなければ（node の失敗など）今までどおり止めて鍵を外す。
-                $holds = "$(& node $VmLock holds --pid $PID 2>$null)" -notmatch '"holds":false'
+                $held = "$(& node $VmLock holds --pid $PID 2>$null)"
+                $holds = $held -notmatch '"holds":false'
+                if ($held -notmatch '"holds":true') { Write-Warning 'VM の鍵を持っているか確かめられないので、持っているとみなして片付けます' }
                 if ($holds) { try { if ((Get-VmState $name) -eq 'Running') { Save-VmScreenshot $name (Join-Path $out 'end.png') } } catch { Write-Warning "画面を撮れませんでした: $_" } }
                 if ($session) { Close-GuestSession $session }
                 if ($holds) {

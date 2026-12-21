@@ -174,7 +174,7 @@ export const takesInputInBash = (command: string): boolean => {
       const outerCmds = start ? simpleCommands(line.slice(0, Math.max(0, start - 2))) : []
       const outer = basename(commandWords(outerCmds[outerCmds.length - 1]?.words ?? [])[0] ?? '')
       const receivers = [receiver, ...downstream]
-      if (receivers.some(name => INPUT_TOOLS.has(name))) return true
+      if ([...receivers, outer].some(name => INPUT_TOOLS.has(name))) return true
       if ([...receivers, outer].some(name => SHELLS.has(name) || name === 'ssh' || name === 'eval') && takesInputInBash(body.join('\n'))) return true
     }
   }
