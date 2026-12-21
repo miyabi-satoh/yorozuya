@@ -178,7 +178,11 @@ function withMutex(resource, options, fn) {
     } catch (error) {
       if (!isContended(error)) throw error;
       breakDeadMutex(mutex);
-      if (Date.now() > deadline) throw new Error(`${resource} の鍵のファイルを扱えなかった（${mutex} をほかのプロセスが持ったまま）`);
+      if (Date.now() > deadline) {
+        // EPERM が続いたなら、ほかのプロセスでなく権限の問題かもしれないので、そのエラーを添える。
+        const why = error.code === 'EEXIST' ? 'をほかのプロセスが持ったまま' : `を作れないまま: ${error.message}`;
+        throw new Error(`${resource} の鍵のファイルを扱えなかった（${mutex} ${why}）`);
+      }
       sleepSync(MUTEX_RETRY_MS);
     }
   }

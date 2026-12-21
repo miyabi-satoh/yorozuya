@@ -160,6 +160,42 @@ test('生きている持ち主が入ったばかりの取り合いのファイ�
   assert.equal(fs.readFileSync(mutex, 'utf8'), token);
 });
 
+// Windows のときだけの動きを、ほかの OS でも試すために、process.platform を差し替える。
+function asWindows(t) {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
+  t.after(() => Object.defineProperty(process, 'platform', platform));
+}
+
+// 取り合いのファイルを作る（flag: 'wx'）ときだけ、times 回 EPERM を投げる。
+function failCreate(t, times) {
+  const real = fs.writeFileSync;
+  const state = { failed: 0 };
+  t.mock.method(fs, 'writeFileSync', function (file, data, options) {
+    if (options?.flag === 'wx' && state.failed < times) {
+      state.failed++;
+      throw Object.assign(new Error('EPERM: operation not permitted, open'), { code: 'EPERM' });
+    }
+    return real.apply(this, arguments);
+  });
+  return state;
+}
+
+test('Windows で取り合いのファイルを作るときに EPERM が返っても、ほかが持っているとみて待ち直す', (t) => {
+  const dir = home();
+  asWindows(t);
+  const state = failCreate(t, 2);
+  assert.equal(locks.acquire('cpu', base(dir, { session: 'a' })).ok, true);
+  assert.equal(state.failed, 2);
+});
+
+test('EPERM が続いて諦めたときは、ほかが持っているとは言わず、そのエラーを添える', (t) => {
+  const dir = home();
+  asWindows(t);
+  failCreate(t, Infinity);
+  assert.throws(() => locks.acquire('cpu', base(dir, { session: 'a' })), /を作れないまま: EPERM/);
+});
+
 test('pid が使い回されて生きて見えても、1分より前に入ったままのものと、読めない札は消して進む', () => {
   const dir = home();
   const mutex = `${locks.lockPath('cpu', { home: dir })}.mutex`;
