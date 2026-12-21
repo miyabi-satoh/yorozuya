@@ -10,7 +10,7 @@
 - **一覧に処理の終わるまで載るのは、`run-in-tab.mjs`（hc の端末と Herdr のタブ）で実行したものだけ。** ほかの実行の仕方では、終わりが分からないので、決まった時間だけ載せる（`SKILL.md`「Claude Code では」）。hc の端末と Herdr の外の前景の処理は、終わった後も Bash の `timeout` まで一覧に残り、その間はほかのセッションに判断を求める（hook は始める前にしか呼ばれない）。同じセッションが並べて出した前景の処理は、後の処理を出した時点で前の処理を外すので、一覧に1つしか載らない
 - **同じマシンのセッションの状態は、hc の端末でだけ出る。** `hc ls` を読む。Herdr のペインの一覧は読まない
 - **mod は Claude Code の function hooks（早期アクセスの API）に頼っている。** 版ごとに変わりうる。Claude Code 2.1.289 で確認した
-- **一覧と判断の仕組みを実物で通したのは Windows 11 の hc の端末。** hook の判断・`--admit` の予約を `run-in-tab.mjs` のタブの側が引き取って終わりに外すところまで、Windows 11（hc 0.1.21・Node.js 26.15.1）で確認した。mod はテスト（`claude plugin test mod`）で確認した。macOS と Linux は、メモリの測り方（macOS の `memory_pressure`・`kern.memorystatus_vm_pressure_level`、Linux の `/proc/meminfo`）がコードにあるが、実物では試していない
+- **一覧と判断の仕組みを実物で通したのは、macOS・Linux・Windows 11 の hc の端末。** `--admit` の予約を `run-in-tab.mjs` のタブの側が引き取って終わりに外すところと、CPU とメモリの空き（macOS は `memory_pressure`・`kern.memorystatus_vm_pressure_level`、Linux は `/proc/meminfo`）が OS の値と合うところを、3つの OS で確認した。mod はテスト（`claude plugin test mod`）で確認した
 - **`run-in-tab.mjs` を実物で通したのは、macOS（Herdr 0.9.3・hc 0.1.21）と Windows 11 の hc の端末。** Windows は Git Bash を優先し、なければ `pwsh` で実行する。Windows で Git Bash が選ばれ、終了コードが残ることを hc の端末で確認した。Windows の Herdr のペインでは試していない
 - **`run-in-tab.mjs` のタブ名の頭には、タブを作成したセッションの名前を付ける。** hc では、呼び出し元の端末の title（`<名前>/<マシン>`）から読む。title を読めなければ、Claude Code の内部のファイル（`~/.claude/sessions/<pid>.json`）の名前が `<リポジトリ>-XX` の形のときだけそれを使い、ほかはリポジトリの名前を付ける。内部のファイルは公開された API ではないので、バージョンによって読めなくなりうる
 - **測れないとき・入力が読めないとき・一覧を扱えないときは、止めずに通す**
