@@ -438,14 +438,17 @@ function Open-GuestSession([string]$Name, [pscredential]$Credential, [datetime]$
 function Copy-GuestResults($Session, [string]$Out) {
     foreach ($item in @('out','output.txt','admin-output.txt')) {
         if (Invoke-Command -Session $Session -ArgumentList $item { param($i) Test-Path -LiteralPath "C:\vm-checks\$i" }) {
-            Copy-Item -FromSession $Session -LiteralPath "C:\vm-checks\$item" -Destination $Out -Recurse -Force
+            Invoke-SharedCopy { Copy-Item -FromSession $Session -LiteralPath "C:\vm-checks\$item" -Destination $Out -Recurse -Force }
         }
     }
 }
 function Copy-ToGuest($Session, [string]$Path, [string]$Destination, [switch]$Recurse) {
-    # FIX: VM の中で送ったばかりのファイルを別のプロセスが開いていると、Copy-Item は共有違反で失敗する (中身を書く所でも、後で時刻を書く所でも)。短い間隔で送り直す
+    Invoke-SharedCopy { Copy-Item -ToSession $Session -LiteralPath $Path -Destination $Destination -Recurse:$Recurse -Force }
+}
+function Invoke-SharedCopy([scriptblock]$Copy) {
+    # FIX: 送ったばかり・撮ったばかりのファイルを別のプロセスが開いていると、Copy-Item は共有違反で失敗する (中身を書く所でも、後で時刻を書く所でも)。短い間隔で送り直す
     for ($try = 1; ; $try++) {
-        try { Copy-Item -ToSession $Session -LiteralPath $Path -Destination $Destination -Recurse:$Recurse -Force; return }
+        try { & $Copy; return }
         catch {
             # 文は言語で変わるので HResult (0x80070020 は共有違反) で見分ける。VM の中の例外の HResult は SerializedRemoteException にあり、時刻を書く所の失敗はその内側に入る
             $remote = $_.Exception.SerializedRemoteException
@@ -605,40 +608,43 @@ function Save-VmScreenshot([string]$Name, [string]$File) {
 # テストだけ。Hyper-V と VM の中の処理を偽物に置き換える。
 if ($env:VM_CHECKS_HYPERV_SHIM) { . $env:VM_CHECKS_HYPERV_SHIM }
 
+# 頭のコメント (2行目から、# で始まる行が続く間) を使い方として出す
+function Get-Usage { foreach ($line in (Get-Content -LiteralPath $PSCommandPath | Select-Object -Skip 1)) { if ($line -notmatch '^#') { break }; $line -replace '^# ?', '' } }
+# 引数の誤り。Linux・macOS の流し手と同じく、使い方を標準エラーに出して 2 で終わる
+function Exit-Usage { foreach ($line in Get-Usage) { [Console]::Error.WriteLine($line) }; exit 2 }
 if ($args.Count -eq 0 -or $args[0] -in '-h','--help') {
-    # 頭のコメント (2行目から、# で始まる行が続く間) を使い方として出す
-    foreach ($line in (Get-Content -LiteralPath $PSCommandPath | Select-Object -Skip 1)) { if ($line -notmatch '^#') { break }; $line -replace '^# ?', '' }
+    Get-Usage
     exit 0
 }
 try {
     switch ($args[0]) {
         'status' {
-            if ($args.Count -ne 1) { exit 2 }
+            if ($args.Count -ne 1) { Exit-Usage }
             & node $VmLock status
             exit $LASTEXITCODE
         }
         'screenshot' {
-            if ($args.Count -ne 3 -or $args[1] -notmatch $VmNamePattern) { exit 2 }
+            if ($args.Count -ne 3 -or $args[1] -notmatch $VmNamePattern) { Exit-Usage }
             Save-VmScreenshot $args[1] $args[2]
             exit 0
         }
         'run' {
-            if ($args.Count -lt 2 -or $args[1] -notmatch $VmNamePattern) { exit 2 }
+            if ($args.Count -lt 2 -or $args[1] -notmatch $VmNamePattern) { Exit-Usage }
             $name = $args[1]; $opts = @{}; $lists = @('Files','GuestArgs'); $switches = @('Interactive','Staging')
             for ($i = 2; $i -lt $args.Count; $i++) {
                 $key = "$($args[$i])".TrimStart('-')
-                if ($key -notin @('Out','Files','AdminScript','GuestScript','GuestArgs','Interactive','Staging','Variant','Minutes','Wait','Boot') -or $opts.ContainsKey($key)) { exit 2 }
+                if ($key -notin @('Out','Files','AdminScript','GuestScript','GuestArgs','Interactive','Staging','Variant','Minutes','Wait','Boot') -or $opts.ContainsKey($key)) { Exit-Usage }
                 if ($key -in $switches) { $opts[$key] = $true; continue }
-                if (++$i -ge $args.Count) { exit 2 }
+                if (++$i -ge $args.Count) { Exit-Usage }
                 if ($key -in $lists) {
                     # -GuestArgs は残りをすべて取る (- で始まる値も GuestScript へ渡すため)。-Files は次のオプションまで
                     $values = @(); while ($i -lt $args.Count -and ($key -eq 'GuestArgs' -or "$($args[$i])" -notmatch '^-')) { $values += $args[$i]; $i++ }; $i--
-                    if (-not $values.Count) { exit 2 }; $opts[$key] = $values
+                    if (-not $values.Count) { Exit-Usage }; $opts[$key] = $values
                 } else { $opts[$key] = $args[$i] }
             }
-            if (-not $opts.GuestScript -or ($opts.Staging -and $opts.Variant)) { exit 2 }
+            if (-not $opts.GuestScript -or ($opts.Staging -and $opts.Variant)) { Exit-Usage }
             $minutes = if ($opts.Minutes) { $opts.Minutes } else { 60 }; $wait = if ($opts.ContainsKey('Wait')) { $opts.Wait } else { 60 }; $boot = if ($opts.Boot) { $opts.Boot } else { 5 }
-            if ("$minutes" -notmatch '^[1-9]\d*$' -or "$boot" -notmatch '^[1-9]\d*$' -or "$wait" -notmatch '^\d+(\.\d+)?$') { exit 2 }
+            if ("$minutes" -notmatch '^[1-9]\d*$' -or "$boot" -notmatch '^[1-9]\d*$' -or "$wait" -notmatch '^\d+(\.\d+)?$') { Exit-Usage }
             if ([double]$minutes -lt 5) { [Console]::Error.WriteLine('-Minutes は 5 以上にしてください (終わりの 3 分を、結果の持ち帰りと VM の停止に使うため)'); exit 2 }
             $config = Read-VmChecksConfig
             $vm = $config.hyperv.vms[$name]
@@ -667,36 +673,41 @@ try {
             } catch { [Console]::Error.WriteLine($_.Exception.Message); $code = 1 }
             finally {
                 if ($session) {
-                    try { Copy-GuestResults $session $out } catch { Write-Warning "出力を持ち帰れませんでした: $_" }
+                    # 持ち帰れなければ、撮った画面や録画が欠けているので、VM の中の処理が成功でも失敗で終わる
+                    try { Copy-GuestResults $session $out } catch { Write-Warning "出力を持ち帰れませんでした: $_"; if ($code -eq 0) { $code = 1 } }
                     if (Test-Path (Join-Path $out 'output.txt')) { Get-Content (Join-Path $out 'output.txt') | Write-Host }
                 }
-                try { if ((Get-VmState $name) -eq 'Running') { Save-VmScreenshot $name (Join-Path $out 'end.png') } } catch { Write-Warning "画面を撮れませんでした: $_" }
+                # 見込みの時間を過ぎて鍵を刈られていたら、同じ VM を次の流し手が起動しているので、VM に触れない。
+                $holds = "$(& node $VmLock holds --pid $PID 2>$null)" -match '"holds":true'
+                if ($holds) { try { if ((Get-VmState $name) -eq 'Running') { Save-VmScreenshot $name (Join-Path $out 'end.png') } } catch { Write-Warning "画面を撮れませんでした: $_" } }
                 if ($session) { Close-GuestSession $session }
-                try { Stop-VmHard $name } catch { Write-Warning "VM を止められませんでした: $_" }
-                try { $off = (Get-VmState $name) -eq 'Off' } catch { $off = $false }
-                Exit-VmLock $off
+                if ($holds) {
+                    try { Stop-VmHard $name } catch { Write-Warning "VM を止められませんでした: $_" }
+                    try { $off = (Get-VmState $name) -eq 'Off' } catch { $off = $false }
+                    Exit-VmLock $off
+                } else { Write-Warning 'VM の鍵がほかの流し手に移ったので、VM は止めません' }
                 Write-Host "結果: $out"
             }
             exit $code
         }
         { $_ -in 'create','start','setup','stage','variant' } {
             $operation = $args[0]
-            if ($args.Count -lt 2 -or $args[1] -notmatch $VmNamePattern) { exit 2 }
+            if ($args.Count -lt 2 -or $args[1] -notmatch $VmNamePattern) { Exit-Usage }
             $name = $args[1]; $options = @{}; $first = 2; $variant = $null
             if ($operation -eq 'variant') {
-                if ($args.Count -lt 3 -or "$($args[2])" -notmatch $VmNamePattern) { exit 2 }
+                if ($args.Count -lt 3 -or "$($args[2])" -notmatch $VmNamePattern) { Exit-Usage }
                 $variant = $args[2]; $first = 3
             }
             for ($i = $first; $i -lt $args.Count; $i++) {
                 $key = "$($args[$i])".TrimStart('-')
-                if ($options.ContainsKey($key) -or $key -notin @('Replace','Wait','Minutes','Boot')) { exit 2 }
-                if ($key -eq 'Replace') { if ($operation -ne 'create') { exit 2 }; $options[$key] = $true; continue }
-                if (($key -eq 'Minutes' -and $operation -eq 'create') -or ($key -eq 'Boot' -and $operation -notin 'setup','stage','variant') -or ++$i -ge $args.Count) { exit 2 }
+                if ($options.ContainsKey($key) -or $key -notin @('Replace','Wait','Minutes','Boot')) { Exit-Usage }
+                if ($key -eq 'Replace') { if ($operation -ne 'create') { Exit-Usage }; $options[$key] = $true; continue }
+                if (($key -eq 'Minutes' -and $operation -eq 'create') -or ($key -eq 'Boot' -and $operation -notin 'setup','stage','variant') -or ++$i -ge $args.Count) { Exit-Usage }
                 $options[$key] = $args[$i]
             }
             $minutes = if ($operation -eq 'create') { 30 } elseif ($options.Minutes) { $options.Minutes } elseif ($operation -in 'stage','variant') { 60 } else { 240 }
             $wait = if ($options.ContainsKey('Wait')) { $options.Wait } else { 60 }; $boot = if ($options.Boot) { $options.Boot } else { 10 }
-            if ("$minutes" -notmatch '^[1-9]\d*$' -or "$boot" -notmatch '^[1-9]\d*$' -or "$wait" -notmatch '^\d+(\.\d+)?$') { exit 2 }
+            if ("$minutes" -notmatch '^[1-9]\d*$' -or "$boot" -notmatch '^[1-9]\d*$' -or "$wait" -notmatch '^\d+(\.\d+)?$') { Exit-Usage }
             $config = Read-VmChecksConfig
             if (-not $config.hyperv -or -not $config.hyperv.vms -or -not $config.hyperv.vms[$name]) { throw "VM の設定がありません: $name" }
             $vm = $config.hyperv.vms[$name]; $exists = Test-VmExists $name
@@ -741,7 +752,7 @@ try {
             }
             exit $code
         }
-        default { [Console]::Error.WriteLine('未対応のコマンドです'); exit 2 }
+        default { [Console]::Error.WriteLine('未対応のコマンドです'); Exit-Usage }
     }
 } catch {
     [Console]::Error.WriteLine($_.Exception.Message)

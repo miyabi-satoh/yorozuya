@@ -46,10 +46,13 @@ stop_vm() {
   running && return 1
   return 0
 }
+still_holds() { node "$LOCK" holds --pid "$$" 2>/dev/null | grep -q '"holds":true'; }
 cleanup() {
   local code=$?
   trap - EXIT
   if [[ -n "$host_pid" ]]; then stop_host; fi
+  # 見込みの時間を過ぎて鍵を刈られていたら、同じ状態のフォルダーで次の流し手が起動しているので、VM に触れない。
+  if (( started )) && ! still_holds; then echo 'VM の鍵がほかの流し手に移ったので、VM は止めません' >&2; started=0; fi
   if (( started )) && [[ "${action:-}" == update ]]; then shutdown_vm || true; fi
   if (( started )); then stop_vm || echo 'qemu を止められませんでした' >&2; fi
   if [[ -n "$foreground_pid" ]]; then wait "$foreground_pid" 2>/dev/null || true; fi

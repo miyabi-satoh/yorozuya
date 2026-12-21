@@ -193,7 +193,8 @@ blockquote { margin: 0; padding: 8px 14px; border-left: 3px solid var(--line); c
       <dt>確認方法</dt>
       <dd>{どの経路を読んだか・何を試したか。テストがなぜ検出しないか}</dd>
       <dt>場所</dt>
-      <dd><code>{path}:{line}</code>、{依存} {版} <code>{path}:{line}</code></dd>
+      <dd><code>{path}:{line}</code>、{依存} {版} <code>{依存のソースの絶対パスか ~/ からのパス}:{line}</code></dd>
+      <!-- リポジトリのファイルはリポジトリからの相対パス、依存のソースは絶対パスか ~/ から書く。依存を相対パスで書くと、check-locations.mjs がリポジトリのファイルとして確かめ、src/ のような名前の重なりで NG にするか、別のファイルの長さで判定する -->
       <dt>直す方向</dt>
       <dd>{1〜2文}</dd>
       <!-- 要るときだけ: 未確認の所 / 根拠 (資料の引用は blockquote) / 決めごととの食い違い / 同じ根の症状 / {版}の理由 -->

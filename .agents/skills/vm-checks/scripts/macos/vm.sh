@@ -75,10 +75,13 @@ shutdown_vm() {
   wait "$tart_pid" 2>/dev/null || true
   started=0
 }
+still_holds() { node "$LOCK" holds --pid "$$" 2>/dev/null | grep -q '"holds":true'; }
 cleanup() {
   local code=$?
   trap - EXIT
   if [[ -n "$host_pid" ]]; then stop_host; fi
+  # 見込みの時間を過ぎて鍵を刈られていたら、同じ VM と状態のフォルダーを次の流し手が使っているので、触れない。
+  if (( locked )) && ! still_holds; then echo 'VM の鍵がほかの流し手に移ったので、VM と状態のフォルダーには触れません' >&2; started=0; locked=0; fi
   if (( started )); then
     if [[ -z "$clone" ]]; then shutdown_vm || true; fi
     stop_vm || echo 'tart run を止められませんでした' >&2
