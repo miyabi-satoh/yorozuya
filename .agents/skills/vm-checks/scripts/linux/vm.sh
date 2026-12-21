@@ -46,7 +46,8 @@ stop_vm() {
   running && return 1
   return 0
 }
-still_holds() { node "$LOCK" holds --pid "$$" 2>/dev/null | grep -q '"holds":true'; }
+# 鍵を失ったと分かったときだけ偽。確かめられなければ（node の失敗など）持っているとみなし、今までどおり VM を止めて鍵を外す。
+still_holds() { ! node "$LOCK" holds --pid "$$" 2>/dev/null | grep -q '"holds":false'; }
 cleanup() {
   local code=$?
   trap - EXIT

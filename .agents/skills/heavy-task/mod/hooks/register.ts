@@ -23,12 +23,16 @@ const commandOf = (e: unknown) => {
   return typeof script === 'string' ? 'Workflow' : '(コマンド不明)'
 }
 
-// 止められた処理を流し直したかを見る。強行の印（CLAUDE_FORCE_HEAVY=1）を頭に付けた形と、
-// 別の端末へ渡した形（run-in-tab.mjs … -- '<コマンド>'）も、止められたコマンドを含めば流し直したとみなす。
+// 止められた処理を流し直したかを見る。同じコマンドのほか、強行の印（CLAUDE_FORCE_HEAVY=1）を頭に付けた形と、
+// 別の端末へ渡した形（run-in-tab.mjs … -- '<コマンド>'）も流し直しとみなす。止められた文を引数に含むだけのもの
+// （echo・git commit -m・pnpm test:unit など）は数えない。待ちが解けて、空いた知らせが出なくなるため。
 export const rerunOf = (command: string, stopped: string) => {
-  const strip = (text: string) => text.replace(/(^|[;&|(\s])CLAUDE_FORCE_HEAVY=1\s+/g, '$1').trim()
+  const strip = (text: string) => text.trim().replace(/^CLAUDE_FORCE_HEAVY=1\s+/, '').trim()
   const target = strip(stopped)
-  return target !== '' && strip(command).includes(target)
+  if (target === '') return false
+  if (strip(command) === target) return true
+  const sent = command.match(/run-in-tab\.mjs\s(?:.*?\s)?--\s+'((?:[^']|'\\'')*)'\s*$/s)
+  return sent !== null && strip(sent[1].replace(/'\\''/g, "'")) === target
 }
 
 // 止めた hook と同じ判断で測る（このスキルの scripts/guard-heavy-commands.cjs を --ready で呼ぶ）。

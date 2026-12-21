@@ -170,9 +170,12 @@ export const takesInputInBash = (command: string): boolean => {
       while (++i < lines.length && (match[1] ? lines[i].replace(/^\t+/, '') : lines[i]) !== match[3]) body.push(lines[i])
       // 区切りを引用しない heredoc（<<EOF）は、本文のコマンド置換をシェルが実行する。引用した区切り（<<'EOF'）の本文は文字のまま。
       if (!match[2]) for (const sub of body.join('\n').match(/\$\([^)]*\)|`[^`]*`/g) ?? []) kept.push(`: ${sub}`)
+      // コマンド置換の中の heredoc は、置換の結果を受けるコマンド（bash -c "$(cat <<'EOF' …)"・eval・ssh）が本文を実行することがある。
+      const outerCmds = start ? simpleCommands(line.slice(0, Math.max(0, start - 2))) : []
+      const outer = basename(commandWords(outerCmds[outerCmds.length - 1]?.words ?? [])[0] ?? '')
       const receivers = [receiver, ...downstream]
       if (receivers.some(name => INPUT_TOOLS.has(name))) return true
-      if (receivers.some(name => SHELLS.has(name) || name === 'ssh') && takesInputInBash(body.join('\n'))) return true
+      if ([...receivers, outer].some(name => SHELLS.has(name) || name === 'ssh' || name === 'eval') && takesInputInBash(body.join('\n'))) return true
     }
   }
   const cmds = simpleCommands(kept.join('\n'))

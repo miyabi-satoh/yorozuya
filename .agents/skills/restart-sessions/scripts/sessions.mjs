@@ -8,7 +8,7 @@
 // 仕事を終えた子が、最終報告を返す宛名を引くのに使う（exit-self.md「親へ結果を返す」）。
 //   {"kind":"user"}（親はユーザー。SendMessage は送らない）
 //   {"kind":"unknown"}（自分が一覧に無い。依頼文に宛名があればそこへ返す）
-//   {"kind":"session","name":"my-mac-local-quiet-comet","live":true,"title":…,"sid":…}（name は SendMessage の宛名。live が false なら、親は終わっている）
+//   {"kind":"session","name":"my-mac-local-quiet-comet","live":true,"title":…,"sid":…}（name は SendMessage の宛名。live が false で unreachable が無ければ、親は終わっている）
 //   {"kind":"session","name":"","live":false,"unreachable":true,…}（親の行は開いているが、親のマシンがつながっていない。生死は分からない）
 // `claim <12桁>`・`release <12桁>`・`claims` は、着手の印を付ける・外す・並べる（sessions.md「着手のマーク」）。呼び出し元の端末から自分の行を引いて渡す。
 // 結果は JSON を標準出力に1行で出す。失敗は SKIP で終了コード 1。届かずに溜めた書き込みは {"queued":true} で終了コード 0。
@@ -27,6 +27,8 @@ const { log, skip } = reporter('sessions');
 // macOS の Node は書き込みを非同期で行うので、パイプが一度に受ける 64 KiB を超えた分を捨てて終わる（2026-12-21 に list で起きた）。
 // 書き終わりのコールバックで終わり、それまでは先へ進ませない（top-level await で止める）。
 const finish = async (text, code = 0) => {
+  // 読む側が先に閉じた（EPIPE）ときも、捕まえない例外で終了コードを変えずに終わる。
+  process.stdout.on('error', () => process.exit(code));
   process.stdout.write(text, () => process.exit(code));
   await new Promise(() => {});
 };

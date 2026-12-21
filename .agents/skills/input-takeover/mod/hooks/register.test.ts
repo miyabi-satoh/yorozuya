@@ -720,6 +720,8 @@ describe('入力を奪う操作', () => {
     expect(takesInputInBash("git commit -m \"$(cat <<'EOF'\n`xdotool` と `screencapture -l` を見る\nEOF\n)\" && echo ok")).toBe(false)
     expect(takesInputInBash("gh pr create --body \"$(cat <<EOF\n`osascript -e x`\nEOF\n)\"")).toBe(true)
     expect(takesInputInBash("x=\"$(bash <<'EOF'\nosascript -e x\nEOF\n)\"")).toBe(true)
+    expect(takesInputInBash("bash -c \"$(cat <<'EOF'\nosascript -e x\nEOF\n)\"")).toBe(true)
+    expect(takesInputInBash("eval \"$(cat <<'EOF'\nxdotool key a\nEOF\n)\"")).toBe(true)
     expect(takesInputInBash("echo \"<<'EOF'\"\nosascript -e x")).toBe(true)
   })
 

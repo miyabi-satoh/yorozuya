@@ -39,7 +39,7 @@ launch.mjs --title <作業の題> --cwd <作業フォルダー> [--on <hc のマ
 
 ## 親を引く: `scripts/sessions.mjs parent`
 
-呼び出し元の親を返す。`{"kind":"user"}` なら親はユーザー。`{"kind":"unknown"}` なら自分が一覧にない（起動の記録がまだ届いていないなど）。`{"kind":"session","name":…,"live":…}` なら、`name` が SendMessage の宛名（同じマシンのセッションは hc の title と別の名前になる）で、`live` が false なら親は終わっている。
+呼び出し元の親を返す。`{"kind":"user"}` なら親はユーザー。`{"kind":"unknown"}` なら自分が一覧にない（起動の記録がまだ届いていないなど）。`{"kind":"session","name":…,"live":…}` なら、`name` が SendMessage の宛名（同じマシンのセッションは hc の title と別の名前になる）で、`live` が false なら親は終わっている。`"unreachable":true` が付いていれば、親の行は開いているが親のマシンがつながっておらず、生死は分からない（`name` は空。送り方は exit-self.md「親へ結果を返す」）。
 
 ## 子を見る・止める
 

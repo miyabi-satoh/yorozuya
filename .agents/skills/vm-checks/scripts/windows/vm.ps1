@@ -678,7 +678,8 @@ try {
                     if (Test-Path (Join-Path $out 'output.txt')) { Get-Content (Join-Path $out 'output.txt') | Write-Host }
                 }
                 # 見込みの時間を過ぎて鍵を刈られていたら、同じ VM を次の流し手が起動しているので、VM に触れない。
-                $holds = "$(& node $VmLock holds --pid $PID 2>$null)" -match '"holds":true'
+                # 鍵を失ったと分かったときだけ触れない。確かめられなければ（node の失敗など）今までどおり止めて鍵を外す。
+                $holds = "$(& node $VmLock holds --pid $PID 2>$null)" -notmatch '"holds":false'
                 if ($holds) { try { if ((Get-VmState $name) -eq 'Running') { Save-VmScreenshot $name (Join-Path $out 'end.png') } } catch { Write-Warning "画面を撮れませんでした: $_" } }
                 if ($session) { Close-GuestSession $session }
                 if ($holds) {

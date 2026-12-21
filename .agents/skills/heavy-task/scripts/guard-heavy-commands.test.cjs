@@ -63,6 +63,9 @@ test('設定に書いたものと既定を重いとみなす', () => {
     'yarn workspace web add zod',
     'docker compose build',
     'docker buildx build .',
+    'docker compose -f x.yml build',
+    'docker-compose --profile p up',
+    'docker --context c build .',
     "# don't skip this\njust ci",
     "echo ok # it's fine\njust ci",
   ]) {
