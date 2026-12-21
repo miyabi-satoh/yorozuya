@@ -161,6 +161,11 @@ function breakDeadMutex(mutex) {
   if (readText(mutex) === token) fs.rmSync(mutex, { force: true });
 }
 
+// ほかのプロセスが持っているので、待てば作れるか。
+// FIX: Windows では、取り合いの最中に作ると、EEXIST でなく EPERM が返ることがある（2026-12-21 に、負荷の下で同時に取りに来たときに実際に起きた。
+// 持ち主が消した直後の名前が削除待ちで残るためとみているが、決めきれていない）。待てば作れるので、EEXIST と同じに待ち直す。
+const isContended = (error) => error.code === 'EEXIST' || (process.platform === 'win32' && error.code === 'EPERM');
+
 function withMutex(resource, options, fn) {
   fs.mkdirSync(lockDir(options), { recursive: true });
   const mutex = `${lockPath(resource, options)}.mutex`;
@@ -171,9 +176,13 @@ function withMutex(resource, options, fn) {
       fs.writeFileSync(mutex, token, { flag: 'wx' });
       break;
     } catch (error) {
-      if (error.code !== 'EEXIST') throw error;
+      if (!isContended(error)) throw error;
       breakDeadMutex(mutex);
-      if (Date.now() > deadline) throw new Error(`${resource} の鍵のファイルを扱えなかった（${mutex} をほかのプロセスが持ったまま）`);
+      if (Date.now() > deadline) {
+        // EPERM が続いたなら、ほかのプロセスでなく権限の問題かもしれないので、そのエラーを添える。
+        const why = error.code === 'EEXIST' ? 'をほかのプロセスが持ったまま' : `を作れないまま: ${error.message}`;
+        throw new Error(`${resource} の鍵のファイルを扱えなかった（${mutex} ${why}）`);
+      }
       sleepSync(MUTEX_RETRY_MS);
     }
   }

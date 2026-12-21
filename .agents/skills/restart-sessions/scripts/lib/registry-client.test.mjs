@@ -1,6 +1,7 @@
 // node --test lib/registry-client.test.mjs
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -222,6 +223,32 @@ test('着手の印は溜めない。届かなければ失敗にし、claims は�
     assert.deepEqual(sent, ['claims']);
     assert.equal(fs.readFileSync(spool, 'utf8').trim().split('\n').length, 1);
   } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Windows で鍵を作るときに EPERM が返っても、鍵なしで進まずに待ち直す', (t) => {
+  const dir = tmp();
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
+  const real = fs.openSync;
+  let failed = 0;
+  const mocked = t.mock.method(fs, 'openSync', function (file, flags, ...rest) {
+    if (flags === 'wx' && failed < 2) {
+      failed++;
+      throw Object.assign(new Error('EPERM: operation not permitted, open'), { code: 'EPERM' });
+    }
+    return real.call(this, file, flags, ...rest);
+  });
+  // registry-client.mjs は node:fs から名前で import しているので、差し替えを ESM の側にも写す。
+  syncBuiltinESMExports();
+  try {
+    assert.equal(withLock(path.join(dir, 'spool.jsonl'), (held) => held, { waitMs: 2000 }), true);
+    assert.equal(failed, 2);
+  } finally {
+    mocked.mock.restore();
+    syncBuiltinESMExports();
+    Object.defineProperty(process, 'platform', platform);
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

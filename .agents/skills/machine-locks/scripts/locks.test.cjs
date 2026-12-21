@@ -110,19 +110,30 @@ test('自分の鍵だけを外し、切れた自分の鍵も外して返す', ()
   assert.deepEqual(locks.release('input', { home: dir, session: 'a', now: 0 }), { released: null });
 });
 
+// CLI を子で流し、出した JSON を返す。0 以外で終わったら、その stderr を添えて落とす（時々落ちたときに理由が残るように）。
+// 出力は close で読む（exit の時点では、stdout を読み切っていないことがある）。
+function runCli(args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [CLI, ...args]);
+    let out = '';
+    let err = '';
+    child.stdout.on('data', (chunk) => (out += chunk));
+    child.stderr.on('data', (chunk) => (err += chunk));
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code !== 0) reject(new Error(`locks.cjs ${args[0]} が ${code} で終わった: ${err.trim()}`));
+      else resolve(JSON.parse(out));
+    });
+  });
+}
+
 test('同時に取りに来ても、取れるのは1つだけ', async () => {
   const dir = home();
   const runs = Array.from({ length: 8 }, (_, i) =>
-    new Promise((resolve) => {
-      const child = spawn(process.execPath, [CLI, 'acquire', 'cpu', '--home', dir, '--session', `s${i}`, '--root', `/p/${i}`, '--what', 'build', '--ms', '60000']);
-      let out = '';
-      child.stdout.on('data', (chunk) => (out += chunk));
-      child.on('exit', (code) => resolve({ code, out }));
-    }),
+    runCli(['acquire', 'cpu', '--home', dir, '--session', `s${i}`, '--root', `/p/${i}`, '--what', 'build', '--ms', '60000']),
   );
   const results = await Promise.all(runs);
-  assert.ok(results.every((r) => r.code === 0));
-  assert.equal(results.filter((r) => JSON.parse(r.out).ok).length, 1);
+  assert.equal(results.filter((r) => r.ok).length, 1);
 });
 
 // 終わったプロセスの pid を得る。
@@ -147,6 +158,42 @@ test('生きている持ち主が入ったばかりの取り合いのファイ�
   fs.writeFileSync(mutex, token);
   assert.throws(() => locks.acquire('cpu', base(dir, { session: 'a' })), /cpu の鍵のファイルを扱えなかった/);
   assert.equal(fs.readFileSync(mutex, 'utf8'), token);
+});
+
+// Windows のときだけの動きを、ほかの OS でも試すために、process.platform を差し替える。
+function asWindows(t) {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
+  t.after(() => Object.defineProperty(process, 'platform', platform));
+}
+
+// 取り合いのファイルを作る（flag: 'wx'）ときだけ、times 回 EPERM を投げる。
+function failCreate(t, times) {
+  const real = fs.writeFileSync;
+  const state = { failed: 0 };
+  t.mock.method(fs, 'writeFileSync', function (file, data, options) {
+    if (options?.flag === 'wx' && state.failed < times) {
+      state.failed++;
+      throw Object.assign(new Error('EPERM: operation not permitted, open'), { code: 'EPERM' });
+    }
+    return real.apply(this, arguments);
+  });
+  return state;
+}
+
+test('Windows で取り合いのファイルを作るときに EPERM が返っても、ほかが持っているとみて待ち直す', (t) => {
+  const dir = home();
+  asWindows(t);
+  const state = failCreate(t, 2);
+  assert.equal(locks.acquire('cpu', base(dir, { session: 'a' })).ok, true);
+  assert.equal(state.failed, 2);
+});
+
+test('EPERM が続いて諦めたときは、ほかが持っているとは言わず、そのエラーを添える', (t) => {
+  const dir = home();
+  asWindows(t);
+  failCreate(t, Infinity);
+  assert.throws(() => locks.acquire('cpu', base(dir, { session: 'a' })), /を作れないまま: EPERM/);
 });
 
 test('pid が使い回されて生きて見えても、1分より前に入ったままのものと、読めない札は消して進む', () => {
@@ -205,14 +252,7 @@ test('claim は、同じ札を初めて取ったときだけ true で、古い�
   assert.deepEqual(locks.claim('input', opts({ key: 'k', session: 'b' })), { claimed: false, by: 'a' });
   assert.equal(locks.claim('input', opts({ key: 'k', session: 'b', now: 20_000 })).claimed, true, '古い札は無いものとみなす');
 
-  const runs = Array.from({ length: 8 }, (_, i) =>
-    new Promise((resolve) => {
-      const child = spawn(process.execPath, [CLI, 'claim', 'cpu', '--home', dir, '--session', `s${i}`, '--key', 'same']);
-      let out = '';
-      child.stdout.on('data', (chunk) => (out += chunk));
-      child.on('exit', () => resolve(JSON.parse(out)));
-    }),
-  );
+  const runs = Array.from({ length: 8 }, (_, i) => runCli(['claim', 'cpu', '--home', dir, '--session', `s${i}`, '--key', 'same']));
   assert.equal((await Promise.all(runs)).filter((r) => r.claimed).length, 1);
 });
 
