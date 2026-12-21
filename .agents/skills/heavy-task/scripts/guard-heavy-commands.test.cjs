@@ -56,6 +56,15 @@ test('設定に書いたものと既定を重いとみなす', () => {
     'env X=1 just ci',
     'nice -n 10 just test',
     'if true; then just ci; fi',
+    'pnpm --filter web add zod',
+    'pnpm -C web install',
+    'pnpm -r install',
+    'npm --prefix web ci',
+    'yarn workspace web add zod',
+    'docker compose build',
+    'docker buildx build .',
+    "# don't skip this\njust ci",
+    "echo ok # it's fine\njust ci",
   ]) {
     assert.equal(heavy(bash(command)), true, command);
   }

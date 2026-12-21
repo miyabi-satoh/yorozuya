@@ -237,6 +237,17 @@ function readTabScreen(job) {
 
 const screenCommand = (job) => (job.hc ? `hc read ${job.hc}` : `herdr pane read ${job.pane} --lines 20`);
 
+// FIX: Git Bash の `/c/...` は、Windows の node では `C:\c\...` と解決されるので、ドライブの形に直す（guard-heavy-commands.cjs の hasPrePushHookAt と同じ）。
+function fromGitBashPath(value) {
+  return process.platform === 'win32' && typeof value === 'string' ? value.replace(/^\/([a-zA-Z])(\/|$)/, '$1:/') : value;
+}
+
+// 案内に載せるパス。Windows の `C:\Users\…` を引用せずに Git Bash へ貼ると \ が落ちるので、/ で区切って単一引用符で包む。
+function pastable(value) {
+  const text = process.platform === 'win32' ? value.replace(/\\/g, '/') : value;
+  return `'${text.replace(/'/g, `'\\''`)}'`;
+}
+
 function overrunReport(dir, job, minutes, tailLines) {
   let grown = '';
   try {
@@ -248,7 +259,7 @@ function overrunReport(dir, job, minutes, tailLines) {
   console.log(`--- ログの末尾 ${tailLines} 行 ---\n${tailOf(logFile(dir), tailLines)}\n---`);
   console.log(
     `見込みの ${minutes} 分を過ぎても終わっていません。タブは動いたままです（${job.label}、${job.hc ?? job.tab}）。\n${grown}` +
-      `ログ: ${logFile(dir)}\n画面: ${screenCommand(job)}\n進んでいるかを確かめ、待ち直すなら --attach ${dir} --expect <分>、止めるならタブを閉じる。`,
+      `ログ: ${logFile(dir)}\n画面: ${screenCommand(job)}\n進んでいるかを確かめ、待ち直すなら --attach ${pastable(dir)} --expect <分>、止めるならタブを閉じる。`,
   );
   return EXIT_OVERRUN;
 }
@@ -357,11 +368,11 @@ function callerBash() {
 
 function start({ command, label, cwd, dir }) {
   const name = label ?? command.trim().split(/\s+/).slice(0, 2).join(' ');
-  const jobDir = dir ? path.resolve(dir) : defaultDir(name);
+  const jobDir = dir ? path.resolve(fromGitBashPath(dir)) : defaultDir(name);
   fs.mkdirSync(jobDir, { recursive: true });
   // 前の回の exit.json を、今の回の結果として読まないため。
   if (fs.existsSync(jobFile(jobDir))) throw new Error(`前の回の結果がある置き場です: ${jobDir}`);
-  const jobCwd = path.resolve(cwd ?? process.cwd());
+  const jobCwd = path.resolve(fromGitBashPath(cwd) ?? process.cwd());
   const tabName = `${ownerName(jobCwd)}: ${name}`;
   const bash = callerBash();
   const runCommand = `node "${fileURLToPath(import.meta.url)}" --runner "${jobDir}"`;
@@ -458,7 +469,7 @@ async function main() {
     console.error('hc の端末でも Herdr の中でもないので、タブで流せません（HC_TERMINAL_ID が無く、HERDR_ENV=1 でもない）。');
     return 2;
   }
-  if (options.attach) return waitFor(options.attach, options.tail, options.expect);
+  if (options.attach) return waitFor(path.resolve(fromGitBashPath(options.attach)), options.tail, options.expect);
   if (!options.command?.trim()) {
     console.error("コマンドがありません: run-in-tab.mjs [--label <用途>] -- '<コマンド>'");
     return 2;

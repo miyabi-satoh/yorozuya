@@ -112,8 +112,10 @@ const shellQuote = (value) => `'${String(value).replace(/'/g, `'\\''`)}'`;
 const request = restartRequest(sent);
 // 起動の --model・--effort は旧の端末から引き継ぐ（/model で後から変えた分は引き継げない）。
 const flags = claudeFlagsOf(info);
+// 依頼は起動の引数で渡す。上がってから打つと Remote Control の名前が付かず、`@<資料>` だけでは
+// 次の抜き出しが前の資料とみなす依頼の定型（extract-transcript.mjs の HANDOFF_PROMPT）も付かない。
 const recovery =
-  `新しいセッションで続けるなら、「hc run --bg --no-parent --cwd ${shellQuote(cwd)} -- claude${flags.map((f) => ` ${shellQuote(f)}`).join('')}」で起動し、上がったら '@${sent}' を打つ。` +
+  `新しいセッションで続けるなら、「hc run --bg --no-parent --cwd ${shellQuote(cwd)} -- claude${flags.map((f) => ` ${shellQuote(f)}`).join('')} ${shellQuote(request)}」で起動する。` +
   `元の会話に戻るなら 'claude --resume ${sid}'`;
 
 // 入力欄に書きかけがあれば送らない。/exit が書きかけの末尾につながり、書きかけごと送信される（Herdr 版と同じ）。
@@ -175,7 +177,7 @@ if (started.result === 'exited') fail(`新しい端末 ${created} の claude が
 noteMove(moveRow({ from: target, to: created, sid, name: newName }));
 if (started.result === 'blocked') fail(`新しい端末 ${created} がダイアログで止まっている。端末で答えてもらえば、資料を読み始める`);
 if (started.result !== 'started') {
-  fail(`起動はしたが資料を読み始めたのを確かめられない。'hc read ${created}' で見て、入力欄に依頼が残っていれば 'hc keys ${created} enter'、空なら @${sent} と打つ`);
+  fail(`起動はしたが資料を読み始めたのを確かめられない。'hc read ${created}' で見て、入力欄に依頼が残っていれば 'hc keys ${created} enter'、空なら「${request}」と打つ`);
 }
 
 process.stdout.write(`OK\t${created}\t${newName || created}\t${handoff}\tresume:${sid}\n`);

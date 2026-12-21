@@ -93,7 +93,9 @@ function readCache() {
 }
 
 const cached = readCache();
-const age = cached ? Date.now() - cached.fetchedAt : Infinity;
+// 枠のリセットの時刻を過ぎたキャッシュは、リセット前の値なので使わない（新しいとみなさず、取り直しの失敗の代わりにもしない）。
+const pastReset = [cached?.primary, cached?.secondary].some((w) => w && w.resetsAt * 1000 <= Date.now());
+const age = cached && !pastReset ? Date.now() - cached.fetchedAt : Infinity;
 
 if (!process.argv.includes('--force') && age < CACHE_FRESH_MS) {
   console.log(JSON.stringify({ ...cached, stale: false }));

@@ -9,6 +9,7 @@
 //   {"kind":"user"}（親はユーザー。SendMessage は送らない）
 //   {"kind":"unknown"}（自分が一覧に無い。依頼文に宛名があればそこへ返す）
 //   {"kind":"session","name":"my-mac-local-quiet-comet","live":true,"title":…,"sid":…}（name は SendMessage の宛名。live が false なら、親は終わっている）
+//   {"kind":"session","name":"","live":false,"unreachable":true,…}（親の行は開いているが、親のマシンがつながっていない。生死は分からない）
 // `claim <12桁>`・`release <12桁>`・`claims` は、着手の印を付ける・外す・並べる（sessions.md「着手のマーク」）。呼び出し元の端末から自分の行を引いて渡す。
 // 結果は JSON を標準出力に1行で出す。失敗は SKIP で終了コード 1。届かずに溜めた書き込みは {"queued":true} で終了コード 0。
 //
@@ -21,6 +22,14 @@ import { callRegistry, localHost, REFUSED, registryConfig } from './lib/registry
 import { applyOp, canonicalHost, isOpenRow, openRegistry, RefusedError } from './lib/registry.mjs';
 
 const { log, skip } = reporter('sessions');
+
+// 標準出力に書き終えてから終わる。書いた直後に process.exit を呼ぶと、標準出力がパイプのとき（hc exec の下など）、
+// macOS の Node は書き込みを非同期で行うので、パイプが一度に受ける 64 KiB を超えた分を捨てて終わる（2026-12-21 に list で起きた）。
+// 書き終わりのコールバックで終わり、それまでは先へ進ませない（top-level await で止める）。
+const finish = async (text, code = 0) => {
+  process.stdout.write(text, () => process.exit(code));
+  await new Promise(() => {});
+};
 const argv = process.argv.slice(2);
 
 // --rpc で中身を断るとき（引数の誤り・知らない操作）だけ、REFUSED の印を付けて終了コード 1 で返す。呼んだ側は、この印のあるものだけを
@@ -52,15 +61,16 @@ if (argv[0] === '--rpc') {
   } catch (error) {
     tempfail(`一覧のファイル（${config.db}）を開けない: ${error.message}`);
   }
+  let out;
   try {
-    process.stdout.write(`${JSON.stringify(applyOp(db, request?.op, request?.args ?? {}))}\n`);
+    out = `${JSON.stringify(applyOp(db, request?.op, request?.args ?? {}))}\n`;
   } catch (error) {
     if (error instanceof RefusedError) refuse(`${request?.op}: ${error.message}`);
     tempfail(`${request?.op} が失敗した: ${error.message}`);
   } finally {
     db.close();
   }
-  process.exit(0);
+  await finish(out);
 }
 
 // 行の今の端末で claude が動いていれば、SendMessage の宛名（ListAgents に出る形）を返す。
@@ -112,8 +122,7 @@ if (op === 'claim' || op === 'release') {
     const { name } = agentName(result.holder, map);
     if (name) result.holder.address = name;
   }
-  process.stdout.write(`${JSON.stringify(result)}\n`);
-  process.exit(result.holder ? 2 : 0);
+  await finish(`${JSON.stringify(result)}\n`, result.holder ? 2 : 0);
 }
 if (op === 'claims') {
   // 効いている着手の印。呼び出し元を引ければ、各項目に mine が付く。一覧のマシンに届かなければ、待たずに SKIP。
@@ -124,8 +133,7 @@ if (op === 'claims') {
   for (const note of outcome.notes ?? []) log(note);
   if (outcome.disabled) skip('config.local.json に registry が無いので、着手の印を読めない');
   if (outcome.error) skip(outcome.error);
-  process.stdout.write(`${JSON.stringify(outcome.result)}\n`);
-  process.exit(0);
+  await finish(`${JSON.stringify(outcome.result)}\n`);
 }
 if (op === 'parent') {
   const map = machineMap();
@@ -140,19 +148,21 @@ if (op === 'parent') {
   // 突き合わせが親をユーザーとして足しただけかもしれない。親がユーザーとは限らない。
   const self = outcome.result?.self;
   if (!self || (self.parent == null && !self.title && me.info.labels?.task)) {
-    process.stdout.write('{"kind":"unknown"}\n');
-    process.exit(0);
+    await finish('{"kind":"unknown"}\n');
   }
   const parent = outcome.result.parent;
   if (!parent) {
-    process.stdout.write('{"kind":"user"}\n');
-    process.exit(0);
+    await finish('{"kind":"user"}\n');
+  }
+  // 親の行が開いていて、親のマシンがつながっていない（眠っているなど）: 端末を読めないので生死は分からない。
+  // 終わったと答えると子は送らずに終わり、起きた親は届かない結果を待ち続ける。SendMessage はつながったときに届くので、送らせる。
+  if (isOpenRow(parent) && parent.machine !== map.local && !map.connected.has(parent.machine)) {
+    await finish(`${JSON.stringify({ kind: 'session', name: '', live: false, unreachable: true, title: parent.title, sid: parent.sid, machine: parent.machine })}\n`);
   }
   const found = agentName(parent, map);
   const live = found.claude && isOpenRow(parent);
   const name = live ? found.name : '';
-  process.stdout.write(`${JSON.stringify({ kind: 'session', name, live, title: parent.title, sid: parent.sid, machine: parent.machine })}\n`);
-  process.exit(0);
+  await finish(`${JSON.stringify({ kind: 'session', name, live, title: parent.title, sid: parent.sid, machine: parent.machine })}\n`);
 }
 if (!op) skip("usage: sessions.mjs <操作> ['<引数の JSON>']");
 let args = {};
@@ -169,7 +179,6 @@ if (outcome.disabled) skip('config.local.json に registry が無いので、一
 if (outcome.error) skip(outcome.error);
 if (outcome.queued) {
   log(`一覧のマシンに届かないので手元に溜めた（${outcome.reason}）。次にこのマシンで呼んだときに送る`);
-  process.stdout.write('{"queued":true}\n');
-  process.exit(0);
+  await finish('{"queued":true}\n');
 }
 process.stdout.write(`${JSON.stringify(outcome.result)}\n`);

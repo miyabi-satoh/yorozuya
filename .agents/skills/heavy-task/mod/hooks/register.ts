@@ -23,6 +23,14 @@ const commandOf = (e: unknown) => {
   return typeof script === 'string' ? 'Workflow' : '(コマンド不明)'
 }
 
+// 止められた処理を流し直したかを見る。強行の印（CLAUDE_FORCE_HEAVY=1）を頭に付けた形と、
+// 別の端末へ渡した形（run-in-tab.mjs … -- '<コマンド>'）も、止められたコマンドを含めば流し直したとみなす。
+export const rerunOf = (command: string, stopped: string) => {
+  const strip = (text: string) => text.replace(/(^|[;&|(\s])CLAUDE_FORCE_HEAVY=1\s+/g, '$1').trim()
+  const target = strip(stopped)
+  return target !== '' && strip(command).includes(target)
+}
+
 // 止めた hook と同じ判断で測る（このスキルの scripts/guard-heavy-commands.cjs を --ready で呼ぶ）。
 // 空き（測れなければ null）と、ほかのセッションが重い処理を始めたところか。どちらも分からなければ null。
 // mod のフォルダーは symlink で読み込まれることがあるので、実体のパスからスキルのフォルダーを割り出す。
@@ -79,7 +87,7 @@ export const register: Register = on => {
       await update($, waiting, current => current ?? { command, since })
     } else if (result.deny === undefined) {
       const command = commandOf(e)
-      await update($, waiting, current => current !== null && current.command !== '' && command === current.command ? null : current)
+      await update($, waiting, current => current !== null && rerunOf(command, current.command) ? null : current)
     }
     return result
   })
