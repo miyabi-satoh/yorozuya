@@ -36,6 +36,8 @@ test('モードラインのバックグラウンドの処理を、2.1.353 より
     '  ⏵⏵ auto mode on · 3 background tasks · esc to interrupt · ↓ to manage',
     '  ⏵⏵ auto mode on · 1 background task · ↓ to manage',
     '  ⏵⏵ auto mode on · 2 agents · ← for agents',
+    '  ⏵⏵ auto mode on · 2 background shells · ↓ to manage',
+    '  ⏵⏵ auto mode on · 2 local agents · ↓ to manage',
   ]) {
     assert.equal(backgroundHintFromScreen(screenWith(line)), line.trim());
   }
@@ -44,4 +46,10 @@ test('モードラインのバックグラウンドの処理を、2.1.353 より
 test('バックグラウンドの処理が無いモードラインでは null', () => {
   assert.equal(backgroundHintFromScreen(screenWith('  ⏵⏵ auto mode on · ← for agents')), null);
   assert.equal(backgroundHintFromScreen(screenWith('  ⏵⏵ auto mode on (shift+tab to cycle)')), null);
+  assert.equal(backgroundHintFromScreen(screenWith('  ⏵⏵ auto mode on · esc to interrupt · ↓ to manage')), null);
+});
+
+test('モードラインの下にエージェントの一覧が並んでも、モードラインを読む', () => {
+  const line = '  ⏵⏵ auto mode on · 1 background task · ↓ to manage';
+  assert.equal(backgroundHintFromScreen(`${screenWith(line)}\n  ⏺ main\n  ◯ general-purpose 3 tasks`), line.trim());
 });

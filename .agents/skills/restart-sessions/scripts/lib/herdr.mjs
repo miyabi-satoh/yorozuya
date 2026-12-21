@@ -207,8 +207,8 @@ function bottomBorder(lines) {
 // ステータスラインの行（`  Model: … | Ctx Used: … | …`）やモードラインはこのパターンに当たらない。
 const AGENT_LIST_LINE = /^(?:❯|\s)\s*(?:[├└]\s)?[⏺●◯]\s/;
 
-// モードライン（`⏵⏵ auto mode on · 1 monitor · ← for agents` の形）から
-// バックグラウンドのシェル・Monitor の数を読む。自己申告（「バックグラウンド処理はありません」）が
+// モードライン（`⏵⏵ auto mode on · 1 monitor · ← for agents`・`⏵⏵ auto mode on · 3 background tasks · ↓ to manage` の形）から
+// バックグラウンドのシェル・Monitor・サブエージェントの数を読む。自己申告（「バックグラウンド処理はありません」）が
 // 実際のハーネスの追跡と食い違うことがある（2026-09-11 に別プロジェクトで起きた事故と同種）ため、
 // /exit の前にここで機械的に照合する。
 // 入力欄の下枠より下を、エージェント一覧の行を除いてすべて見る。一覧はモードラインの下に並ぶので、
@@ -216,7 +216,8 @@ const AGENT_LIST_LINE = /^(?:❯|\s)\s*(?:[├└]\s)?[⏺●◯]\s/;
 // 見つからなければ null（バックグラウンド無し、または読めなかった。呼び出し側は SKIP にしない）。
 // 実測: 2026-09-23・2026-09-24 に「1 monitor」「1 shell」「2 shells」を確認。
 // 2.1.353 から、シェル・Monitor・サブエージェントをまとめて「3 background tasks」の形で出す（2026-12-21 に Windows で確認）。
-// 数と名詞の間の background を許し、agents も数える（サブエージェントを数えるのは止まる側）。
+// 数と名詞の間に小文字の語を2つまで許し（background・local など）、agents なども数える。
+// 数え過ぎは止まる側、見落としは裏の処理を失う側なので、広めに当てる。
 export function backgroundWorkHint(pane) {
   return backgroundHintFromScreen(readScreen(pane));
 }
@@ -229,7 +230,7 @@ export function backgroundHintFromScreen(screen) {
   if (bottom < 0) return null;
   for (const line of lines.slice(bottom + 1)) {
     if (AGENT_LIST_LINE.test(line) || !line.includes(' · ')) continue;
-    const total = [...line.matchAll(/(\d+)\s+(?:background\s+)?(?:shells?|monitors?|tasks?|agents?)\b/g)].reduce((sum, m) => sum + Number(m[1]), 0);
+    const total = [...line.matchAll(/(\d+)\s+(?:[a-z-]+\s+){0,2}(?:shells?|monitors?|tasks?|agents?|workflows?|teammates?)\b/g)].reduce((sum, m) => sum + Number(m[1]), 0);
     if (total > 0) return line.trim();
   }
   return null;
