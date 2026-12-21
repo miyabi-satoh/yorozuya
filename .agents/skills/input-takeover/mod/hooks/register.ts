@@ -119,24 +119,37 @@ function decodePowerShell(text: string) {
   return decoded
 }
 
+// heredoc の印（<<）が、シェルが heredoc として読む位置にあるか。読むなら、受け手のコマンドを読み始める位置を返す
+// （引用の外なら行頭、"$(…)" のようなコマンド置換の中なら、その中身の頭）。引用の中・コメントの中なら null。
+// 二重引用符の中のコマンド置換に入った heredoc（gh pr create --body "$(cat <<'EOF' … EOF)"）の本文を、コマンドとして読まないため。
+function heredocStart(line: string, index: number): number | null {
+  const stack: { kind: string; start: number }[] = []
+  for (let j = 0; j < index; j++) {
+    const c = line[j], top = stack[stack.length - 1]
+    if (top?.kind === "'") { if (c === "'") stack.pop(); continue }
+    if (c === '\\') { j++; continue }
+    if (c === '$' && line[j + 1] === '(') { stack.push({ kind: '$(', start: j + 2 }); j++; continue }
+    if (top?.kind === '"') { if (c === '"') stack.pop(); continue }
+    if (c === '#' && (j === 0 || /[\s;&|()]/.test(line[j - 1]))) return null
+    if (c === "'" || c === '"') { stack.push({ kind: c, start: j + 1 }); continue }
+    if (c === ')' && top?.kind === '$(') stack.pop()
+  }
+  const top = stack[stack.length - 1]
+  if (!top) return 0
+  return top.kind === '$(' ? top.start : null
+}
+
 export const takesInputInBash = (command: string): boolean => {
   // heredoc は受け手が実行する場合だけ本文を見る。ファイルへ写す本文はコマンドではない。
   const lines = command.split('\n'), kept: string[] = []
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
     kept.push(line)
-    const heredocs = [...line.matchAll(/(?<!<)<<(?!<)(-?)\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2/g)].filter(match => {
-      let quote = ''
-      for (let j = 0; j < (match.index ?? 0); j++) {
-        if (line[j] === '\\' && quote !== "'") { j++; continue }
-        if (!quote && line[j] === '#' && (j === 0 || /[\s;&|()]/.test(line[j - 1]))) return false
-        if (quote && line[j] === quote) quote = ''
-        else if (!quote && (line[j] === "'" || line[j] === '"')) quote = line[j]
-      }
-      return !quote
-    })
-    for (const match of heredocs) {
-      const cmds = simpleCommands(line.slice(0, match.index))
+    const heredocs = [...line.matchAll(/(?<!<)<<(?!<)(-?)\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2/g)]
+      .map(match => ({ match, start: heredocStart(line, match.index ?? 0) }))
+      .filter(item => item.start !== null)
+    for (const { match, start } of heredocs) {
+      const cmds = simpleCommands(line.slice(start ?? 0, match.index))
       const receiver = basename(commandWords(cmds[cmds.length - 1]?.words ?? [])[0] ?? '')
       // 同じパイプの後続も本文を受け取る。;・&&・|| の後は別のコマンド。
       const suffix = line.slice((match.index ?? 0) + match[0].length)
@@ -148,13 +161,15 @@ export const takesInputInBash = (command: string): boolean => {
         if (c === "'" || c === '"') { quote = c; continue }
         if (c === '#' && (j === 0 || /[\s;&|()]/.test(suffix[j - 1]))) { pipelineEnd = j; break }
         if (c === '&' && (suffix[j - 1] === '>' || suffix[j + 1] === '>')) continue
-        if (c === ';' || c === '&' || (c === '|' && suffix[j + 1] === '|')) { pipelineEnd = j; break }
+        if (c === ';' || c === '&' || c === ')' || (c === '|' && suffix[j + 1] === '|')) { pipelineEnd = j; break }
         if (c === '|' && pipe < 0) pipe = j
       }
       const pipeline = suffix.slice(0, pipelineEnd)
       const downstream = pipe < 0 ? [] : simpleCommands(pipeline.slice(pipe + 1)).map(cmd => basename(commandWords(cmd.words)[0] ?? ''))
       const body: string[] = []
       while (++i < lines.length && (match[1] ? lines[i].replace(/^\t+/, '') : lines[i]) !== match[3]) body.push(lines[i])
+      // 区切りを引用しない heredoc（<<EOF）は、本文のコマンド置換をシェルが実行する。引用した区切り（<<'EOF'）の本文は文字のまま。
+      if (!match[2]) for (const sub of body.join('\n').match(/\$\([^)]*\)|`[^`]*`/g) ?? []) kept.push(`: ${sub}`)
       const receivers = [receiver, ...downstream]
       if (receivers.some(name => INPUT_TOOLS.has(name))) return true
       if (receivers.some(name => SHELLS.has(name) || name === 'ssh') && takesInputInBash(body.join('\n'))) return true
@@ -221,7 +236,9 @@ function capturesWithoutInput(args: string) {
   }
   return target
 }
-const takesInputInPowerShell = (command: string) => /SendKeys|System\.Windows\.Automation|UIAutomation/i.test(command)
+// キーとマウスを送る API（SendKeys・SendInput・keybd_event・mouse_event・SetCursorPos）、UI Automation、窓を前に出す API（AppActivate・SetForegroundWindow）。
+const takesInputInPowerShell = (command: string) =>
+  /SendKeys|SendInput|keybd_event|mouse_event|SetCursorPos|AppActivate|SetForegroundWindow|System\.Windows\.Automation|UIAutomation/i.test(command)
 
 // 鍵は machine-locks skill の土台（scripts/locks.cjs）が、同じマシンのセッションどうしで取り合う「input」の鍵。
 // 持ち主が外さずに落ちても、見込みの時刻（until）を過ぎるか、持ち主の Claude Code のプロセスが無くなれば外れたとみなす。
@@ -663,13 +680,19 @@ export const register: Register = on => {
   on('session.end', async ($, e, next) => {
     // 見込みの時間を過ぎた鍵も外して記録する。時間切れの知らせ（操作が続いているかもしれない）の後に、終わったことを伝えるため。
     // 鍵を扱えなくても、終わりの処理（next）は続ける（外せなかった鍵は、持ち主が落ちたものとして見張りが見つける）。
+    // 終わりの処理は Claude Code が短い時間で打ち切るので、記録を先に書いてから土台を呼んで外す。外した後に記録すると、
+    // 打ち切られたときに鍵も記録も無くなり、返した知らせがどこにも出ないため。外せずに打ち切られても、記録があれば知らせは出る。
     try {
-      const { released } = (await locks($, ['release', 'input'], e.sessionId)) as { released: InputLock | null }
       // 切れてから NOTICE_WINDOW_MS を過ぎた鍵は記録しない。とうに使えるようになっていて、知らせると古い話になるため。
       // end で返したと知らせた鍵も記録しない。
-      if (released !== null && (await $.clock.now()) - released.until < NOTICE_WINDOW_MS && !(await hasNoticed($, returnedKey(released)))) {
-        await recordEnded($, released)
-      }
+      const worthRecording = async (lock: InputLock) =>
+        (await $.clock.now()) - lock.until < NOTICE_WINDOW_MS && !(await hasNoticed($, returnedKey(lock)))
+      const held = (await readRecord<unknown>($, `${await homeDir($)}/.claude/locks/input.json`)) as Partial<InputLock>
+      const mine = held.session === e.sessionId && typeof held.until === 'number' ? (held as InputLock) : null
+      if (mine !== null && (await worthRecording(mine))) await recordEnded($, mine)
+      const { released } = (await locks($, ['release', 'input'], e.sessionId)) as { released: InputLock | null }
+      // 土台は、同じフォルダーの落ちたセッションの鍵も外す。それは読んだ鍵と違うので、外した後に記録する。
+      if (released !== null && released.session !== mine?.session && (await worthRecording(released))) await recordEnded($, released)
     } catch (error) {
       $.ui.log(`input-takeover: 終わるときに入力の鍵を外せなかった: ${String(error)}`, { to: 'debug' })
     }

@@ -715,6 +715,14 @@ describe('入力を奪う操作', () => {
     expect(takesInputInBash("# <<EOF\nosascript -e x")).toBe(true)
   })
 
+  test('二重引用符の中のコマンド置換に入った heredoc の本文は、区切りを引用していれば文字として読む', () => {
+    expect(takesInputInBash("gh pr create --body \"$(cat <<'EOF'\nmod が `osascript` を止める\nEOF\n)\"")).toBe(false)
+    expect(takesInputInBash("git commit -m \"$(cat <<'EOF'\n`xdotool` と `screencapture -l` を見る\nEOF\n)\" && echo ok")).toBe(false)
+    expect(takesInputInBash("gh pr create --body \"$(cat <<EOF\n`osascript -e x`\nEOF\n)\"")).toBe(true)
+    expect(takesInputInBash("x=\"$(bash <<'EOF'\nosascript -e x\nEOF\n)\"")).toBe(true)
+    expect(takesInputInBash("echo \"<<'EOF'\"\nosascript -e x")).toBe(true)
+  })
+
   test('ヒアストリングを heredoc と誤認しない', () => {
     expect(takesInputInBash("grep x <<<hello\nosascript -e 'x'")).toBe(true)
     expect(takesInputInBash('grep x <<<hello')).toBe(false)
@@ -859,6 +867,13 @@ describe('入力を奪う操作', () => {
     machine(on, new Map(), 'a')
     const command = "[System.Windows.Forms.SendKeys]::SendWait('a')"
     expect((await $.tool.call({ tool: 'PowerShell', command } as any) as any).deny).toBeTruthy()
+  })
+
+  test('PowerShell でマウスを動かす・窓を前に出す API も止める', async ($, on) => {
+    machine(on, new Map(), 'a')
+    for (const command of ['[Win32]::SetCursorPos(10, 10)', '[Win32]::mouse_event(2, 0, 0, 0, 0)', '[Win32]::SendInput(1, $inputs, 40)', '(New-Object -ComObject WScript.Shell).AppActivate("Notepad")', '[Win32]::SetForegroundWindow($h)']) {
+      expect((await $.tool.call({ tool: 'PowerShell', command } as any) as any).deny, command).toBeTruthy()
+    }
   })
 })
 
