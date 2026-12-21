@@ -142,7 +142,9 @@ export function withLock(file, fn, { waitMs = 60_000 } = {}) {
       closeSync(fd);
       held = true;
     } catch (error) {
-      if (error.code !== 'EEXIST') break;
+      // FIX: Windows では、取り合いの最中に作ると、EEXIST でなく EPERM が返ることがある（machine-locks の locks.cjs で 2026-12-21 に実際に起きた）。
+      // 待てば作れるので、鍵なしで進まずに待ち直す。
+      if (error.code !== 'EEXIST' && !(process.platform === 'win32' && error.code === 'EPERM')) break;
       try {
         if (!ownerAlive(readFileSync(lock, 'utf8'), Date.now() - statSync(lock).mtimeMs)) unlinkSync(lock);
       } catch {
