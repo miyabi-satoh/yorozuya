@@ -16,10 +16,9 @@
 # run の --staging はそのディスクから起動する。update はもとのディスクを変えるので、staging.qcow2 を消す
 set -euo pipefail
 
-# 頭のコメント (set の前まで) を使い方として出す
-usage() { sed -n '2,/^set /{/^#/s/^# \{0,1\}//p}' "$0"; }
-bad() { usage >&2; exit 2; }
 HERE=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck source=../host-command.sh
+source "$HERE/../host-command.sh"
 VM_SH="$HERE/$(basename "$0")"
 LOCK="$HERE/../vm-lock.cjs"
 VMS=${VM_CHECKS_DIR:-$HOME/VMs/vm-checks}
@@ -65,30 +64,6 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
-# ホストのコマンドを、自分のプロセスグループで裏で動かして待つ。表で動かすと、bash は TERM・HUP の trap をコマンドが
-# 終わるまで遅らせ、その間 VM と鍵が残る。グループを分けるのは、止めるときに孫まで止めるためと、裏の処理でも
-# INT を無視させないため (set -m のない裏の処理は INT を無視する)。グループを分けた処理は端末を読めず、読むと止まって
-# しまうので、標準入力が端末のときは渡さない (ホストのコマンドは対話しないものにする)
-run_host() {
-  local rc=0
-  set -m
-  if [[ -t 0 ]]; then "$@" </dev/null & else "$@" <&0 & fi
-  host_pid=$!
-  set +m
-  wait "$host_pid" || rc=$?
-  host_pid=
-  return "$rc"
-}
-# グループに TERM を送り (裏の孫は INT を無視するので、Ctrl-C でも TERM)、10 秒で終わらなければ KILL する。鍵を外す前に、
-# VM を使う処理が残らないように。終わったかはゾンビを除いて見る (trap の中では wait で刈り取られないので残る)
-# ps の -g はセッションで選ぶので、グループは pgid の列で絞る
-host_alive() { ps -A -o pgid=,stat= | awk -v g="$host_pid" '$1 == g && $2 !~ /^Z/ {found=1} END {exit !found}'; }
-stop_host() {
-  local i
-  kill -TERM -- -"$host_pid" 2>/dev/null || return 0
-  for ((i=0;i<100;i++)); do host_alive || return 0; sleep 0.1; done
-  kill -KILL -- -"$host_pid" 2>/dev/null || true
-}
 # ホストのコマンドに渡す値 (頭のコメントの run)。$1 は VM_OUT_DIR
 export_host_env() {
   export VM_NAME="$VM" VM_OS VM_SSH_HOST=127.0.0.1 VM_SSH_PORT VM_SSH_USER=e2e VM_SSH_OPTS="$SSH_OPTS" VM_QMP_SOCKET="$STATE/qmp.sock" VM_OUT_DIR="$1" VM_SH

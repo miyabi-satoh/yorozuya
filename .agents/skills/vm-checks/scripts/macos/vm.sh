@@ -22,10 +22,9 @@
 # put・get は大きなファイルを区切って運ぶ (tart exec の標準入出力は、一度に約 40MB を流すと Transport became inactive で切れる)
 set -euo pipefail
 
-# 頭のコメント (set の前まで) を使い方として出す
-usage() { sed -n '2,/^set /{/^#/s/^# \{0,1\}//p;}' "$0"; }
-bad() { usage >&2; exit 2; }
 HERE=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck source=../host-command.sh
+source "$HERE/../host-command.sh"
 VM_SH="$HERE/$(basename "$0")"
 LOCK="$HERE/../vm-lock.cjs"
 TART=tart
@@ -95,24 +94,6 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
-# ホストのコマンドを、自分のプロセスグループで裏で動かして待つ (linux/vm.sh の run_host と同じ理由)
-run_host() {
-  local rc=0
-  set -m
-  if [[ -t 0 ]]; then "$@" </dev/null & else "$@" <&0 & fi
-  host_pid=$!
-  set +m
-  wait "$host_pid" || rc=$?
-  host_pid=
-  return "$rc"
-}
-host_alive() { ps -A -o pgid=,stat= | awk -v g="$host_pid" '$1 == g && $2 !~ /^Z/ {found=1} END {exit !found}'; }
-stop_host() {
-  local i
-  kill -TERM -- -"$host_pid" 2>/dev/null || return 0
-  for ((i = 0; i < 100; i++)); do host_alive || return 0; sleep 0.1; done
-  kill -KILL -- -"$host_pid" 2>/dev/null || true
-}
 exists() { "$TART" get "$1" >/dev/null 2>&1; }
 # ホストの空きメモリ (MB)。launch.mjs --on auto と同じ測り方 (memory_pressure の free percentage × 総メモリ)
 free_mb() {
