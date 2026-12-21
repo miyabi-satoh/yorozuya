@@ -160,7 +160,9 @@ test('update はもとのディスクを変えるので、撮影のディスク�
   assert.match(result.stderr, /vm\.sh stage t1/);
 });
 
-test('窓だけの画像は、拡張の返す枠を画像と stage の幅の比で広げて切り抜く', async (t) => {
+// screenshot-window.py は vm.sh から呼ぶが、Python だけで動くので macOS でも流す。QMP の偽物は Unix ドメインソケットで、
+// Windows の node はパスに listen できない (EACCES) ため、Windows では流さない
+test('窓だけの画像は、拡張の返す枠を画像と stage の幅の比で広げて切り抜く', { skip: process.platform === 'win32' && 'QMP の偽物の Unix ドメインソケットを Windows では開けない' }, async (t) => {
   const net = require('node:net'), zlib = require('node:zlib');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vm-checks-window-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
