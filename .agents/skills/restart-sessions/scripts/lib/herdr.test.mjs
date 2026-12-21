@@ -38,6 +38,7 @@ test('モードラインのバックグラウンドの処理を、2.1.353 より
     '  ⏵⏵ auto mode on · 2 agents · ← for agents',
     '  ⏵⏵ auto mode on · 2 background shells · ↓ to manage',
     '  ⏵⏵ auto mode on · 2 local agents · ↓ to manage',
+    '  ⏵⏵ auto mode on · 3 background t…',
   ]) {
     assert.equal(backgroundHintFromScreen(screenWith(line)), line.trim());
   }
