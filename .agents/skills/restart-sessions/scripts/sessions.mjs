@@ -27,12 +27,13 @@ const { log, skip } = reporter('sessions');
 // macOS の Node は書き込みを非同期で行うので、パイプが一度に受ける 64 KiB を超えた分を捨てて終わる（2026-12-21 に list で起きた）。
 // 書き終わりのコールバックで終わり、それまでは先へ進ませない（top-level await で止める）。
 const finish = async (text, code = 0) => {
-  // 読む側が先に閉じた（EPIPE）ときは、捕まえない例外にせず、終了コードを変えずに終わる。ほかの書き込みの失敗は理由を出して 1 で終わる。
-  process.stdout.once('error', (error) => {
-    if (error.code !== 'EPIPE') process.stderr.write(`[sessions] 標準出力に書けない: ${error.message}\n`);
-    process.exit(error.code === 'EPIPE' ? code : 1);
+  // 終わり方は書き込みのコールバックで決める（失敗もここに来る）。'error' の聞き手は、捕まえない例外にしないためだけに置く。
+  // 読む側が先に閉じた（EPIPE）ときは終了コードを変えない。ほかの失敗は理由を書き終えてから 1 で終わる。
+  process.stdout.on('error', () => {});
+  process.stdout.write(text, (error) => {
+    if (!error || error.code === 'EPIPE') process.exit(code);
+    process.stderr.write(`[sessions] 標準出力に書けない: ${error.message}\n`, () => process.exit(1));
   });
-  process.stdout.write(text, () => process.exit(code));
   await new Promise(() => {});
 };
 const argv = process.argv.slice(2);
