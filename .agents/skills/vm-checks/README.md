@@ -189,6 +189,7 @@ vm.ps1 status
 | `SKILL.md` | 手順と、実機に残す確認 |
 | `scripts/vm-lock.cjs` | VM の鍵を取る・外す・見る・落ちた VM を止める（qemu・tart run はプロセス、Hyper-V は VM の名前で止める） |
 | `scripts/vm-lock.test.cjs` | そのテスト（`node --test scripts/vm-lock.test.cjs`） |
+| `scripts/host-command.sh` | macOS と Linux の流し手が読み込む、使い方の表示と、ホストのコマンドを動かす・止める処理 |
 | `scripts/macos/vm.sh` | macOS の流し手（Tart） |
 | `scripts/macos/stage-macos.sh` | 撮影の見た目を VM の中で当てる・確認する（`vm.sh stage` が呼ぶ） |
 | `scripts/macos/prepare-macos.sh` | 確認の前に、使い捨ての複製を整える（`vm.sh prepare` が呼ぶ） |

@@ -23,7 +23,7 @@ const VM_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const KINDS = new Set(['qemu', 'hyperv', 'tart']);
 const POLL_MS = 15 * 1000;
 const NOTICE_MS = 60 * 1000;
-const QEMU_STOP_MS = 10 * 1000;
+const PID_STOP_MS = 10 * 1000;
 
 const homeOf = (options) => options.home ?? os.homedir();
 const sessionOf = (pid) => `vm-run-${pid}`;
@@ -105,7 +105,7 @@ function stopVm(meta) {
     const pid = meta.pidfile ? readPid(meta.pidfile) : undefined;
     if (pid === undefined || !vmRunning(pid, meta.kind)) return true;
     if (!signal(pid, 'SIGTERM', meta.kind)) return false;
-    if (waitGone(pid, meta.kind, QEMU_STOP_MS)) return true;
+    if (waitGone(pid, meta.kind, PID_STOP_MS)) return true;
     if (!signal(pid, 'SIGKILL', meta.kind)) return false;
     return waitGone(pid, meta.kind, 5 * 1000);
   }
@@ -135,7 +135,7 @@ function stopVm(meta) {
 // 止める間は、自分が片付け役としてその枠の鍵を持つ。2つの流し手が同じ鍵を同時に片付けて、片方が止めた後に
 // 別の流し手が起動した VM を、遅れたもう片方が止めることのないように。止められなければ、片付け役の鍵を
 // 残す。その鍵が REAPER_MS で切れるか、このプロセスが終わるまでは VM が動いているものとして数え、その後の回で止め直す。
-// 止めるのにかかる長さ（Hyper-V は最大 120 秒、qemu は最大 15 秒）より長くする。
+// 止めるのにかかる長さ（Hyper-V は最大 120 秒、qemu・tart は最大 15 秒）より長くする。
 const REAPER_MS = 5 * 60 * 1000;
 
 function reap(options = {}) {
