@@ -36,7 +36,7 @@ after(() => {
 });
 const windows = process.platform === 'win32';
 // POSIX のシグナルを送る・受けるテスト。Windows の Node は SIGHUP などを送ると相手をすぐ終わらせ、受けた側のハンドラーは動かない
-// （Windows でタブが閉じたときの扱いは run-in-tab.mjs の STATUS_CONTROL_C_EXIT で、ここでは試せない）。
+// （Windows でタブが閉じたときの扱いは heavy-queue.cjs の STATUS_CONTROL_C_EXIT で、ここでは試せない）。
 const posixSignals = { skip: windows && 'Windows には POSIX のシグナルが無い' };
 // Windows でも Git Bash があれば Bash の構文で試す。
 const usesPowerShell = windows && shellFor('', process.platform, process.env, fs.existsSync)[0] === 'pwsh';
