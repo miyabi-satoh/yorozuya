@@ -17,7 +17,7 @@
 //   node heavy-queue.cjs top <id>               待っている処理を先頭へ移す（ユーザーが急ぐと言ったときだけ）
 //
 // 設定（無くてよい）: ~/.claude/heavy-queue.json
-//   { "big": 1, "small": 1, "memoryFloorMB": 2048, "vmMemoryFloorMB": 4500, "diskFloorGB": 5, "light": ["node x.mjs"], "topFrom": ["~/hub"] }
+//   { "big": 1, "small": 1, "memoryFloorMB": 2048, "vmMemoryFloorMB": 4548, "diskFloorGB": 5, "light": ["node x.mjs"], "topFrom": ["~/hub"] }
 //   light は、待つのがほとんどで並ばなくてよいコマンド（書き方は commands.cjs の heavy と同じ）。topFrom は top を確かめずに使えるフォルダー。
 
 const { spawn, spawnSync } = require('node:child_process');
@@ -50,6 +50,8 @@ const CPU_IDLE_MIN = 10;
 const SETTLING_JOB_MS = 2 * MINUTE;
 const JOB_MB = 2048;
 const VM_MB = 4096;
+// VM を起動すると減るホストの空き（4 GiB の macOS の VM で、約 2.4 GiB と測った）。
+const VM_EXTRA_MB = 2500;
 // 枠が空いているのに始められないまま、これだけたったら知らせる。
 const STUCK_MS = 15 * MINUTE;
 // 落ちた処理の pid がほかのプロセスに使い回されていないかを、待つ側が見る間隔。
@@ -81,16 +83,18 @@ const atLeast = (value, min, fallback) => (Number.isFinite(value) && value >= mi
 
 // ADR: 大きい処理の枠は、メモリが 12 GiB より少ないマシンで 1、ほかで 2 を既定にする。VM・e2e・全体のビルドはどれも 2〜4 GiB を使い、
 // 8 GiB のマシンでは2つ重ねるとスワップで詰まり、16 GiB のマシンでは2つまで重ねると待ちがほとんど出ない（2026-12-22 に、3台の記録で見積もった）。
+// 始める前に要るメモリの空きの既定は、総メモリの4分の1（2 GiB 以上）。16 GiB のマシンで、空きが 4 GiB ほどのときに VM と全体のビルドが
+// 重なり、空きが 0.6 GiB まで減った（2026-12-22 に実際に起きた）。VM には、起動すると減る分を足す。
 function configOf(options = {}) {
   const raw = readJson(path.join(homeOf(options), '.claude', 'heavy-queue.json')) ?? {};
   const vm = readJson(path.join(homeOf(options), '.claude', 'vm-checks.json'))?.max;
-  const memoryFloorMB = atLeast(raw.memoryFloorMB, 0, 2048);
+  const memoryFloorMB = atLeast(raw.memoryFloorMB, 0, Math.max(2048, Math.round(os.totalmem() / MB / 4)));
   return {
     big: atLeast(raw.big, 1, os.totalmem() < 12 * 1024 * MB ? 1 : 2),
     small: atLeast(raw.small, 0, 1),
     vm: atLeast(vm, 1, 1),
     memoryFloorMB,
-    vmMemoryFloorMB: atLeast(raw.vmMemoryFloorMB, 0, memoryFloorMB),
+    vmMemoryFloorMB: atLeast(raw.vmMemoryFloorMB, 0, memoryFloorMB + VM_EXTRA_MB),
     diskFloorGB: atLeast(raw.diskFloorGB, 0, 5),
     light: Array.isArray(raw.light) ? raw.light : [],
     topFrom: Array.isArray(raw.topFrom) ? raw.topFrom.filter((dir) => typeof dir === 'string') : [],

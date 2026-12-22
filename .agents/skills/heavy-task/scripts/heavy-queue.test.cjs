@@ -119,7 +119,8 @@ test('設定が無ければ、枠はメモリの量で決める。読めない�
   const config = queue.configOf({ home: home({ big: 0, small: 'x', diskFloorGB: 10, memoryFloorMB: 3000 }) });
   assert.equal(config.small, 1);
   assert.equal(config.diskFloorGB, 10);
-  assert.equal(config.vmMemoryFloorMB, 3000);
+  assert.equal(config.vmMemoryFloorMB, 5500);
+  assert.ok(queue.configOf({ home: home({}) }).memoryFloorMB >= 2048);
 });
 
 test('受け持ちのプロセスが落ちた処理は、枠を使わない', () => {
