@@ -289,15 +289,25 @@ function scriptText({ script, quotes, cwd }, bodies) {
   }
 }
 
+// 計算の (( … )) を、中の引用の数だけを残して除く。中の $(wc -l < x) のような括弧も、対応を数えて一緒に除く。
+function dropArithmetic(text) {
+  for (let from; (from = text.search(/\$?\(\(/)) >= 0; ) {
+    let end = text.indexOf('(', from);
+    for (let depth = 0; end < text.length; end++) {
+      if (text[end] === '(') depth++;
+      else if (text[end] === ')' && --depth === 0) break;
+    }
+    text = `${text.slice(0, from)} ${(text.slice(from, end + 1).match(PLACEHOLDER) ?? []).join(' ')} ${text.slice(end + 1)}`;
+  }
+  return text;
+}
+
 // 引用と heredoc の中身を空にし、コマンドの区切りではない & や括弧（2>&1・&>・[[ … ]]・(( … )) の中）を除く。
 function plainText(command, quoted, bodies) {
-  const placeholders = (inner) => (inner.match(PLACEHOLDER) ?? []).join(' ');
-  return stripLiterals(command, quoted, bodies)
+  return dropArithmetic(stripLiterals(command, quoted, bodies))
     .replace(/(?:\d+|\*)?[<>]&(?:\d+|-)/g, ' ')
     .replace(/&>/g, '>')
-    .replace(/\[\[ .*? \]\]/g, (test) => test.replace(/[;&|()]/g, ' '))
-    // (( の後に語が並ぶものは、計算（now - start など）でなく、入れ子のサブシェル。
-    .replace(/\$?\(\((.*?)\)\)/g, (all, inner) => (/[a-z][\w-]*\s+-{0,2}[a-z]/i.test(inner) ? all : placeholders(inner)));
+    .replace(/\[\[ .*? \]\]/g, (test) => test.replace(/[;&|()]/g, ' '));
 }
 
 const MAX_DEPTH = 4;
@@ -343,10 +353,10 @@ function commandSegments(command, { cwd = null, via, depth = 0, moved = false, o
 }
 
 // 終了コードが 0 なら、中の処理がどれもうまく終わったと言えるか。&& のほかでつなぐ・! で反転すると、失敗が終了コードに出ない。
-// bash -c やスクリプトの中身も見る。
+// bash -c の中身も見る。スクリプトのファイルは、ほかの道具と同じく、失敗を終了コードで返すものとして扱う。
 function exitTells(command, cwd = null) {
-  const tells = (text) => !/[;|\n]|(?<!&)&(?!&)|(?:^|\s)!\s/.test(plainText(text.trim()));
-  return tells(command) && commandSegments(command, { cwd }).every(({ content }) => content === undefined || tells(content));
+  const tells = (text) => !/[;|\n]|(?<!&)&(?!&)|(?:^|[&({])\s*!\s/.test(plainText(text).trim());
+  return tells(command) && commandSegments(command, { cwd }).every(({ content, script }) => content === undefined || script || tells(content));
 }
 
 // --- 設定 ---
@@ -488,7 +498,7 @@ function heavyInRecipe(recipe, config) {
 // CPU もメモリもほとんど使わない道具。run-in-tab.mjs で流しても、これだけなら列に並ばない。
 // claude・codex は、待つのがほとんどで、中で流す重い処理は、その中の hook と列が見る。
 const LIGHT_TOOLS = new Set(
-  ('sleep echo printf true false : lsof cd pushd popd export set unset test [ [[ exit return read wait trap local cat tail head grep rg sed awk sort uniq wc ls cp mv rm mkdir touch ln chmod date tee jq cmp diff ' +
+  ('sleep echo printf true false : source . lsof cd pushd popd export set unset test [ [[ exit return read wait trap local cat tail head grep rg sed awk sort uniq wc ls cp mv rm mkdir touch ln chmod date tee jq cmp diff ' +
     'for while until if elif fi done esac case in break continue shift function kill pgrep ps which basename dirname mktemp pwd id whoami hostname uname df du stat git gh curl ssh scp hc herdr codex claude Start-Sleep Write-Output').split(' '),
 );
 

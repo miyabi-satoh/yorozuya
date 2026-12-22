@@ -208,7 +208,10 @@ async function runner(dir) {
   child.stderr.on('data', (chunk) => write(process.stderr, chunk));
 
   child.on('error', (error) => finish(127, null, error.message));
-  child.on('exit', (code, signal) => setTimeout(() => finish(code, signal), OUTPUT_DRAIN_MS));
+  child.on('exit', (code, signal) => {
+    clearTimeout(settling);
+    setTimeout(() => finish(code, signal), OUTPUT_DRAIN_MS);
+  });
   child.on('close', (code, signal) => finish(code, signal));
 }
 
