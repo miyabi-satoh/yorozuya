@@ -222,10 +222,10 @@ test('コマンド: status は動いている処理と待っている処理を�
   const add = (what) => queue.join({ process: process.pid, size: 'big', what, keys: [what], repo: 'app-a', name: 'app-a-01' }, { home: dir });
   const [a, b, c] = [add('build'), add('test'), add('e2e')];
   queue.start(a.id, { home: dir });
-  assert.match(cli(dir, 'top', c.id).stdout, /先頭へ移した/);
+  assert.match(cli(dir, 'top', c.id).stdout, /先頭へ動かした/);
   const { stdout } = cli(dir, 'status');
-  assert.match(stdout, /動いている 1・待っている 2/);
-  assert.match(stdout, new RegExp(`1\\. \\[${c.id}\\] app-a-01（app-a）: 「e2e」.*先頭へ移した\n2\\. \\[${b.id}\\]`));
+  assert.match(stdout, /実行中 1・順番待ち 2/);
+  assert.match(stdout, new RegExp(`1\\. \\[${c.id}\\] app-a-01（app-a）: 「e2e」.*先頭へ動かした\n2\\. \\[${b.id}\\]`));
   assert.equal(JSON.parse(cli(dir, 'status', '--json').stdout).jobs.length, 3);
   assert.equal(cli(dir, 'top', 'zzzz').status, 1);
 });

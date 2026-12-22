@@ -45,9 +45,9 @@ description: |-
    - Windows は `scripts/windows/vm.ps1 run <VM> -GuestScript <ps1> [-Interactive] ...` で実行する。使い方は `README.md`。
    - macOS は `scripts/macos/vm.sh run <VM> --out <記録の保存先> -- <ホストのコマンド>` で実行する。ホストのコマンドは、`"$VM_SH" put`・`exec` でアプリを入れて動かし、`"$VM_SH" screenshot` で撮る。使い方は `README.md`。
    - ホストで流していた確認を VM に移すときは、先に1〜2ファイルだけを流し、きれいな状態の VM との差（言語・入力ソース・通知・まだ無い記録）をなくしてから、全部を流す。準備の段で止まると、全部の項目が取り消しになり、1回分が無駄になるため。macOS で当たる差と直し方は `README.md`「macOS の確認を移すときに当たること」。
-   - hc・Herdr の端末では、`heavy-task` の `run-in-tab.mjs` で流す。鍵の空きを待つのも流し手の中なので、セッションは待ち合わせず、タブの終わりを待つ。`--expect` には、鍵の待ちと確認の時間を足した分を書く。
-   - プロジェクトのレシピ（`just linux-check-vm` など）は、そのリポジトリの `.claude/heavy-commands.json` の `heavy` に入れる（hook が別のタブへ回し、始める瞬間の CPU の鍵も取る）。
-4. 鍵を見る。`node <この skill>/scripts/vm-lock.cjs status` で、枠ごとの持ち主（何を・どのフォルダから・いつまで）が出る。持ち主が落ちた鍵と見込みを過ぎた鍵は、次に鍵を取る流し手が、その VM を止めてから外す（`reap` で今すぐ外してもよい）。
+   - hc・Herdr の端末では、`heavy-task` の `run-in-tab.mjs` で流す。重い処理の列に並び、番が来てから VM を起動するので、セッションは待ち合わせず、タブの終わりを待つ。`--expect` には、始まってから終わるまでの分を書く（順番待ちの分は足さない）。
+   - プロジェクトのレシピ（`just linux-check-vm` など）は、そのリポジトリの `.claude/heavy-commands.json` の `heavy` に入れる（hook が、列に並ぶ形で流すよう案内する）。
+4. 順番は `heavy-task` の `heavy-queue.cjs status` で見る。鍵は `node <この skill>/scripts/vm-lock.cjs status` で見る。枠ごとの持ち主（何を・どのフォルダから・いつまで）が出る。持ち主が落ちた鍵と見込みを過ぎた鍵は、次に鍵を取る流し手が、その VM を止めてから外す（`reap` で今すぐ外してもよい）。
 5. 失敗したら、流し手が取り出した記録を読む。VM はホストより遅いので、待ちの時間は VM で測った長さに合わせる（ホストの値を写さない）。時々落ちる確認は `flaky-tests` の再試行と記録に従い、待ちを延ばして隠さない。
 6. VM の画面を見る。流し手の撮影（qemu の QMP の `screendump`・Hyper-V の画面の取り込み・macOS の VM の中の `screencapture`）は、ホストの入力を使わないので鍵も承認も要らない。VM の窓をホストに出す（vmconnect・qemu の GTK の表示・Tart の窓）ときは、フォーカスを奪うので `input-takeover` の鍵を取る。窓を出している間も、VM の鍵は流し手の `start` が持つ。Hyper-V の画面の取り込みは 16 ビットの色なので、失敗の記録に使い、人に見せる絵は `capture.md` の撮り方で撮る。
 7. 人に見せる画面写真と録画（マニュアル・ストア・紹介のページ・宣伝の動画の素材）は、`capture.md` のとおり、撮影用の状態から場面のスクリプトで撮る。

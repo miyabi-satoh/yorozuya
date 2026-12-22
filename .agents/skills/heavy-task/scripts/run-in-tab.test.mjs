@@ -145,7 +145,17 @@ test('止める知らせを無視する処理でも、理由を残して終わ�
   assert.equal(result.interruptedBy, 'SIGHUP');
   assert.equal(result.signal, 'SIGKILL');
   const grandchild = Number(fs.readFileSync(path.join(dir, 'pid'), 'utf8'));
-  assert.throws(() => process.kill(grandchild, 0), { code: 'ESRCH' });
+  // 親を失った孫は、OS が引き取って片付けるまでの間、pid が残る。
+  const gone = () => {
+    try {
+      process.kill(grandchild, 0);
+      return false;
+    } catch (error) {
+      return error.code === 'ESRCH';
+    }
+  };
+  for (let i = 0; i < 100 && !gone(); i += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.ok(gone());
 });
 
 test('待ち直すと、終わった処理の結果を読める', () => {

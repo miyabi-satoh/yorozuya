@@ -3,7 +3,7 @@
 // 鍵は資源ごとに1つのファイルで、持ち主は1つ。持ち主が外さずに落ちても、見込みの時刻（until）を過ぎるか、
 // 持ち主の Claude Code のプロセスが無くなれば、外れたとみなす。
 // 何を止めるか・了承を取るか・知らせるかは資源ごとの方針で、ここでは持たない（input-takeover・vm-checks の skill）。
-// heavy-task の重い処理の一覧（heavy-jobs.cjs）も、withMutex・writeAtomic・claudePidOf・holderAlive を使う。
+// heavy-task の重い処理の列（heavy-queue.cjs）も、withMutex・writeAtomic・pidAlive・claim を使う。
 //
 // 使い方（JSON を1行出す）:
 //   node locks.cjs status  <資源>

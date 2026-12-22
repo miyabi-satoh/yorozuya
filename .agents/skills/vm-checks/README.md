@@ -4,6 +4,7 @@
 
 ## 読む前に
 
+- **起動の順番と、ほかの重い処理との重なりは、[heavy-task](../heavy-task/README.md) の列が決める。** `vm-lock.cjs acquire` が、鍵を取る前に列に並ぶ。ホストのメモリの空きを見るのも列。heavy-task が隣のフォルダーになければ、鍵だけで決める
 - **[machine-locks](../machine-locks/README.md) が隣のフォルダーに必要。** 鍵は machine-locks の `scripts/locks.cjs` で扱う
 - **鍵を持つのは、VM を起動するスクリプトのプロセス。** セッションではない。スクリプトが止めずに落ちた VM と、見込みの時刻を過ぎた VM は、次に鍵を取るスクリプトが止めてから鍵を外す
 - **VM の数は、マシンごとに `~/.claude/vm-checks.json` の `max` で決める。** 書かなければ 1
@@ -15,7 +16,7 @@
 ## できること
 
 - 確認を実機と VM のどちらで流すかの決め方（VM の結果で済ませてはいけない項目の表）
-- VM の鍵を取る・外す・見る（`scripts/vm-lock.cjs`）。空きを待つ間は1分ごとに持ち主を知らせ、待ちを過ぎたら 3 で終わる
+- VM の鍵を取る・外す・見る（`scripts/vm-lock.cjs`）。番を待つ間は理由を知らせ、待ちを過ぎたら 3 で終わる。答えの `ticket` を `HEAVY_QUEUE_ID` として渡すと、その中で始めた重い処理は同じ枠で動く
 - 落ちたスクリプトの残した VM を止める（qemu・tart run は pidfile のプロセス、Hyper-V は `Stop-VM -TurnOff`）
 - Linux の VM を作成し、鍵を取ってディスクに書かない状態で起動し、ホストのコマンドを実行して、止めて鍵を外す（`scripts/linux/vm.sh`）
 - Windows の VM を作成し、チェックポイントに戻してゲストのスクリプトを実行する（`scripts/windows/vm.ps1`）
@@ -24,7 +25,7 @@
 
 ## 使い方
 
-1. `.agents/skills/vm-checks/` を、machine-locks と同じ clone から、使う側の skill のディレクトリに symlink で置く
+1. `.agents/skills/vm-checks/` を、machine-locks・heavy-task と同じ clone から、使う側の skill のディレクトリに symlink で置く
 2. VM を起動するスクリプトの頭で鍵を取り、終わりで外す（`SKILL.md`「流し手」）
 
    ```bash
@@ -103,7 +104,6 @@ vm.sh status
   - `--no-notifications`: 右上に出る通知（ログイン項目の追加・OS のヒントなど）は、重なった所へのクリックを受けてしまう。通知センターを止めて、出ないようにする。アプリの出す通知を確かめる回では使わない
   - `--node`: ホストの `node` を VM の `~/bin/node` に置く。1つの実行ファイルで動く配布物（公式のもの）だけが使える
 - `put`・`get` は、16MB ずつ区切って運ぶ。`tart exec` の標準入出力は、一度に約 40MB を流すと `Transport became inactive` で切れる（20MB は通った）
-- 起動の前に、ホストの空きメモリ（`memory_pressure` の free percentage × 総メモリ）が下限に戻るまで、`--wait` の分まで待つ。下限は `~/.claude/vm-checks.json` の `{ "tart": { "minFreeMB": <MB> } }` に書く（`VM_CHECKS_MIN_FREE_MB` で上書き。なければ待たない）。メモリ 8GB の Mac mini では、VM を起動すると空きが約 2.4GB 減ったので、ほかに残したい空き（2GB）を加えて 4500 にしている
 - `stage` は、きれいな状態の VM を複製し、画面を 2880×1800（144ppi。`--display` で変更可能）にし、VM の中で 2倍のモードを選び、言語・地域・時刻を日本にし、日本語入力を追加し（選ぶのは英字の配列のまま）、外観をライトにし、デスクトップのアイコンとウィジェットを消し、Dock を Finder・実行中のアプリ・ゴミ箱だけにする（`scripts/macos/stage-macos.sh`）。起動し直して、画面の画素と論理の大きさ・言語・外観を確認してから `<VM>-staging` に置き換える。前に選んだ画面のモードを覚えている VM（26 の画像）は、2倍のモードを一覧に出さないので、覚えた設定を消してから起動し直して選ぶ
 - 失敗や中断でも、VM を止め、複製を消して鍵を外す
 
@@ -194,7 +194,7 @@ vm.ps1 status
 | `scripts/macos/stage-macos.sh` | 撮影の見た目を VM の中で当てる・確認する（`vm.sh stage` が呼ぶ） |
 | `scripts/macos/prepare-macos.sh` | 確認の前に、使い捨ての複製を整える（`vm.sh prepare` が呼ぶ） |
 | `scripts/macos/desktop.js` | VM の中で、画面収録の再確認の「許可」を押す・通知を閉じる（アクセシビリティ。`vm.sh` が `tart exec` で流す） |
-| `scripts/macos/vm.test.cjs` | tart を偽物に置き換えた流し手のテスト。鍵・複製の作成と後片付け・空きメモリの待ち・撮影の VM の扱いを見る（`node --test scripts/macos/vm.test.cjs`） |
+| `scripts/macos/vm.test.cjs` | tart を偽物に置き換えた流し手のテスト。鍵・重い処理の列・複製の作成と後片付け・撮影の VM の扱いを見る（`node --test scripts/macos/vm.test.cjs`） |
 | `scripts/linux/vm.sh` | Linux の流し手（qemu） |
 | `scripts/linux/user-data-*.yaml` | 共通のイメージの cloud-init の設定 |
 | `scripts/linux/stage-ubuntu.sh` | 撮影の見た目を VM の中で当てる（`vm.sh stage` が呼ぶ） |

@@ -50,11 +50,11 @@ function outsideReason(segments, tool = tabTool(), dir) {
       '重い処理は、ほかのマシンへ直に送らず、そのマシンの列に並ばせてください。直に送ると、向こうで実行中の処理に重なります。',
       names,
       'そのマシンのセッションに依頼するか、向こうの列を通して流します:',
-      `hc run --on <マシン> --cwd <向こうのフォルダー> -- bash -lc 'node ~/.claude/skills/heavy-task/scripts/heavy-queue.cjs run -- <コマンド>'`,
+      `hc run --on <マシン> --cwd <向こうのフォルダー> -- node <向こうのホーム>/.claude/skills/heavy-task/scripts/heavy-queue.cjs run -- '<コマンド>'`,
     ].join('\n');
   }
   if (!tool) {
-    return ['重い処理は、マシンの列に並ばせて流してください。番が来たら始まります。', names, `node ${scriptPath('heavy-queue.cjs', dir)} run -- <コマンド>`].join('\n');
+    return ['重い処理は、マシンの列に並ばせて流してください。番が来たら始まります。', names, `node ${scriptPath('heavy-queue.cjs', dir)} run -- '<コマンド>'`].join('\n');
   }
   return [
     `重い処理は、${tool} の別の${tool === 'hc' ? '端末' : 'タブ'}で、マシンの列に並ばせて流してください。番が来たら始まり、ログと終了コードが残ります。`,

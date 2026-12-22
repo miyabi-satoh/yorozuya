@@ -11,7 +11,7 @@
 // - 測った値（メモリ・CPU・ディスク）は、枠が空いているときに、始めるのを遅らせるためだけに使う。値に余裕があっても枠は増えない。
 //
 // 使い方:
-//   node heavy-queue.cjs status [--json]        動いている処理・待っている処理・マシンの様子
+//   node heavy-queue.cjs status [--json]        実行中の処理・順番待ちの処理・マシンの様子
 //   node heavy-queue.cjs run [--label <用途>] [--expect <分>] -- <コマンド> [引数...]   （'<コマンドの文>' を1つ渡せばシェルで流す）
 //                                               列に並び、番が来たらその場で流す（終了コードはコマンドのもの）
 //   node heavy-queue.cjs top <id>               待っている処理を先頭へ移す（ユーザーが急ぐと言ったときだけ）
@@ -457,7 +457,7 @@ async function takeTurn(input, { say = () => {}, signal, deadline = Infinity, op
       if (!turn.ok) {
         [openSince, clearSince, held] = [null, null, false];
         const ahead = jobs.filter((other) => other.state !== 'running' && byOrder(other, mine) < 0).length;
-        show(`${turn.why}（動いている ${jobs.filter((other) => other.state === 'running').length}・自分の前に待っている ${ahead}。列の id: ${job.id}）`);
+        show(`${turn.why}（実行中 ${jobs.filter((other) => other.state === 'running').length}・自分の前に ${ahead}。列の id: ${job.id}）`);
       } else {
         openSince ??= now;
         const reason = holdReason(mine, jobs, await measure(input.root), config, now, now - openSince);
@@ -544,19 +544,19 @@ function statusText(jobs, config, measured, now) {
   const order = turns(jobs, config, now);
   const memoryText = measured.availableMB === null ? '測れない' : `${gib(measured.availableMB)} / ${gib(measured.totalMB)}`;
   const lines = [
-    `${os.hostname()}: 動いている ${running.length}・待っている ${waiting.length}（枠: 大きい処理 ${config.big}・短い処理 ${config.small}）`,
+    `${os.hostname()}: 実行中 ${running.length}・順番待ち ${waiting.length}（枠: 大きい処理 ${config.big}・短い処理 ${config.small}）`,
     `CPU の空き ${measured.idle === null ? '測れない' : `${measured.idle.toFixed(0)}%`}・メモリの空き ${memoryText}${measured.critical ? '（尽きかけている）' : ''}・ディスクの空き ${measured.diskGB === null ? '測れない' : `${measured.diskGB.toFixed(0)}GB`}`,
   ];
-  if (running.length > 0) lines.push('動いている:');
+  if (running.length > 0) lines.push('実行中:');
   for (const job of running) {
     const late = job.expectEnd && job.expectEnd < now;
     const end = !job.expectEnd ? '終わりの見込みは分からない' : late ? `見込みを ${mins(now - job.expectEnd)} 分過ぎた` : `${hhmm(job.expectEnd)} ごろまで`;
     lines.push(`- ${jobText(job)} ${hhmm(job.started)} から ${mins(now - job.started)} 分・${end}${isSmall(job, now) ? '・短い処理' : ''}`);
   }
-  if (waiting.length > 0) lines.push('待っている（始まる順）:');
+  if (waiting.length > 0) lines.push('順番待ち（始まる順）:');
   waiting.forEach((job, i) => {
     const why = order.get(job.id).why ?? (job.note ? `枠は空いているが、${job.note}` : 'まもなく始まる');
-    lines.push(`${i + 1}. ${jobText(job)} ${mins(now - job.since)} 分待っている・${why}${job.rank ? '・先頭へ移した' : ''}${job.size === 'small' ? '・短い処理' : ''}`);
+    lines.push(`${i + 1}. ${jobText(job)} ${mins(now - job.since)} 分待っている・${why}${job.rank ? '・先頭へ動かした' : ''}${job.size === 'small' ? '・短い処理' : ''}`);
   });
   return lines.join('\n');
 }
@@ -573,7 +573,7 @@ async function statusCommand(argv) {
 
 function topCommand([id]) {
   const job = id && top(id);
-  process.stdout.write(job ? `先頭へ移した: ${jobText(job)}\n` : `待っている処理に ${id ?? '(id なし)'} は無い\n`);
+  process.stdout.write(job ? `先頭へ動かした: ${jobText(job)}\n` : `順番待ちの処理に ${id ?? '(id なし)'} は無い\n`);
   return job ? 0 : 1;
 }
 
