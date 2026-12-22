@@ -27,7 +27,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
-const { classify, repoRoot } = require('./commands.cjs');
+const { classify, exitTells, repoRoot } = require('./commands.cjs');
 
 const RESOURCE = 'heavy-queue';
 // 列に並んで始まった処理の id。中で流すコマンドが引き継ぎ、もう一度並ばない（枠を持ったまま自分の後ろに並ぶと、進まなくなるため）。
@@ -118,7 +118,7 @@ function configOf(options = {}) {
 }
 
 // --- 列 ---
-// 1件: { id, seq, rank?, state: waiting|running, process, size, vm, keys, run, repo, what, label, root, session, name, since, started?, expectEnd?, note? }
+// 1件: { id, seq, rank?, state: waiting|running, process, size, vm, keys, run, loose?, repo, what, label, root, session, name, since, started?, expectEnd?, note? }
 
 const isJob = (job) => job && typeof job.id === 'string' && Number.isInteger(job.process) && typeof job.seq === 'number';
 
@@ -282,14 +282,15 @@ function currentTicket(options = {}) {
 
 // --- ふだんの長さ ---
 // { "<run>": { runs: [ミリ秒, …（新しい順に RUNS_KEPT 個）], at, vm? } }。失敗した回は、途中で終わって短いので覚えない。
+// 失敗が終了コードに出ないコマンド（cargo test | tail など）の短い回も、失敗かもしれないので覚えない。
 
 // 長さを覚える単位。絞ったテストの長さで全体のテストを短いとみなさないよう、場所とコマンドの全体で見分ける（出力の扱いだけの違いは除く）。
 // コマンドには秘密の値が入りうるので、ハッシュにして残す。
 function runId(repo, root, command) {
   const plain = command
     .replace(/\s*2>&1/g, '')
-    .replace(/(?:\s*\|\s*(?:tail|head|tee|grep)\b[^|;&]*)+$/, '')
-    .replace(/\s+/g, ' ')
+    .replace(/(?:\s*\|\s*(?:tail|head|tee|grep)\b[^|;&\n]*)+$/, '')
+    .replace(/[^\S\n]+/g, ' ')
     .trim();
   const top = repoRoot(root);
   return crypto.createHash('sha256').update(JSON.stringify([repo, top ? path.relative(top, root) : root, plain])).digest('hex').slice(0, 16);
@@ -302,6 +303,8 @@ function usual(run, options = {}) {
 
 function remember(job, ms, options = {}) {
   if (!job.run) return;
+  if (ms !== null && ms <= SMALL_MS && job.loose) ms = null;
+  if (ms === null && !job.vm) return;
   const locks = locksOf(options);
   locks.withMutex(RESOURCE, options, () => {
     const history = readJson(historyFile(options)) ?? {};
@@ -409,6 +412,15 @@ const repoName = (root) => {
 };
 
 // コマンドから、列に載せる中身を作る。並ばなくてよいものは null。vm は VM の名前で、command の代わりに渡す（vm-checks の流し手）。
+// 終わらずに動き続けるものか。見分けられなければ、終わるものとして扱う。
+function isResident(command, cwd, options = {}) {
+  try {
+    return classify(command, cwd, configOf(options).light).resident;
+  } catch {
+    return false;
+  }
+}
+
 function describe({ command, root, label, session, name, expectMs, vm }, options = {}) {
   const kind = vm ? { queue: true, vm: true, keys: [`vm ${vm}`] } : classify(command, root, configOf(options).light);
   if (!kind.queue) return null;
@@ -420,7 +432,7 @@ function describe({ command, root, label, session, name, expectMs, vm }, options
     repo,
     keys: kind.keys,
     run,
-    ...(kind.resident ? { resident: true } : {}),
+    ...(vm || exitTells(command) ? {} : { loose: true }),
     vm: kind.vm || known.vm,
     size: known.ms !== null && known.ms <= SMALL_MS ? 'small' : 'big',
     what: what.length > 80 ? `${what.slice(0, 79)}…` : what,
@@ -630,6 +642,20 @@ function startsDirectly(name) {
   return (process.env.PATH ?? '').split(path.delimiter).some((dir) => dir && fs.existsSync(path.join(dir, `${name}.exe`)));
 }
 
+// 止めた処理の子孫が片付くのを待つ。期限を過ぎたら強制終了する。残したまま枠を空けると、枠の外で動き続けるため。
+async function drainGroup(pid, killAt) {
+  if (process.platform === 'win32') return;
+  const send = (name) => {
+    try {
+      return process.kill(-pid, name);
+    } catch {
+      return false; // もう誰もいない。
+    }
+  };
+  while (send(0) && Date.now() < killAt) await sleep(100);
+  send('SIGKILL');
+}
+
 async function runCommand(argv) {
   const at = argv.indexOf('--');
   const own = at < 0 ? argv : argv.slice(0, at);
@@ -653,12 +679,13 @@ async function runCommand(argv) {
       // 既に終わっていてもよい。
     }
   };
-  let killing = null;
+  let killAt = null;
   for (const name of ['SIGHUP', 'SIGINT', 'SIGTERM']) {
     process.on(name, () => {
       if (child) {
         signalChild(name);
-        killing ??= setTimeout(() => signalChild('SIGKILL'), INTERRUPT_GRACE_MS);
+        if (killAt === null) setTimeout(() => signalChild('SIGKILL'), INTERRUPT_GRACE_MS);
+        killAt ??= Date.now() + INTERRUPT_GRACE_MS;
       } else abort.abort(Object.assign(new Error(`${name} を受けた`), { exitCode: 128 + os.constants.signals[name] }));
     });
   }
@@ -686,7 +713,7 @@ async function runCommand(argv) {
     job = null;
   };
   if (job) yieldToUser();
-  if (job?.resident) setTimeout(() => free(), RESIDENT_HOLD_MS).unref();
+  if (job && isResident(line, process.cwd())) setTimeout(() => free(), RESIDENT_HOLD_MS).unref();
   const code = await new Promise((resolve) => {
     // グループを分けた処理は端末を読めないので、標準入力が端末のときは渡さない。
     child = spawn(file, args, { stdio: [process.stdin.isTTY ? 'ignore' : 'inherit', 'inherit', 'inherit'], detached: ownGroup, env: job ? { ...process.env, [TICKET]: job.id } : process.env });
@@ -696,12 +723,8 @@ async function runCommand(argv) {
     });
     child.on('exit', (exit, name) => {
       const code = exit ?? 128 + (os.constants.signals[name] ?? 0);
-      if (!killing) return resolve(code);
-      // 止める知らせを無視した子孫を残したまま、枠を空けない。
-      setTimeout(() => {
-        signalChild('SIGKILL');
-        resolve(code);
-      }, 1000);
+      if (killAt === null) resolve(code);
+      else drainGroup(child.pid, killAt).then(() => resolve(code));
     });
   });
   free(code);
@@ -727,4 +750,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { MINUTE, RESIDENT_HOLD_MS, SMALL_MS, TICKET, configOf, currentTicket, describe, holdReason, join, leave, leaveOf, prune, read, remember, start, statusText, takeTurn, top, turns, update, usual, watchOverrun, wouldWait, yieldToUser };
+module.exports = { MINUTE, RESIDENT_HOLD_MS, SMALL_MS, TICKET, configOf, currentTicket, describe, drainGroup, holdReason, isResident, join, leave, leaveOf, prune, read, remember, start, statusText, takeTurn, top, turns, update, usual, watchOverrun, wouldWait, yieldToUser };

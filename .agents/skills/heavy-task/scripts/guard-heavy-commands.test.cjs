@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
-const { classify, commandSegments, heavySegments, segmentContext } = require('./commands.cjs');
+const { classify, exitTells, commandSegments, heavySegments, segmentContext } = require('./commands.cjs');
 const { hasPrePushHookAt, isHeavy, loadConfig, outsideReason } = require('./guard-heavy-commands.cjs');
 const queue = require('./heavy-queue.cjs');
 
@@ -410,6 +410,8 @@ test('bash -c・スクリプトのファイル・heredoc で書いたスクリ�
   assert.deepEqual(found("bash -c 'echo $1' x 'just ci'"), []);
   assert.deepEqual(found("LANG='C' bash -lc 'just ci'"), ['just ci']);
   assert.deepEqual(found('pwsh -NoProfile -Command cargo build'), ['cargo build']);
+  assert.deepEqual(found("pwsh -c 'cargo build' *>&1"), ['cargo build']);
+  assert.deepEqual(found("powershell -Command 'just ci' *> log.txt"), ['just ci']);
   assert.deepEqual(found('((cd web && cargo build) && (cd api && just ci))'), ['cargo build', 'just ci']);
   assert.deepEqual(found('grep -q x <<<yes\njust ci'), ['just ci'], 'here-string の後ろの行も見る');
   assert.deepEqual(found('until just ci; do sleep 5; done'), ['just ci']);
@@ -432,13 +434,19 @@ test('列に並ぶか・種類の名前・動き続けるものを見分ける',
   const dir = projectWith(JSON.stringify({ heavy: ['just ci'], light: ['node wait.mjs'], resident: ['just serve'] }));
   assert.equal(spawnSync('git', ['init', '-q', dir]).status, 0);
   assert.deepEqual(classify('sleep 5; gh run watch 1', dir), { queue: false, resident: false, vm: false, keys: [] });
-  for (const command of ['gh run watch 1 2>&1 | tail', 'echo x >&2', 'gh pr view &> log', 'if [[ a == b && -n "$x" ]]; then sleep 1; fi', 'for ((i = 0; i < 3; i++)); do sleep $((i * 2)); done', '{ sleep 1; }']) {
+  for (const command of ['gh run watch 1 2>&1 | tail', 'echo x >&2', 'gh pr view &> log', 'if [[ a == b && -n "$x" ]]; then sleep 1; fi', 'for ((i = 0; i < 3; i++)); do sleep $((i * 2)); done', 'echo $((now - start))', 'echo $((now - start)) && sleep $(( (a + b) * 2 ))', '{ sleep 1; }']) {
     assert.equal(classify(command, dir).queue, false, command);
   }
   assert.equal(classify('until cargo test; do sleep 5; done', dir).queue, true);
   assert.equal(classify('pnpm dev:build', dir).resident, false);
   assert.equal(classify('pnpm dev & sleep 10; node scripts/e2e.mjs', dir).resident, false);
-  assert.equal(classify('pnpm dev & just ci', dir).resident, false, '終わる処理が混ざれば、動き続けるものとみなさない');
+  for (const command of ['pnpm dev', 'source .env && pnpm dev', 'node wait.mjs && pnpm dev 2>&1 | tee dev.log', 'pnpm dev & wait', 'just dev']) assert.equal(classify(command, dir).resident, true, command);
+  assert.equal(classify('pnpm dev & just ci', dir).resident, false, '後ろに終わる処理があれば、動き続けるものとみなさない');
+  const served = projectWith(JSON.stringify({ resident: ['bash server.sh'] }));
+  fs.writeFileSync(path.join(served, 'server.sh'), 'node server.mjs\n');
+  assert.equal(classify('bash server.sh', served).resident, true, 'resident に書いたスクリプトの中のサーバーも同じ');
+  for (const command of ['cargo test', 'cd web && cargo test 2>&1', "echo 'a; b' && cargo test"]) assert.equal(exitTells(command), true, command);
+  for (const command of ['cargo test | tail', 'cargo test; echo x', 'cargo test || true', 'cargo test &', 'cargo test\necho x']) assert.equal(exitTells(command), false, command);
   assert.equal(classify('node wait.mjs', dir).queue, false);
   assert.equal(classify('node other.mjs', dir, ['node other.mjs']).queue, false);
   assert.equal(classify('node other.mjs', dir, [{ regex: '(' }]).queue, true, '読めない light は無いものとする');

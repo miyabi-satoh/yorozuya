@@ -104,6 +104,7 @@ test('ふだんの長さを覚え、短いと分かった処理を短い処理�
   assert.equal(queue.describe({ command: 'ONLY=a cargo test', root }, dir).usualMs, undefined);
   assert.equal(queue.describe({ command: 'cargo test', root: os.tmpdir() }, dir).usualMs, undefined, '場所が違えば別の処理');
   assert.equal(queue.describe({ command: 'cargo test 2>&1 | tail -40', root }, dir).usualMs, 5 * MINUTE, '出力の扱いだけの違いは同じ処理');
+  assert.equal(queue.describe({ command: 'cargo test 2>&1 | tail -40\ncargo build', root }, dir).usualMs, undefined, '後ろの行まで見分ける');
 });
 
 test('VM を使った処理は、失敗した回からも覚える', () => {

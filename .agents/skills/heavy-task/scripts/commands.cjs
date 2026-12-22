@@ -7,7 +7,7 @@
 //     "defaults": true,                        // 下の DEFAULT_HEAVY と pre-push のある git push も重いとみなす。書かなければ true
 //     "heavy": ["just ci", "node e2e/run.mjs"], // コマンドの頭の語の並び。語の並びで書けないものは { "regex": "..." }
 //     "light": ["cargo check"],                 // heavy や既定から外すもの
-//     "resident": ["just serve"]                // 終わらずに動き続けるもの（開発サーバーなど）。既定は dev の付くスクリプト
+//     "resident": ["just serve"]                // 終わらずに動き続けるもの（開発サーバーなど）。既定は、名前が dev のスクリプト
 //   }
 //
 // コマンドの位置 (行頭、`;` `&` `|` `(` の後) に来たものだけを見る。引用の中身と heredoc の本文は、コミットメッセージや検索語なので見ない。
@@ -191,7 +191,7 @@ const PLACEHOLDER = /''|""/g;
 // 引用を空にした文の一部を、中身に戻す。引用1つだけならその中身（シェルの行）、ほかの語と並ぶなら引用したまま戻す。
 function restore(text, quotes) {
   // 後ろに付いたファイルへの出力（'…' > log）は、送る文ではない。
-  text = text.replace(/\d*(?:>>?|<)\s*\S+/g, ' ');
+  text = text.replace(/(?:\d+|\*)?(?:>>?|<)\s*\S+/g, ' ');
   if (/^(?:''|"")$/.test(text.trim())) return quotes[0] ?? '';
   let next = 0;
   return text.replace(PLACEHOLDER, () => `"${(quotes[next++] ?? '').replace(/(["\\$`])/g, '\\$1')}"`);
@@ -289,6 +289,21 @@ function scriptText({ script, quotes, cwd }, bodies) {
   }
 }
 
+// 引用と heredoc の中身を空にし、コマンドの区切りではない & や括弧（2>&1・&>・[[ … ]]・(( … )) の中）を除く。
+function plainText(command, quoted, bodies) {
+  const placeholders = (inner) => (inner.match(PLACEHOLDER) ?? []).join(' ');
+  return stripLiterals(command, quoted, bodies)
+    .replace(/(?:\d+|\*)?[<>]&(?:\d+|-)/g, ' ')
+    .replace(/&>/g, '>')
+    .replace(/\[\[ .*? \]\]/g, (test) => test.replace(/[;&|()]/g, ' '))
+    .replace(/\$\(\((.*?)\)\)/g, (_, inner) => placeholders(inner))
+    // $ の無い (( の後に語が並ぶものは、計算でなく、入れ子のサブシェル。
+    .replace(/\(\((.*?)\)\)/g, (all, inner) => (/[a-z][\w-]*\s+[a-z-]/i.test(inner) ? all : placeholders(inner)));
+}
+
+// 終了コードが 0 なら、中の処理がどれもうまく終わったと言えるか。&& のほかでつなぐと、途中の失敗が終了コードに出ない。
+const exitTells = (command) => !/[;|\n]|(?<!&)&(?!&)/.test(plainText(command.trim()));
+
 const MAX_DEPTH = 4;
 
 // コマンドの位置ごとに { words, via, cwd, moved, wrapper } を返す。cwd はそのコマンドが流れるフォルダー（分からなければ null）、
@@ -297,13 +312,7 @@ function commandSegments(command, { cwd = null, via, depth = 0, moved = false, o
   const quoted = [];
   const bodies = [];
   const segments = [];
-  const text = stripLiterals(command, quoted, bodies)
-    // 2>&1・&> の & と、[[ … ]]・(( … )) の中の && や括弧は、コマンドの区切りではない。
-    .replace(/\d*[<>]&(?:\d+|-)/g, ' ')
-    .replace(/&>/g, '>')
-    .replace(/\[\[ .*? \]\]/g, (test) => test.replace(/[;&|()]/g, ' '))
-    // (( の後に語が並ぶものは、計算でなく、入れ子のサブシェル。
-    .replace(/\$?\(\((.*?)\)\)/g, (all, inner) => (/[a-z][\w-]*\s+[a-z-]/i.test(inner) ? all : (inner.match(PLACEHOLDER) ?? []).join(' ')));
+  const text = plainText(command, quoted, bodies);
   // 区切りに分けると、サブシェル（`( … )`）の中か外かが分からなくなる。中の cd は外に効かないので、括弧がある
   // コマンドでは cd の先をたどらず、分からないものにする（cd の後の push は重いとみなす）。popd も戻り先を追わない。
   let plain = text;
@@ -427,17 +436,17 @@ function justCommands(words, cwd) {
 
 const isVm = (words) => /(?:^|[\\/])vm\.(?:sh|ps1)(?:\s|$)|^just \S*-vm(?:\s|$)/.test(words.join(' '));
 
-// 自分か、自分を中身に持つもの（bash x.sh など）が、light に書いてあるか。
-function isLight(segment, context, config) {
+// 自分か、自分を中身に持つもの（bash x.sh など）が、設定の kind（light・resident）に当てはまるか。
+function isListed(kind, segment, context, config) {
   for (let at = segment; at; at = at.outer) {
     const git = gitCommand(at.words, at.cwd);
-    const { light } = context ? context.configAt(git.cwd) : config;
-    if (light.some((match) => match(git.words) !== null)) return true;
+    const matchers = (context ? context.configAt(git.cwd) : config)[kind];
+    if (matchers.some((match) => match(git.words) !== null)) return true;
   }
   return false;
 }
 
-// コマンドの中の重い処理を { key, words, via, cwd, resident, vm } で返す。key は、設定か既定に当てはまった所（処理の種類の名前）。
+// コマンドの中の重い処理を { key, words, via, cwd, vm } で返す。key は、設定か既定に当てはまった所（処理の種類の名前）。
 // context が無い呼び出しは、相対パスのまま prePush に渡す。
 function heavySegments(command, config, prePush, context) {
   const found = [];
@@ -445,9 +454,8 @@ function heavySegments(command, config, prePush, context) {
     const git = gitCommand(segment.words, segment.cwd);
     const current = context ? context.configAt(git.cwd) : config;
     const first = (matchers) => matchers.reduce((key, match) => key ?? match(git.words), null);
-    if (isLight(segment, context, config)) continue;
-    const resident = first(current.resident);
-    let key = resident ?? first(current.heavy);
+    if (isListed('light', segment, context, config)) continue;
+    let key = first(current.resident) ?? first(current.heavy);
     if (key === null && current.defaults) {
       const pushDir = gitPushDir(segment.words);
       if (pushDir !== null && pushIsHeavy(segment, git.cwd, pushDir, prePush, context)) key = 'git push';
@@ -456,7 +464,7 @@ function heavySegments(command, config, prePush, context) {
       const recipe = justCommands(segment.words, segment.cwd);
       if (recipe && heavyInRecipe(recipe, current)) key = segment.words.slice(0, 2).join(' ');
     }
-    if (key !== null) found.push({ ...segment, key, resident: resident !== null, vm: isVm(segment.words) });
+    if (key !== null) found.push({ ...segment, key, vm: isVm(segment.words) });
   }
   return found;
 }
@@ -476,13 +484,14 @@ function heavyInRecipe(recipe, config) {
 // CPU もメモリもほとんど使わない道具。run-in-tab.mjs で流しても、これだけなら列に並ばない。
 // claude・codex は、待つのがほとんどで、中で流す重い処理は、その中の hook と列が見る。
 const LIGHT_TOOLS = new Set(
-  ('sleep echo printf true false : cd pushd popd export set unset test [ [[ exit return read wait trap local cat tail head grep rg sed awk sort uniq wc ls cp mv rm mkdir touch ln chmod date tee jq cmp diff ' +
+  ('sleep echo printf true false : source . lsof cd pushd popd export set unset test [ [[ exit return read wait trap local cat tail head grep rg sed awk sort uniq wc ls cp mv rm mkdir touch ln chmod date tee jq cmp diff ' +
     'for while until if elif fi done esac case in break continue shift function kill pgrep ps which basename dirname mktemp pwd id whoami hostname uname df du stat git gh curl ssh scp hc herdr codex claude Start-Sleep Write-Output').split(' '),
 );
 
 // 列に並ぶ側が使う。cwd で流すコマンドを { queue, resident, vm, keys } にする。
 //   queue: 列に並ぶか。重いと分かるものと、軽いと言い切れないもの（run-in-tab.mjs へ渡した、設定にも既定にも無いスクリプトなど）は並ぶ。
-//   resident: 並ばせる処理がどれも、終わらずに動き続けるものか。
+//   resident: 終わらずに動き続けるものか。最後に流れる処理（軽いものを除く）が開発サーバーなら、止めるまで終わらない。前に別の処理があっても同じで、
+//     後ろに別の処理があれば（サーバーを裏で動かして流すテストなど）、それが終わるのを待つ。
 //   keys: 処理の種類の名前。
 function classify(command, cwd, extraLight = []) {
   let config;
@@ -499,15 +508,17 @@ function classify(command, cwd, extraLight = []) {
     }
   });
   const context = segmentContext(cwd, config);
-  const heavy = heavySegments(command, config, undefined, context).filter(({ words }) => !light.some((match) => match(words) !== null));
-  const unknown = commandSegments(command, { cwd }).filter(
-    (segment) => !segment.wrapper && !LIGHT_TOOLS.has(baseName(segment.words[0])) && !light.some((match) => match(segment.words) !== null) && !isLight(segment, context, config),
-  );
+  const lightHere = (segment) => light.some((match) => match(segment.words) !== null) || isListed('light', segment, context, config);
+  const heavy = heavySegments(command, config, undefined, context).filter((segment) => !lightHere(segment));
   const known = new Set(heavy.map(({ words }) => words.join(' ')));
-  const endless = heavy.length > 0 && heavy.every((segment) => segment.resident) && unknown.every(({ words }) => known.has(words.join(' ')));
+  const working = commandSegments(command, { cwd }).filter(
+    (segment) => !segment.wrapper && !lightHere(segment) && (known.has(segment.words.join(' ')) || !LIGHT_TOOLS.has(baseName(segment.words[0]))),
+  );
+  const unknown = working.filter(({ words }) => !known.has(words.join(' ')));
+  const last = working.at(-1) ?? heavy.at(-1);
   const named = heavy.length > 0 ? heavy.map(({ key }) => key) : unknown.map(({ words }) => words.filter((word) => !word.startsWith('-')).slice(0, 2).map(baseName).join(' '));
   const short = (key) => key.split(' ').map((word) => (/[\\/]/.test(word) ? baseName(word) : word)).join(' ');
-  return { queue: heavy.length > 0 || unknown.length > 0, resident: endless, vm: [...heavy, ...unknown].some(({ words, vm }) => vm || isVm(words)), keys: [...new Set(named.map(short))] };
+  return { queue: heavy.length > 0 || unknown.length > 0, resident: Boolean(last && isListed('resident', last, context, config)), vm: [...heavy, ...unknown].some(({ words, vm }) => vm || isVm(words)), keys: [...new Set(named.map(short))] };
 }
 
-module.exports = { CONFIG_PATH, baseName, classify, commandSegments, hasPrePushHookAt, heavySegments, loadConfig, repoRoot, segmentContext, toMatcher };
+module.exports = { CONFIG_PATH, baseName, classify, commandSegments, exitTells, hasPrePushHookAt, heavySegments, loadConfig, repoRoot, segmentContext, toMatcher };
