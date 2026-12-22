@@ -9,6 +9,9 @@ const { classify, commandSegments, heavySegments, segmentContext } = require('./
 const { hasPrePushHookAt, isHeavy, loadConfig, outsideReason } = require('./guard-heavy-commands.cjs');
 const queue = require('./heavy-queue.cjs');
 
+// 資源は測らずに固定する（マシンの忙しさで結果が変わらないように）。
+process.env.HEAVY_QUEUE_MEASURE = JSON.stringify({ idle: 100, totalMB: 16384, availableMB: 12000, critical: false, diskGB: 100 });
+
 // 列に並ばずに流れる重い処理があるか。
 const outsideOf = (command, config) => heavySegments(command, config, () => true).some(({ via }) => via !== 'tab' && via !== 'queue');
 
@@ -359,6 +362,11 @@ test('並ぶ形は通す。すぐ始まらないときだけ、前景を止め�
   assert.equal(hookIn(home, project, command).permissionDecision, undefined);
   const job = queue.join({ process: process.pid, size: 'big', keys: ['x'], repo: 'r', what: 'x', root: project }, { home });
   queue.start(job.id, { home });
+  queue.leave(job.id, { options: { home } });
+  const low = hookIn(home, project, command, { env: { HEAVY_QUEUE_MEASURE: JSON.stringify({ idle: 100, totalMB: 16384, availableMB: 100, critical: false, diskGB: 100 }) } });
+  assert.match(low.permissionDecisionReason, /メモリの空き/, '枠が空いていても、測った値で待つなら止める');
+  const again = queue.join({ process: process.pid, size: 'big', keys: ['x'], repo: 'r', what: 'x', root: project }, { home });
+  queue.start(again.id, { home });
   const waits = hookIn(home, project, command);
   assert.equal(waits.permissionDecision, 'deny');
   assert.match(waits.permissionDecisionReason, /^重い処理は、[\s\S]*run_in_background: true/);
@@ -400,6 +408,9 @@ test('bash -c・スクリプトのファイル・heredoc で書いたスクリ�
   assert.deepEqual(found("bash -lc 'just ci' 2>&1 | tail -20"), ['just ci']);
   assert.deepEqual(found("ssh my-mac 'just ci' > log"), ['just ci']);
   assert.deepEqual(found("bash -c 'echo $1' x 'just ci'"), []);
+  assert.deepEqual(found("LANG='C' bash -lc 'just ci'"), ['just ci']);
+  assert.deepEqual(found('pwsh -NoProfile -Command cargo build'), ['cargo build']);
+  assert.deepEqual(found('((cd web && cargo build) && (cd api && just ci))'), ['cargo build', 'just ci']);
   assert.deepEqual(found('grep -q x <<<yes\njust ci'), ['just ci'], 'here-string の後ろの行も見る');
   assert.deepEqual(found('until just ci; do sleep 5; done'), ['just ci']);
   assert.deepEqual(found('if ! cargo build; then echo x; fi'), ['cargo build']);
@@ -420,12 +431,13 @@ test('設定に無い just のレシピは、流れるコマンドで見る', { 
 test('列に並ぶか・種類の名前・動き続けるものを見分ける', () => {
   const dir = projectWith(JSON.stringify({ heavy: ['just ci'], light: ['node wait.mjs'], resident: ['just serve'] }));
   assert.equal(spawnSync('git', ['init', '-q', dir]).status, 0);
-  assert.deepEqual(classify('sleep 5; gh run watch 1', dir), { queue: false, resident: false, vm: false, keys: [], runs: [] });
+  assert.deepEqual(classify('sleep 5; gh run watch 1', dir), { queue: false, resident: false, vm: false, keys: [] });
   for (const command of ['gh run watch 1 2>&1 | tail', 'echo x >&2', 'gh pr view &> log', 'if [[ a == b && -n "$x" ]]; then sleep 1; fi', 'for ((i = 0; i < 3; i++)); do sleep $((i * 2)); done', '{ sleep 1; }']) {
     assert.equal(classify(command, dir).queue, false, command);
   }
   assert.equal(classify('until cargo test; do sleep 5; done', dir).queue, true);
-  assert.deepEqual(classify('cargo test one_case', dir).runs, ['cargo test one_case'], '長さは、引数まで含めて覚える');
+  assert.equal(classify('pnpm dev:build', dir).resident, false);
+  assert.equal(classify('pnpm dev & sleep 10; node scripts/e2e.mjs', dir).resident, false);
   assert.equal(classify('pnpm dev & just ci', dir).resident, false, '終わる処理が混ざれば、動き続けるものとみなさない');
   assert.equal(classify('node wait.mjs', dir).queue, false);
   assert.equal(classify('node other.mjs', dir, ['node other.mjs']).queue, false);

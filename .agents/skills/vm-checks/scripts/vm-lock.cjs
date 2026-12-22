@@ -192,7 +192,8 @@ function acquire(options) {
   const pollMs = options.pollMs ?? POLL_MS;
   const ms = (options.minutes ?? 120) * 60 * 1000;
   const deadline = clock() + (options.wait ?? 60) * 60 * 1000;
-  const meta = { vm, kind };
+  // runner は、片付け役が鍵を引き継いだ後も、列の枠を空ける相手が分かるように残す。
+  const meta = { vm, kind, runner: pid };
   if (options.pidfile !== undefined) meta.pidfile = path.resolve(options.pidfile);
   if (options.ticket !== undefined) meta.ticket = options.ticket;
   if (process.env.CLAUDE_CODE_SESSION_ID) meta.claudeSession = process.env.CLAUDE_CODE_SESSION_ID;
@@ -251,8 +252,12 @@ function loadQueue() {
 // 止めた VM の流し手に、列の枠を空けさせる。もう並んだ処理の中で起動した VM なら、その処理は続いているので、VM の数からだけ外す。
 function freeTurns(queue, reaped, at) {
   for (const { lock } of reaped) {
-    const own = queue.leaveOf(lock.process, at);
-    if (!own && lock.meta?.ticket) queue.update(lock.meta.ticket, { vm: false }, at);
+    try {
+      const own = queue.leaveOf(lock.meta?.runner ?? lock.process, at);
+      if (!own && lock.meta?.ticket) queue.update(lock.meta.ticket, { vm: false }, at);
+    } catch (error) {
+      process.stderr.write(`重い処理の列から外せなかった: ${error.message}\n`);
+    }
   }
 }
 
@@ -262,11 +267,15 @@ async function acquireInTurn(options) {
   if (!queue) return acquire(options);
   const at = { home: options.home };
   const deadline = Date.now() + (options.wait ?? 60) * 60 * 1000;
-  const outer = queue.currentTicket(at);
+  let outer = null;
+  try {
+    outer = queue.currentTicket(at);
+    if (outer && !outer.vm) queue.update(outer.id, { vm: true }, at);
+  } catch {
+    // 列を扱えなければ、下の takeTurn も並ばずに返り、鍵だけで決める。
+  }
   let ticket = outer?.id;
-  if (outer) {
-    if (!outer.vm) queue.update(outer.id, { vm: true }, at);
-  } else {
+  if (!outer) {
     const say = (text) => process.stderr.write(`${text}\n`);
     const job = await queue.takeTurn({ vm: options.vm, root: options.root, label: options.what, session: process.env.CLAUDE_CODE_SESSION_ID, process: options.pid }, { say, deadline, options: at });
     if (job === undefined) return { ok: false, heldBy: [], reaped: [] };
@@ -278,7 +287,7 @@ async function acquireInTurn(options) {
     result = acquire({ ...options, ticket, wait: Math.max(0, (deadline - Date.now()) / 60000) });
     freeTurns(queue, result.reaped, at);
   } finally {
-    if (!result?.ok && !outer) queue.leaveOf(options.pid, at);
+    if (!result?.ok && !outer) freeTurns(queue, [{ lock: { process: options.pid } }], at);
   }
   return { ...result, ...(ticket ? { ticket } : {}) };
 }

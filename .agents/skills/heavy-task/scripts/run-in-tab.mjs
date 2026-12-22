@@ -27,6 +27,7 @@ import { parseArgs } from 'node:util';
 
 const require = createRequire(import.meta.url);
 const queue = require('./heavy-queue.cjs');
+const { classify } = require('./commands.cjs');
 
 const POLL_MS = 1000;
 // シェルの起動が遅い場合より長く、起動に失敗したのに気づくのが遅れすぎない長さ。
@@ -158,6 +159,8 @@ async function runner(dir) {
     };
     write(process.stdout, `[run-in-tab] ${endedAt.toISOString()} 終了 ${describe(result)}\n`);
     unwatch();
+    // 止める知らせを無視した子孫を残したまま、枠を空けない。
+    if (interruptedBy && child && ownGroup) signalChild('SIGKILL');
     leaveQueue(place, code);
     // 途中まで書いた exit.json を待つ側が読まないよう、rename で置く。
     writeAtomic(exitFile(dir), JSON.stringify(result));
@@ -183,7 +186,8 @@ async function runner(dir) {
     queue.yieldToUser();
     unwatch = queue.watchOverrun(place);
   }
-  if (place?.resident) {
+  // 並んだ処理の中から作ったタブや、列を使えないときも、待つ側は返す。
+  if (classify(job.command, job.cwd).resident) {
     setTimeout(() => {
       unwatch();
       leaveQueue(place);

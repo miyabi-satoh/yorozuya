@@ -101,7 +101,9 @@ test('ふだんの長さを覚え、短いと分かった処理を短い処理�
   once(5 * MINUTE, 0);
   assert.equal(size(), 'big', '直近のうち一番長い回で決める');
   assert.equal(queue.describe({ command: 'cargo test one_case', root }, dir).usualMs, undefined, '引数が違えば別の処理');
-  assert.equal(queue.describe({ command: 'cargo test && cargo build', root }, dir).usualMs, undefined, '片方でも分からなければ分からない');
+  assert.equal(queue.describe({ command: 'ONLY=a cargo test', root }, dir).usualMs, undefined);
+  assert.equal(queue.describe({ command: 'cargo test', root: os.tmpdir() }, dir).usualMs, undefined, '場所が違えば別の処理');
+  assert.equal(queue.describe({ command: 'cargo test 2>&1 | tail -40', root }, dir).usualMs, 5 * MINUTE, '出力の扱いだけの違いは同じ処理');
 });
 
 test('VM を使った処理は、失敗した回からも覚える', () => {
@@ -243,7 +245,7 @@ test('コマンド: run は終了コードを返し、中のコマンドに列�
 test('コマンド: run は、動き続けるものの枠を始めの間だけ使い、止めれば子孫まで止める', { skip: process.platform === 'win32' && 'Windows には POSIX のシグナルが無い' }, async () => {
   const dir = home();
   fs.writeFileSync(path.join(dir, '.claude', 'heavy-commands.json'), JSON.stringify({ resident: ['sh serve.sh'] }));
-  fs.writeFileSync(path.join(dir, 'serve.sh'), 'sleep 60 & echo $! > pid; wait\n');
+  fs.writeFileSync(path.join(dir, 'serve.sh'), "(trap '' TERM; exec sleep 60) & echo $! > pid; wait\n");
   const child = spawn(process.execPath, [CLI, 'run', '--', 'sh serve.sh; true'], { cwd: dir, stdio: 'ignore', env: { ...process.env, HOME: dir, HEAVY_QUEUE_ID: '', HEAVY_QUEUE_RESIDENT_MS: '1500' } });
   const pause = () => new Promise((resolve) => setTimeout(resolve, 50));
   while (!fs.existsSync(path.join(dir, 'pid')) || !fs.readFileSync(path.join(dir, 'pid'), 'utf8').trim()) await pause();

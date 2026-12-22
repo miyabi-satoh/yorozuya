@@ -118,7 +118,7 @@ function configOf(options = {}) {
 }
 
 // --- 列 ---
-// 1件: { id, seq, rank?, state: waiting|running, process, size, vm, keys, runs, repo, what, label, root, session, name, since, started?, expectEnd?, note? }
+// 1件: { id, seq, rank?, state: waiting|running, process, size, vm, keys, run, repo, what, label, root, session, name, since, started?, expectEnd?, note? }
 
 const isJob = (job) => job && typeof job.id === 'string' && Number.isInteger(job.process) && typeof job.seq === 'number';
 
@@ -281,31 +281,31 @@ function currentTicket(options = {}) {
 }
 
 // --- ふだんの長さ ---
-// { "<リポジトリ> <流すコマンド>": { runs: [ミリ秒, …（新しい順に RUNS_KEPT 個）], at, vm? } }。失敗した回は、途中で終わって短いので覚えない。
+// { "<run>": { runs: [ミリ秒, …（新しい順に RUNS_KEPT 個）], at, vm? } }。失敗した回は、途中で終わって短いので覚えない。
 
-const historyKey = (repo, runs) => `${repo} ${runs.join(' + ')}`;
+// 長さを覚える単位。絞ったテストの長さで全体のテストを短いとみなさないよう、場所とコマンドの全体で見分ける（出力の扱いだけの違いは除く）。
+// コマンドには秘密の値が入りうるので、ハッシュにして残す。
+function runId(repo, root, command) {
+  const plain = command
+    .replace(/\s*2>&1/g, '')
+    .replace(/(?:\s*\|\s*(?:tail|head|tee|grep)\b[^|;&]*)+$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const top = repoRoot(root);
+  return crypto.createHash('sha256').update(JSON.stringify([repo, top ? path.relative(top, root) : root, plain])).digest('hex').slice(0, 16);
+}
 
-function usual(repo, commands, options = {}) {
-  const history = readJson(historyFile(options)) ?? {};
-  const longest = (list) => {
-    const runs = history[historyKey(repo, list)]?.runs;
-    return Array.isArray(runs) && runs.length > 0 ? Math.max(...runs) : null;
-  };
-  const vm = commands.some((one) => history[historyKey(repo, [one])]?.vm) || Boolean(history[historyKey(repo, commands)]?.vm);
-  const whole = longest(commands);
-  if (whole !== null) return { ms: whole, vm };
-  // つないだコマンドを初めて流すときは、それぞれのふだんの長さを足す。1つでも分からなければ、分からないとする。
-  const parts = commands.map((one) => longest([one]));
-  return { ms: parts.length > 0 && parts.every((ms) => ms !== null) ? parts.reduce((a, b) => a + b, 0) : null, vm };
+function usual(run, options = {}) {
+  const entry = readJson(historyFile(options))?.[run];
+  return { ms: Array.isArray(entry?.runs) && entry.runs.length > 0 ? Math.max(...entry.runs) : null, vm: Boolean(entry?.vm) };
 }
 
 function remember(job, ms, options = {}) {
-  if (!job.runs?.length) return;
+  if (!job.run) return;
   const locks = locksOf(options);
   locks.withMutex(RESOURCE, options, () => {
     const history = readJson(historyFile(options)) ?? {};
-    const key = historyKey(job.repo, job.runs);
-    history[key] = { runs: [...(ms === null ? [] : [ms]), ...(history[key]?.runs ?? [])].slice(0, RUNS_KEPT), at: nowOf(options), ...(job.vm ? { vm: true } : {}) };
+    history[job.run] = { runs: [...(ms === null ? [] : [ms]), ...(history[job.run]?.runs ?? [])].slice(0, RUNS_KEPT), at: nowOf(options), ...(job.vm ? { vm: true } : {}) };
     const kept = Object.entries(history).sort(([, a], [, b]) => (b.at ?? 0) - (a.at ?? 0)).slice(0, KEYS_KEPT);
     locks.writeAtomic(historyFile(options), JSON.stringify(Object.fromEntries(kept)));
   });
@@ -410,15 +410,16 @@ const repoName = (root) => {
 
 // コマンドから、列に載せる中身を作る。並ばなくてよいものは null。vm は VM の名前で、command の代わりに渡す（vm-checks の流し手）。
 function describe({ command, root, label, session, name, expectMs, vm }, options = {}) {
-  const kind = vm ? { queue: true, vm: true, keys: [`vm ${vm}`], runs: [`vm ${vm}`] } : classify(command, root, configOf(options).light);
+  const kind = vm ? { queue: true, vm: true, keys: [`vm ${vm}`] } : classify(command, root, configOf(options).light);
   if (!kind.queue) return null;
   const repo = repoName(root);
-  const known = usual(repo, kind.runs, options);
+  const run = runId(repo, root, vm ? `vm ${vm}` : command);
+  const known = usual(run, options);
   const what = kind.keys.join(' + ') || command;
   return {
     repo,
     keys: kind.keys,
-    runs: kind.runs,
+    run,
     ...(kind.resident ? { resident: true } : {}),
     vm: kind.vm || known.vm,
     size: known.ms !== null && known.ms <= SMALL_MS ? 'small' : 'big',
@@ -693,7 +694,15 @@ async function runCommand(argv) {
       say(`起動できない: ${error.message}`);
       resolve(127);
     });
-    child.on('exit', (exit, name) => resolve(exit ?? 128 + (os.constants.signals[name] ?? 0)));
+    child.on('exit', (exit, name) => {
+      const code = exit ?? 128 + (os.constants.signals[name] ?? 0);
+      if (!killing) return resolve(code);
+      // 止める知らせを無視した子孫を残したまま、枠を空けない。
+      setTimeout(() => {
+        signalChild('SIGKILL');
+        resolve(code);
+      }, 1000);
+    });
   });
   free(code);
   return code;

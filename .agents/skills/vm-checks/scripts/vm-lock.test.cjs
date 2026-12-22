@@ -48,7 +48,7 @@ test('枠が1つなら、ほかの VM は空くまで取れず、待ちを過ぎ
   assert.equal(first.ok, true);
   assert.equal(first.slot, 'vm-1');
   assert.equal(first.lock.process, process.pid);
-  assert.deepEqual(first.lock.meta, { vm: 'win10', kind: 'hyperv', ...(process.env.CLAUDE_CODE_SESSION_ID ? { claudeSession: process.env.CLAUDE_CODE_SESSION_ID } : {}) });
+  assert.deepEqual(first.lock.meta, { vm: 'win10', kind: 'hyperv', runner: process.pid, ...(process.env.CLAUDE_CODE_SESSION_ID ? { claudeSession: process.env.CLAUDE_CODE_SESSION_ID } : {}) });
   const second = vmLock.acquire(opts(dir, { vm: 'win11', pid: process.ppid }));
   assert.equal(second.ok, false);
   assert.equal(second.heldBy[0].meta.vm, 'win10');
@@ -268,4 +268,11 @@ test('コマンド: 見込みを過ぎて止めた VM の流し手は、列の�
   vmLock.acquire(opts(dir, { vm: 'a', kind: 'qemu', pidfile: path.join(dir, 'none.pid'), pid: process.pid, ticket: outer.id, minutes: 1, clock: () => past }));
   assert.equal(reap(), 1);
   assert.equal(queue.read({ home: dir })[0].vm, false);
+  // 一度止め損ねて片付け役が鍵を引き継いだ後でも、流し手の枠を空ける。
+  const stuck = queue.join({ process: process.pid, size: 'big', vm: true, what: 'vm b' }, { home: dir });
+  queue.start(stuck.id, { home: dir });
+  vmLock.acquire(opts(dir, { vm: 'b', kind: 'qemu', pidfile: path.join(dir, 'none.pid'), pid: process.pid, minutes: 1, clock: () => past }));
+  vmLock.reap(opts(dir, { now: past + 2 * 60 * 1000, stopVm: () => false }));
+  assert.equal(reap(), 1);
+  assert.deepEqual(queue.read({ home: dir }).map((job) => job.what), ['check']);
 });
