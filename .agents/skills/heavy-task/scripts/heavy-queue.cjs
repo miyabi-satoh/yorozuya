@@ -62,6 +62,8 @@ const REAP_MS = MINUTE;
 const RESIDENT_HOLD_MS = Number(process.env.HEAVY_QUEUE_RESIDENT_MS) || 3 * MINUTE;
 // 止める知らせを無視する処理は、この後で強制終了する。
 const INTERRUPT_GRACE_MS = 5000;
+// Windows で、Ctrl+C かタブを閉じた知らせで終わった子の終了コード。そのまま返すと 58 に丸められ、普通の失敗に見える。
+const STATUS_CONTROL_C_EXIT = 0xc000013a;
 // 落ちた処理の pid がほかのプロセスに使い回されていないかを、待つ側が見る間隔。
 const PRUNE_MS = 10 * MINUTE;
 const RUNS_KEPT = 5;
@@ -732,7 +734,7 @@ async function runCommand(argv) {
     });
     child.on('exit', (exit, name) => {
       // 止めた回は、後片付けして 0 で終わる処理でも、うまく終わった回にしない（長さを覚えず、呼んだ側にも止めたと返す）。
-      const code = interruptedBy && !exit ? 128 + os.constants.signals[interruptedBy] : (exit ?? 128 + (os.constants.signals[name] ?? 0));
+      const code = interruptedBy && (!exit || exit === STATUS_CONTROL_C_EXIT) ? 128 + os.constants.signals[interruptedBy] : (exit ?? 128 + (os.constants.signals[name] ?? 0));
       if (killAt === null) resolve(code);
       else drainGroup(child.pid, killAt).then(() => resolve(code));
     });
@@ -760,4 +762,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { MINUTE, OWN_GROUP, RESIDENT_HOLD_MS, SMALL_MS, TICKET, configOf, currentTicket, describe, drainGroup, holdReason, isResident, join, leave, leaveOf, prune, read, remember, signalTree, start, statusText, takeTurn, top, turns, update, usual, watchOverrun, wouldWait, yieldToUser };
+module.exports = { MINUTE, OWN_GROUP, RESIDENT_HOLD_MS, SMALL_MS, STATUS_CONTROL_C_EXIT, TICKET, configOf, currentTicket, describe, drainGroup, holdReason, isResident, join, leave, leaveOf, prune, read, remember, signalTree, start, statusText, takeTurn, top, turns, update, usual, watchOverrun, wouldWait, yieldToUser };
