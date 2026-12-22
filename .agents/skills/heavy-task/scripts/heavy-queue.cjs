@@ -593,7 +593,7 @@ async function runCommand(argv) {
     });
   }
   // 引数に空白があるもの（bash -c の後など）は、引用して1つのコマンドの文に戻す。
-  const line = command.length === 1 ? command[0] : command.map((word) => (/^[\w@%+=:,./\\~-]+$/.test(word) ? word : `'${word.replace(/'/g, "'\\''")}'`)).join(' ');
+  const line = command.length === 1 ? command[0] : command.map((word) => (/^[\w@%+=:,./~-]+$/.test(word) ? word : `'${word.replace(/'/g, "'\\''")}'`)).join(' ');
   // 1つにまとめたコマンドの文と、Windows の .cmd（pnpm など。直には起動できない）は、シェルに渡す。
   const { shellFor } = await import(pathToFileURL(path.join(__dirname, 'shell-choice.mjs')).href);
   const [file, args] = command.length === 1 || process.platform === 'win32' ? shellFor(line, process.platform, process.env, fs.existsSync) : [command[0], command.slice(1)];
