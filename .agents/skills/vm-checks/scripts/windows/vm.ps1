@@ -33,11 +33,14 @@ function Read-VmAccount([string]$Account) {
     $user = ($userLine -replace '^user:\s*','').Trim(); $password = ($passwordLine -replace '^password:\s*','').Trim()
     [pscustomobject]@{ User = $user; Password = $password; Credential = [pscredential]::new($user, (ConvertTo-SecureString $password -AsPlainText -Force)) }
 }
-# VM の鍵を取る。待っても空かなければ 3、鍵を扱えなければ 1 で終わる
+# VM の鍵を取る。待っても番が来なければ 3、鍵を扱えなければ 1 で終わる
 function Enter-VmLock([string]$Name, $Minutes, $Wait, [string]$What) {
-    & node $VmLock acquire --vm $Name --pid $PID --kind hyperv --minutes $Minutes --wait $Wait --what $What | Out-Null
-    if ($LASTEXITCODE -eq 3) { [Console]::Error.WriteLine('待っても VM の枠が空きませんでした'); exit 3 }
+    $answer = & node $VmLock acquire --vm $Name --pid $PID --kind hyperv --minutes $Minutes --wait $Wait --what $What
+    if ($LASTEXITCODE -eq 3) { [Console]::Error.WriteLine('待っても番が来ませんでした'); exit 3 }
     if ($LASTEXITCODE -ne 0) { exit 1 }
+    # 重い処理の列の番号。ホストで流す重い処理が、この VM の後ろに並ばないように
+    $ticket = ($answer | Select-Object -Last 1 | ConvertFrom-Json).ticket
+    if ($ticket) { $env:HEAVY_QUEUE_ID = $ticket }
 }
 # 止まった VM の鍵だけを外す (動いている VM の枠を空けないため)
 function Exit-VmLock([bool]$Off) {

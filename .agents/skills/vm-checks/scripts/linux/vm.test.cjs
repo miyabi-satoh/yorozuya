@@ -28,7 +28,8 @@ printf '%s\\n' "$!" > "$pidfile"
 case "$*" in *poweroff*) for f in "$XDG_RUNTIME_DIR"/vm-checks/*/qemu.pid; do kill "$(cat "$f")" 2>/dev/null; done;; esac
 exit 0
 `, { mode: 0o755 });
-  const env = { ...process.env, HOME: root, PATH: `${bin}:${process.env.PATH}`, VM_CHECKS_QEMU: qemu,
+  // 重い処理の列は、資源を測らずに試し、並んだ処理の中で試しても、外の枠を引き継がない。
+  const env = { ...process.env, HEAVY_QUEUE_ID: '', HEAVY_QUEUE_MEASURE: JSON.stringify({ idle: 100, totalMB: 16384, availableMB: 12000, critical: false, diskGB: 100 }), HOME: root, PATH: `${bin}:${process.env.PATH}`, VM_CHECKS_QEMU: qemu,
     VM_CHECKS_DIR: path.join(root, 'vms'), XDG_RUNTIME_DIR: path.join(root, 'runtime'),
     XDG_STATE_HOME: path.join(root, 'state'), VM_CHECKS_SETTLE: '0', FAKE_QEMU_ARGS: path.join(root, 'qemu-args') };
   for (const [name, os] of [['t1', 'ubuntu-2404'], ['t2', 'ubuntu-2404'], ['t3', 'arch-hyprland']]) {

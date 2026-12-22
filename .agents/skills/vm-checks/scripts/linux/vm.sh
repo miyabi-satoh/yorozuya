@@ -78,7 +78,7 @@ trap 'exit 129' HUP
 export_host_env() {
   export VM_NAME="$VM" VM_OS VM_SSH_HOST=127.0.0.1 VM_SSH_PORT VM_SSH_USER=e2e VM_SSH_OPTS="$SSH_OPTS" VM_QMP_SOCKET="$STATE/qmp.sock" VM_OUT_DIR="$1" VM_SH
 }
-free_port() { node -e "const s=require('net').createServer(); s.listen(0,'127.0.0.1',()=>{console.log(s.address().port);s.close()});"; }
+free_port() { node -e "const s=require('net').createServer(); s.listen(0,'127.0.0.1',()=>{console.log(String(s.address().port));s.close()});"; }
 # shellcheck disable=SC2206 # SSH_OPTS は空白で区切った -o の並び
 set_ssh() { SSH=(ssh -q $SSH_OPTS -p "$VM_SSH_PORT" e2e@127.0.0.1); }
 write_env() { printf 'VM_SSH_PORT=%q\nVM_OS=%q\nVM_EGL=%q\n' "$VM_SSH_PORT" "$VM_OS" "$VM_EGL" > "$STATE/env"; }
@@ -89,13 +89,14 @@ load_env() {
   set_ssh
 }
 acquire() {
-  local rc=0 what="$action $VM: ${1:-起動}"
-  node "$LOCK" acquire --vm "$VM" --pid "$$" --kind qemu --pidfile "$STATE/qemu.pid" --minutes "$minutes" --wait "$wait_minutes" --what "${what:0:200}" >/dev/null || rc=$?
+  local rc=0 out what="$action $VM: ${1:-起動}"
+  out=$(node "$LOCK" acquire --vm "$VM" --pid "$$" --kind qemu --pidfile "$STATE/qemu.pid" --minutes "$minutes" --wait "$wait_minutes" --what "${what:0:200}") || rc=$?
   if (( rc != 0 )); then
-    if (( rc == 3 )); then echo '待っても VM の枠が空きませんでした' >&2; exit 3; fi
+    if (( rc == 3 )); then echo '待っても番が来ませんでした' >&2; exit 3; fi
     exit 1
   fi
   locked=1
+  export_ticket "$out"
   rm -rf "$STATE"
   mkdir -p "$STATE"
 }

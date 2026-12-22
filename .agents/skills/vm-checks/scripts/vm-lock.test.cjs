@@ -6,6 +6,11 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
+// 重い処理の列は、資源を測らずに試し、並んだ処理の中で試しても、外の枠を引き継がない。
+process.env.HEAVY_QUEUE_MEASURE = JSON.stringify({ idle: 100, totalMB: 16384, availableMB: 12000, critical: false, diskGB: 100 });
+delete process.env.HEAVY_QUEUE_ID;
+
+const queue = require('../../heavy-task/scripts/heavy-queue.cjs');
 const vmLock = require('./vm-lock.cjs');
 
 const CLI = path.join(__dirname, 'vm-lock.cjs');
@@ -43,7 +48,7 @@ test('枠が1つなら、ほかの VM は空くまで取れず、待ちを過ぎ
   assert.equal(first.ok, true);
   assert.equal(first.slot, 'vm-1');
   assert.equal(first.lock.process, process.pid);
-  assert.deepEqual(first.lock.meta, { vm: 'win10', kind: 'hyperv', ...(process.env.CLAUDE_CODE_SESSION_ID ? { claudeSession: process.env.CLAUDE_CODE_SESSION_ID } : {}) });
+  assert.deepEqual(first.lock.meta, { vm: 'win10', kind: 'hyperv', runner: process.pid, ...(process.env.CLAUDE_CODE_SESSION_ID ? { claudeSession: process.env.CLAUDE_CODE_SESSION_ID } : {}) });
   const second = vmLock.acquire(opts(dir, { vm: 'win11', pid: process.ppid }));
   assert.equal(second.ok, false);
   assert.equal(second.heldBy[0].meta.vm, 'win10');
@@ -219,4 +224,55 @@ test('落ちた流し手の tart run は、名前を確かめてから止める'
     vm.kill('SIGKILL');
     other.kill('SIGKILL');
   }
+});
+
+test('コマンド: 鍵を取る前に重い処理の列に並び、外すと列からも外れる', () => {
+  const dir = home();
+  const run = (env, ...args) => spawnSync(process.execPath, [CLI, ...args, '--home', dir], { encoding: 'utf8', env: { ...process.env, ...env } });
+  const mine = ['--vm', 'x', '--pid', String(process.pid), '--kind', 'hyperv', '--wait', '0'];
+  const taken = JSON.parse(run({}, 'acquire', ...mine).stdout);
+  const [job] = queue.read({ home: dir });
+  assert.equal(taken.ticket, job.id);
+  assert.equal(job.vm, true);
+  assert.equal(job.process, process.pid);
+  run({}, 'release', '--pid', String(process.pid));
+  assert.deepEqual(queue.read({ home: dir }), []);
+  // 枠が埋まっていれば、鍵が空いていても始めない。
+  fs.writeFileSync(path.join(dir, '.claude', 'heavy-queue.json'), JSON.stringify({ big: 1, small: 0 }));
+  const build = queue.join({ process: process.ppid, size: 'big', what: 'build' }, { home: dir });
+  queue.start(build.id, { home: dir });
+  const busy = run({}, 'acquire', ...mine);
+  assert.equal(busy.status, 3);
+  assert.match(busy.stderr, /大きい処理の枠/);
+  assert.equal(queue.read({ home: dir }).length, 1);
+  // もう並んだ処理の中なら、その枠で起動し、VM を使う処理として覚える。
+  const nested = run({ HEAVY_QUEUE_ID: build.id }, 'acquire', ...mine);
+  assert.equal(JSON.parse(nested.stdout).ticket, build.id);
+  assert.equal(queue.read({ home: dir })[0].vm, true);
+  run({}, 'release', '--pid', String(process.pid));
+  assert.equal(queue.read({ home: dir }).length, 1, '外の処理は残す');
+});
+
+test('コマンド: 見込みを過ぎて止めた VM の流し手は、列の枠も空ける', () => {
+  const dir = home();
+  const past = Date.now() - 10 * 60 * 1000;
+  const direct = queue.join({ process: process.pid, size: 'big', vm: true, what: 'vm a' }, { home: dir });
+  queue.start(direct.id, { home: dir });
+  vmLock.acquire(opts(dir, { vm: 'a', kind: 'qemu', pidfile: path.join(dir, 'none.pid'), pid: process.pid, minutes: 1, clock: () => past }));
+  const reap = () => JSON.parse(spawnSync(process.execPath, [CLI, 'reap', '--home', dir], { encoding: 'utf8' }).stdout).reaped.length;
+  assert.equal(reap(), 1);
+  assert.deepEqual(queue.read({ home: dir }), []);
+  // もう並んだ処理の中で起動した VM なら、その処理の枠は残し、VM の数からだけ外す。
+  const outer = queue.join({ process: process.ppid, size: 'big', vm: true, what: 'check' }, { home: dir });
+  queue.start(outer.id, { home: dir });
+  vmLock.acquire(opts(dir, { vm: 'a', kind: 'qemu', pidfile: path.join(dir, 'none.pid'), pid: process.pid, ticket: outer.id, minutes: 1, clock: () => past }));
+  assert.equal(reap(), 1);
+  assert.equal(queue.read({ home: dir })[0].vm, false);
+  // 一度止め損ねて片付け役が鍵を引き継いだ後でも、流し手の枠を空ける。
+  const stuck = queue.join({ process: process.pid, size: 'big', vm: true, what: 'vm b' }, { home: dir });
+  queue.start(stuck.id, { home: dir });
+  vmLock.acquire(opts(dir, { vm: 'b', kind: 'qemu', pidfile: path.join(dir, 'none.pid'), pid: process.pid, minutes: 1, clock: () => past }));
+  vmLock.reap(opts(dir, { now: past + 2 * 60 * 1000, stopVm: () => false }));
+  assert.equal(reap(), 1);
+  assert.deepEqual(queue.read({ home: dir }).map((job) => job.what), ['check']);
 });

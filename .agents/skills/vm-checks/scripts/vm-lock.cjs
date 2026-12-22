@@ -3,15 +3,19 @@
 // 鍵を持つのは、VM を起動する流し手のスクリプトのプロセス（--pid）。セッションではない。
 // 流し手が止めずに落ちた VM と、見込みの時刻（--minutes）を過ぎた VM は、次に鍵を取る流し手が止めてから鍵を外す。
 //
+// 起動の順番と、ほかの重い処理との重なりは、マシンの重い処理の列（heavy-task skill の heavy-queue.cjs）が決める。acquire は、鍵を取る前に
+// 列に並び、番が来るのを待つ（もう列に並んで始まった処理の中なら、その枠で流す）。答えの ticket は、流し手が HEAVY_QUEUE_ID として
+// ホストのコマンドに渡す列の番号。heavy-task が隣に無ければ、鍵だけで決める。
+//
 // 使い方（JSON を1行出す。待っている間の知らせは標準エラーへ）:
 //   node vm-lock.cjs acquire --vm <名前> --pid <流し手の pid> --kind qemu|hyperv|tart [--pidfile <qemu・tart run の pidfile>]
-//                            [--what <何をするか>] [--minutes <この回の長さ。既定 120>] [--wait <空きを待つ分。既定 60>]
+//                            [--what <何をするか>] [--minutes <この回の長さ。既定 120>] [--wait <番を待つ分。既定 60>]
 //   node vm-lock.cjs release --pid <流し手の pid> [--slot <枠>]
 //   node vm-lock.cjs status
 //   node vm-lock.cjs holds --pid <流し手の pid>（その流し手が今も鍵を持っているか。見込みを過ぎて刈られていれば false）
 //   node vm-lock.cjs reap（持ち主の落ちた鍵と見込みを過ぎた鍵の VM を止め、鍵を外す）
 // 共通: --max <数>（無ければ ~/.claude/vm-checks.json の max、それも無ければ 1）・--root <作業フォルダ>・--home <ホーム>（試すとき）
-// 終了コード: 0 は答えを出したとき。1 は鍵を扱えなかったとき。2 は引数の誤り。3 は待っても空かなかったとき。
+// 終了コード: 0 は答えを出したとき。1 は鍵を扱えなかったとき。2 は引数の誤り。3 は待っても番が来なかったとき。
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -188,8 +192,10 @@ function acquire(options) {
   const pollMs = options.pollMs ?? POLL_MS;
   const ms = (options.minutes ?? 120) * 60 * 1000;
   const deadline = clock() + (options.wait ?? 60) * 60 * 1000;
-  const meta = { vm, kind };
+  // runner は、片付け役が鍵を引き継いだ後も、列の枠を空ける相手が分かるように残す。
+  const meta = { vm, kind, runner: pid };
   if (options.pidfile !== undefined) meta.pidfile = path.resolve(options.pidfile);
+  if (options.ticket !== undefined) meta.ticket = options.ticket;
   if (process.env.CLAUDE_CODE_SESSION_ID) meta.claudeSession = process.env.CLAUDE_CODE_SESSION_ID;
   const reaped = [];
   let noticed = -Infinity;
@@ -235,6 +241,73 @@ function release(options) {
     if (released !== null) return { released, slot };
   }
   return { released: null, slot: null };
+}
+
+// 隣に heavy-task skill があれば、その列。
+function loadQueue() {
+  const file = path.join(__dirname, '..', '..', 'heavy-task', 'scripts', 'heavy-queue.cjs');
+  return fs.existsSync(file) ? require(file) : null;
+}
+
+// 止めた VM の流し手に、列の枠を空けさせる。もう並んだ処理の中で起動した VM なら、その処理は続いているので、VM の数からだけ外す。
+function freeTurns(queue, reaped, at) {
+  for (const { lock } of reaped) {
+    try {
+      const own = queue.leaveOf(lock.meta?.runner ?? lock.process, at);
+      if (!own && lock.meta?.ticket) queue.update(lock.meta.ticket, { vm: false }, at);
+    } catch (error) {
+      process.stderr.write(`重い処理の列から外せなかった: ${error.message}\n`);
+    }
+  }
+}
+
+// 列に並んでから鍵を取る。流し手（bash・PowerShell）が落ちれば、列からも外れる。
+async function acquireInTurn(options) {
+  const queue = loadQueue();
+  if (!queue) return acquire(options);
+  const at = { home: options.home };
+  const deadline = Date.now() + (options.wait ?? 60) * 60 * 1000;
+  let outer = null;
+  try {
+    outer = queue.currentTicket(at);
+    if (outer && !outer.vm) queue.update(outer.id, { vm: true }, at);
+  } catch {
+    // 列を扱えなければ、下の takeTurn も並ばずに返り、鍵だけで決める。
+  }
+  let ticket = outer?.id;
+  if (!outer) {
+    const say = (text) => process.stderr.write(`${text}\n`);
+    const job = await queue.takeTurn({ vm: options.vm, root: options.root, label: options.what, session: process.env.CLAUDE_CODE_SESSION_ID, process: options.pid }, { say, deadline, options: at });
+    if (job === undefined) return { ok: false, heldBy: [], reaped: [] };
+    ticket = job?.id;
+    if (job) queue.yieldToUser(options.pid);
+  }
+  let result;
+  try {
+    result = acquire({ ...options, ticket, wait: Math.max(0, (deadline - Date.now()) / 60000) });
+    freeTurns(queue, result.reaped, at);
+  } finally {
+    if (!result?.ok && !outer) freeTurns(queue, [{ lock: { process: options.pid } }], at);
+  }
+  return { ...result, ...(ticket ? { ticket } : {}) };
+}
+
+function reapInTurn(options) {
+  const reaped = reap(options);
+  const queue = loadQueue();
+  if (queue) freeTurns(queue, reaped, { home: options.home });
+  return { reaped };
+}
+
+function releaseInTurn(options) {
+  const result = release(options);
+  // 列を扱えなくても、鍵は外れている。流し手が終われば列からも外れる。
+  try {
+    loadQueue()?.leaveOf(options.pid, { home: options.home });
+  } catch (error) {
+    process.stderr.write(`重い処理の列から外せなかった: ${error.message}\n`);
+  }
+  return result;
 }
 
 function parseArgs(argv) {
@@ -283,7 +356,7 @@ function parseArgs(argv) {
   return { command, options };
 }
 
-function main(argv) {
+async function main(argv) {
   let parsed;
   try {
     parsed = parseArgs(argv);
@@ -293,7 +366,7 @@ function main(argv) {
   }
   const { command, options } = parsed;
   try {
-    const result = command === 'reap' ? { reaped: reap(options) } : { acquire, release, status, holds }[command](options);
+    const result = await { reap: reapInTurn, acquire: acquireInTurn, release: releaseInTurn, status, holds }[command](options);
     process.stdout.write(`${JSON.stringify(result)}\n`);
     return command === 'acquire' && !result.ok ? 3 : 0;
   } catch (error) {
@@ -303,7 +376,7 @@ function main(argv) {
 }
 
 if (require.main === module) {
-  process.exitCode = main(process.argv.slice(2));
+  main(process.argv.slice(2)).then((code) => (process.exitCode = code));
 } else {
   module.exports = { acquire, release, status, reap, holds, maxSlots };
 }

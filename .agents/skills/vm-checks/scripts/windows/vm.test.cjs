@@ -62,7 +62,8 @@ function Invoke-GuestRun($s, $n, $u, $g, $a, $f, $ga, $i, $d, $b, $h) {
   return [int]$env:TEST_CODE
 }
 `);
-  const env = { ...process.env, USERPROFILE: root, VM_CHECKS_CONFIG: config, VM_CHECKS_HYPERV_SHIM: shim, TEST_LOG: log, TEST_SLEEP: '0', TEST_CODE: '0' };
+  // 重い処理の列は、資源を測らずに試し、並んだ処理の中で試しても、外の枠を引き継がない。
+  const env = { ...process.env, HEAVY_QUEUE_ID: '', HEAVY_QUEUE_MEASURE: JSON.stringify({ idle: 100, totalMB: 16384, availableMB: 12000, critical: false, diskGB: 100 }), USERPROFILE: root, VM_CHECKS_CONFIG: config, VM_CHECKS_HYPERV_SHIM: shim, TEST_LOG: log, TEST_SLEEP: '0', TEST_CODE: '0' };
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   return { root, guest, log, env };
 }

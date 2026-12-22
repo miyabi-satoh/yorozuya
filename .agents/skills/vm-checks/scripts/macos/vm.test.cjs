@@ -55,7 +55,8 @@ function fixture(t) {
   fs.writeFileSync(path.join(bin, 'tart'), FAKE_TART, { mode: 0o755 });
   fs.mkdirSync(path.join(root, '.claude'));
   const env = { ...process.env, HOME: root, PATH: `${bin}:${process.env.PATH}`, FAKE_TART_HOME: root,
-    XDG_STATE_HOME: path.join(root, 'state'), VM_CHECKS_SETTLE: '0', VM_CHECKS_MIN_FREE_MB: '' };
+    XDG_STATE_HOME: path.join(root, 'state'), VM_CHECKS_SETTLE: '0', HEAVY_QUEUE_ID: '',
+    HEAVY_QUEUE_MEASURE: JSON.stringify({ idle: 100, totalMB: 8192, availableMB: 8000, critical: false, diskGB: 100 }) };
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   return { root, env, vms: () => fs.readdirSync(path.join(root, 'vms')).sort() };
 }
@@ -69,6 +70,8 @@ function start(env, args) {
     child.on('close', (code) => resolve({ code, stdout, stderr }));
   });
 }
+const NO_MEMORY = { HEAVY_QUEUE_MEASURE: JSON.stringify({ idle: 100, totalMB: 8192, availableMB: 100, critical: false, diskGB: 100 }) };
+const queued = (root) => JSON.parse(fs.readFileSync(path.join(root, '.claude', 'locks', 'heavy-queue.json'), 'utf8')).jobs;
 const lockState = (env) => JSON.parse(spawnSync(script, ['status'], { env, encoding: 'utf8' }).stdout).slots[0].state;
 
 test('終了コードを返し、複製を消して鍵を外す', { skip }, async (t) => {
@@ -83,6 +86,29 @@ test('終了コードを返し、複製を消して鍵を外す', { skip }, asyn
   assert.equal(lockState(f.env), 'free');
 });
 
+test('重い処理の列に並び、ホストのコマンドに列の番号を渡し、終われば列から外れる', { skip }, async (t) => {
+  const f = fixture(t), seen = path.join(f.root, 'seen');
+  const result = await start(f.env, ['run', 'm27', '--out', path.join(f.root, 'out'), '--', 'sh', '-c', 'echo "$HEAVY_QUEUE_ID" > "$1"; cat "$HOME/.claude/locks/heavy-queue.json" >> "$1"', 'sh', seen]);
+  assert.equal(result.code, 0, result.stderr);
+  const [id, list] = fs.readFileSync(seen, 'utf8').trim().split('\n');
+  const [job] = JSON.parse(list).jobs;
+  assert.equal(job.id, id);
+  assert.equal(job.state, 'running');
+  assert.equal(job.vm, true);
+  assert.deepEqual(queued(f.root), []);
+});
+
+test('launchd が起動した VM の本体の優先度を、流し手と同じところまで下げる', { skip: skip || (os.getPriority() >= 10 && '列の中では、始めから優先度が下がっている') }, async (t) => {
+  const f = fixture(t), asked = path.join(f.root, 'asked');
+  const body = spawn('sleep', ['60'], { stdio: 'ignore' });
+  t.after(() => body.kill());
+  fs.writeFileSync(path.join(f.root, 'bin', 'lsof'), `#!/bin/sh\necho "$2" > '${asked}'\necho ${body.pid}\n`, { mode: 0o755 });
+  const result = await start(f.env, ['run', 'm27', '--out', path.join(f.root, 'out'), '--', 'true']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(os.getPriority(body.pid), 10);
+  assert.match(fs.readFileSync(asked, 'utf8'), /\/\.tart\/vms\/m27-run-\d+\/disk\.img$/m);
+});
+
 test('前の回が残した複製を消してから流す', { skip }, async (t) => {
   const f = fixture(t);
   fs.mkdirSync(path.join(f.root, 'vms', 'm27-run-1'));
@@ -93,11 +119,12 @@ test('前の回が残した複製を消してから流す', { skip }, async (t) 
   assert.deepEqual(f.vms(), ['m27', 'm27-run-book', 'other-run-1']);
 });
 
-test('空きメモリが下限に戻らなければ 3 で終わり、複製と鍵を残さない', { skip }, async (t) => {
+test('メモリが足りず番が来なければ 3 で終わり、複製と鍵を残さない', { skip }, async (t) => {
   const f = fixture(t);
-  const result = await start({ ...f.env, VM_CHECKS_MIN_FREE_MB: '99999999' }, ['run', 'm27', '--wait', '0', '--out', path.join(f.root, 'out'), '--', 'true']);
+  const result = await start({ ...f.env, ...NO_MEMORY }, ['run', 'm27', '--wait', '0', '--out', path.join(f.root, 'out'), '--', 'true']);
   assert.equal(result.code, 3, result.stderr);
-  assert.match(result.stderr, /空きメモリ/);
+  assert.match(result.stderr, /メモリの空きが/);
+  assert.match(result.stderr, /番が来ませんでした/);
   assert.deepEqual(f.vms(), ['m27']);
   assert.equal(lockState(f.env), 'free');
 });
@@ -135,7 +162,7 @@ test('ホストのコマンドを止めると、VM を止めて複製を消す',
 
 test('create が途中で終わると、作りかけの VM を消す', { skip }, async (t) => {
   const f = fixture(t);
-  const result = await start({ ...f.env, VM_CHECKS_MIN_FREE_MB: '99999999' }, ['create', 'm26', '--image', 'example/image:1', '--wait', '0']);
+  const result = await start({ ...f.env, ...NO_MEMORY }, ['create', 'm26', '--image', 'example/image:1', '--wait', '0']);
   assert.equal(result.code, 3, result.stderr);
   assert.deepEqual(f.vms(), ['m27']);
   assert.equal(lockState(f.env), 'free');

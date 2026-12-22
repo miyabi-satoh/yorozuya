@@ -1,6 +1,6 @@
 # machine-locks
 
-同じマシンで動く複数のエージェントのセッションが、キーボードとマウスや VM を取り合って互いの作業を壊さないよう、資源ごとに1つの鍵をマシンに置く土台。[input-takeover](../input-takeover/README.md)（キーボード・マウス・フォーカス）と [vm-checks](../vm-checks/README.md)（同時に動かす VM。枠ごとに `vm-1`… の鍵）が使う。[heavy-task](../heavy-task/README.md) は、実行中の重い処理の一覧（`heavy-jobs.json`）を同じフォルダーに置き、読み書きの順番と持ち主が落ちたかの見方をここから借りる。
+同じマシンで動く複数のエージェントのセッションが、キーボードとマウスや VM を取り合って互いの作業を壊さないよう、資源ごとに1つの鍵をマシンに置く土台。[input-takeover](../input-takeover/README.md)（キーボード・マウス・フォーカス）と [vm-checks](../vm-checks/README.md)（同時に動かす VM。枠ごとに `vm-1`… の鍵）が使う。[heavy-task](../heavy-task/README.md) は、重い処理の列（`heavy-queue.json`）を同じフォルダーに置き、読み書きの順番と、プロセスが生きているかの見方をここから借りる。
 
 ## 読む前に
 

@@ -1,9 +1,16 @@
-# linux/vm.sh・macos/vm.sh が source する、使い方の表示と、ホストのコマンドの動かし方・止め方。
+# linux/vm.sh・macos/vm.sh が source する、使い方の表示と、ホストのコマンドの動かし方・止め方、重い処理の列の番号の渡し方。
 # 呼ぶ側は host_pid を空で用意し、EXIT の trap で host_pid が残っていれば stop_host を呼ぶ
 
 # 頭のコメント (set の前まで) を使い方として出す
 usage() { sed -n '2,/^set /{/^#/s/^# \{0,1\}//p;}' "$0"; }
 bad() { usage >&2; exit 2; }
+
+# 重い処理の列の番号を環境に置く (vm-lock.cjs の答えの ticket)。ホストのコマンドの中の重い処理が、この VM の後ろに並ばないように
+export_ticket() {
+  local id
+  id=$(sed -n 's/.*"ticket":"\([0-9a-f]*\)".*/\1/p' <<<"$1")
+  if [[ -n "$id" ]]; then export HEAVY_QUEUE_ID="$id"; fi
+}
 
 # ホストのコマンドを、自分のプロセスグループで裏で動かして待つ。表で動かすと、bash は TERM・HUP の trap をコマンドが
 # 終わるまで遅らせ、その間 VM と鍵が残る。グループを分けるのは、止めるときに孫まで止めるためと、裏の処理でも

@@ -1,14 +1,19 @@
 // node --test scripts/guard-heavy-commands.test.cjs
 const assert = require('node:assert/strict');
-const { spawn, spawnSync } = require('node:child_process');
+const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
-const { commandSegments, hasPrePushHookAt, isHeavy, loadConfig, runsOutsideTab, outsideTabReason, segmentContext, seenOf } = require('./guard-heavy-commands.cjs');
+const { classify, exitTells, commandSegments, heavySegments, segmentContext } = require('./commands.cjs');
+const { hasPrePushHookAt, isHeavy, loadConfig, outsideReason } = require('./guard-heavy-commands.cjs');
+const queue = require('./heavy-queue.cjs');
 
-// 資源は測らずに固定する（マシンの忙しさで結果が変わらないように）。8 GiB のうち 4 GiB が空いている。
-const ROOMY = { GUARD_HEAVY_CPU_IDLE: '100', GUARD_HEAVY_MEMORY: JSON.stringify({ total: 8 * 1024 ** 3, available: 4 * 1024 ** 3, level: null }) };
+// 資源は測らずに固定する（マシンの忙しさで結果が変わらないように）。
+process.env.HEAVY_QUEUE_MEASURE = JSON.stringify({ idle: 100, totalMB: 16384, availableMB: 12000, critical: false, diskGB: 100 });
+
+// 列に並ばずに流れる重い処理があるか。
+const outsideOf = (command, config) => heavySegments(command, config, () => true).some(({ via }) => via !== 'tab' && via !== 'queue');
 
 test('Git Bash の /c/... の先でも pre-push を見つける', { skip: process.platform !== 'win32' }, () => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-heavy-repo-'));
@@ -76,28 +81,29 @@ test('設定に書いたものと既定を重いとみなす', () => {
   ]) {
     assert.equal(heavy(bash(command)), true, command);
   }
-  assert.equal(heavy({ tool_name: 'Workflow', tool_input: { script: 'x' } }), true);
+  assert.equal(heavy({ tool_name: 'Workflow', tool_input: { script: 'just ci' } }), false);
   assert.equal(heavy({ tool_name: 'PowerShell', tool_input: { command: 'just ci' } }), true);
 });
 
-test('run-in-tab へ渡す重いコマンドは、重いがタブの外ではないとみなす', () => {
-  const outside = (command) => runsOutsideTab(bash(command), config, () => true);
+test('run-in-tab.mjs と heavy-queue.cjs run へ渡す重いコマンドは、列に並ぶとみなす', () => {
+  const outside = (command) => outsideOf(command, config);
   for (const command of [
     "node ~/.agents/skills/heavy-task/scripts/run-in-tab.mjs -- 'just ci'",
     "node ~/x/run-in-tab.mjs --label 'CI の検査' --cwd /x -- 'cd /y && cargo test'",
-    'herdr pane run w1:p1 "just ci"',
     "cd /x && node run-in-tab.mjs -- 'git push'",
+    "node '/a b/run-in-tab.mjs' -- 'just ci'",
+    'node ~/x/heavy-queue.cjs run --label a -- just ci',
+    `hc run --on my-mac -- bash -lc 'node ~/x/heavy-queue.cjs run -- just ci'`,
   ]) {
     assert.equal(heavy(bash(command)), true, command);
     assert.equal(outside(command), false, command);
   }
-  for (const command of ['just ci', 'cargo test | tail', 'git push', "herdr pane read w1:p1; just ci", 'CLAUDE_X=1 just ci', "node x.mjs -- 'just fmt' && just ci"]) {
+  for (const command of ['just ci', 'cargo test | tail', 'git push', "herdr pane read w1:p1; just ci", 'CLAUDE_X=1 just ci', 'CLAUDE_FORCE_HEAVY=1 just ci', "node x.mjs -- 'just fmt' && just ci", 'herdr pane run w1:p1 "just ci"']) {
     assert.equal(outside(command), true, command);
   }
-  for (const command of ['git status', "node ~/x/run-in-tab.mjs -- 'just fmt'", "node ~/x/run-in-tab.mjs --attach /x", 'CLAUDE_FORCE_HEAVY=1 just ci']) {
+  for (const command of ['git status', "node ~/x/run-in-tab.mjs -- 'just fmt'", "node ~/x/run-in-tab.mjs --attach /x"]) {
     assert.equal(outside(command), false, command);
   }
-  assert.equal(runsOutsideTab({ tool_name: 'Workflow', tool_input: { script: 'x' } }, config, () => true), false);
 });
 
 test('引用・heredoc・here-string の中の語や、軽いものは見逃す', () => {
@@ -164,43 +170,36 @@ test('設定の形が違えば読めないとする', () => {
   }
 });
 
-test('hc run・hc send で端末へ送るコマンドも、重いがタブの外ではないとみなす。hc exec は端末を作らないので見ない', () => {
-  const outside = (command) => runsOutsideTab(bash(command), config, () => true);
+test('hc run・hc send・hc exec・ssh で送る重い処理は、列に並ばないので止める', () => {
+  const outside = (command) => outsideOf(command, config);
   for (const command of [
     'hc run --bg --rm --no-notify --name build -- cargo build --release',
     'hc run "cd app && pnpm build"',
     'hc run --on vps --cwd=/srv/app cargo test',
     "hc send t3 'just ci'",
     'hc send --if idle build "npm run build"',
+    'hc exec cargo build',
+    'hc exec --on my-linux --cwd /x node --test',
+    'hc run --on my-mac --bg -- zsh -lc "cd x && just ci"',
+    'ssh my-linux "cd x && cargo build"',
+    'ssh -p 22 -i key me@my-linux cargo build',
   ]) {
     assert.equal(heavy(bash(command)), true, command);
-    assert.equal(outside(command), false, command);
+    assert.equal(outside(command), true, command);
   }
-  for (const command of ['hc send t3 "just fmt"', 'hc read t3 --lines 40', 'hc ls', 'git commit -m "hc run cargo test を足す"', 'hc exec cargo build']) {
+  for (const command of ['hc send t3 "just fmt"', 'hc read t3 --lines 40', 'hc ls', 'git commit -m "hc run cargo test を足す"', 'ssh my-linux uptime', 'ssh -p 2222 me@127.0.0.1 "cargo build"', 'hc exec --on my-linux git push']) {
     assert.equal(heavy(bash(command)), false, command);
   }
 });
 
 test('ほかの道具の引数に hc run が混ざっても、hc の形では読まない（Herdr・run-in-tab の読み方のまま）', () => {
-  const sent = (command) => commandSegments(command).filter((words) => words.inPane).map((words) => words.join(' '));
+  const sent = (command) => commandSegments(command).filter(({ via }) => via).map(({ words }) => words.join(' '));
   assert.deepEqual(sent("node run-in-tab.mjs --label fix-hc run -- 'npm test'"), ['npm test']);
-  assert.deepEqual(sent('herdr pane run w1:p1 "hc run cargo test"'), ['hc run cargo test']);
+  assert.deepEqual(sent("node run-in-tab.mjs --label 'a -- b' --cwd '/x y' -- 'npm test'"), ['npm test']);
+  assert.deepEqual(sent('herdr pane run w1:p1 "hc run cargo test"'), ['hc run cargo test', 'cargo test']);
   // hc はパスで書いても拾う。
   assert.deepEqual(sent('/usr/local/bin/hc run -- just ci'), ['just ci']);
   assert.deepEqual(sent('~/.local/bin/hc send t3 "cargo test"'), ['cargo test']);
-});
-
-test('強行の印があっても重いとみなす（一覧には載せる）が、タブの外で流してよい', () => {
-  assert.equal(heavy(bash('CLAUDE_FORCE_HEAVY=1 just ci')), true);
-  assert.equal(runsOutsideTab(bash('CLAUDE_FORCE_HEAVY=1 just ci'), config, () => true), false);
-});
-
-test('見た一覧の印を読む', () => {
-  assert.deepEqual(seenOf(bash('CLAUDE_HEAVY_SEEN=ab12,cd34 just ci')), ['ab12', 'cd34']);
-  assert.deepEqual(seenOf(bash('CLAUDE_HEAVY_SEEN=none just ci')), []);
-  assert.deepEqual(seenOf({ tool_name: 'PowerShell', tool_input: { command: "$env:CLAUDE_HEAVY_SEEN='ab12'; just ci" } }), ['ab12']);
-  assert.deepEqual(seenOf({ tool_name: 'Workflow', tool_input: { script: '// CLAUDE_HEAVY_SEEN=ab12' } }), ['ab12']);
-  assert.equal(seenOf(bash('just ci')), null);
 });
 
 test('ペインへ送る git push は、pre-push を見ずに重いとみなす', () => {
@@ -214,14 +213,16 @@ test('defaults が false なら、書いたものだけを見る', () => {
   assert.equal(isHeavy(bash('just ci'), own, () => true), true);
   assert.equal(isHeavy(bash('cargo build'), own, () => true), false);
   assert.equal(isHeavy(bash('git push'), own, () => true), false);
-  assert.equal(isHeavy({ tool_name: 'Workflow', tool_input: {} }, own, () => true), false);
 });
+
+// ほんとうの列と設定に触れないホーム。
+const emptyHome = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-home-'));
 
 // 試す側が hc の端末や Herdr の中でも、タブへ回す判定に入らないよう、既定ではどれも外す。
 function runHook(projectDir, command, env = {}) {
   return spawnSync(process.execPath, [path.join(__dirname, 'guard-heavy-commands.cjs')], {
     input: JSON.stringify({ ...bash(command), cwd: projectDir }),
-    env: { ...process.env, HC_TERMINAL_ID: '', HERDR_ENV: '', CLAUDE_PROJECT_DIR: projectDir, ...ROOMY, ...env },
+    env: { ...process.env, HC_TERMINAL_ID: '', HERDR_ENV: '', CLAUDE_PROJECT_DIR: projectDir, HOME: emptyHome, USERPROFILE: emptyHome, ...env },
     encoding: 'utf8',
   });
 }
@@ -229,15 +230,15 @@ function runHook(projectDir, command, env = {}) {
 test('Herdr の中では、重い処理をタブの外で流すのを止め、その道具の名前で案内する', () => {
   const project = projectWith(JSON.stringify({ heavy: ['just ci'] }));
   const reason = (env) => JSON.parse(runHook(project, 'just ci', env).stdout).hookSpecificOutput.permissionDecisionReason;
-  assert.match(reason({ HERDR_ENV: '1' }), /^重い処理は、Herdr の別のタブで流してください/);
+  assert.match(reason({ HERDR_ENV: '1' }), /^重い処理は、Herdr の別のタブで、マシンの列に/);
   assert.equal(runHook(project, "node run-in-tab.mjs -- 'just ci'", { HERDR_ENV: '1' }).stdout, '');
 });
 
 test('hc の端末では、HERDR_ENV=1 を引き継いでいても hc の別の端末で流すよう案内する', () => {
   const project = projectWith(JSON.stringify({ heavy: ['just ci'] }));
   const out = runHook(project, 'just ci', { HC_TERMINAL_ID: 't3', HERDR_ENV: '1' });
-  assert.match(JSON.parse(out.stdout).hookSpecificOutput.permissionDecisionReason, /^重い処理は、hc の別の端末で流してください/);
-  assert.equal(runHook(project, "hc run --bg --name ci -- just ci", { HC_TERMINAL_ID: 't3' }).stdout, '');
+  assert.match(JSON.parse(out.stdout).hookSpecificOutput.permissionDecisionReason, /^重い処理は、hc の別の端末で、マシンの列に/);
+  assert.notEqual(runHook(project, 'hc run --bg --name ci -- just ci', { HC_TERMINAL_ID: 't3' }).stdout, '');
 });
 
 test('defaults を書かなければ、既定も見る', () => {
@@ -251,7 +252,6 @@ test('設定ファイルが無いプロジェクトでは、既定だけを見�
   assert.equal(isHeavy(bash('cargo build'), none, () => true), true);
   assert.equal(isHeavy(bash('git push'), none, () => true), true);
   assert.equal(isHeavy(bash('git push'), none, () => false), false);
-  assert.equal(isHeavy({ tool_name: 'Workflow', tool_input: {} }, none, () => true), true);
   assert.equal(isHeavy(bash('just ci'), none, () => true), false);
   const result = runHook(projectWith(), 'git status');
   assert.equal(result.status, 0);
@@ -330,169 +330,134 @@ test('読めない入力では何もしない', () => {
   assert.equal(result.stdout, '');
 });
 
-test('CPU が埋まっていれば重い処理を拒む', async () => {
-  const burners = os.cpus().map(() => spawn(process.execPath, ['-e', 'for(;;){}']));
-  try {
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    const project = projectWith(JSON.stringify({ heavy: ['just ci'] }));
-    // ほんとうに測るのはこのテストだけ。ほかは GUARD_HEAVY_CPU_IDLE で空きを固定し、マシンの忙しさで結果が変わらないようにする。
-    const denied = JSON.parse(runHook(project, 'just ci', { GUARD_HEAVY_CPU_IDLE: '' }).stdout).hookSpecificOutput;
-    assert.equal(denied.permissionDecision, 'deny');
-    assert.equal(runHook(project, 'git status', { GUARD_HEAVY_CPU_IDLE: '' }).stdout, '');
-  } finally {
-    for (const burner of burners) burner.kill();
-  }
-});
-
-// 一覧は、HOME を試しのフォルダーにして、ほんとうの一覧に触れない。
-function hookAs(project, home, session, command = 'just ci', { agent, env = {}, toolInput = {} } = {}) {
-  return spawnSync(process.execPath, [path.join(__dirname, 'guard-heavy-commands.cjs')], {
-    input: JSON.stringify({ tool_name: 'Bash', tool_input: { command, ...toolInput }, cwd: project, ...(session ? { session_id: session } : {}), ...(agent ? { agent_id: agent } : {}) }),
-    env: { ...process.env, HC_TERMINAL_ID: '', HERDR_ENV: '', CLAUDE_PROJECT_DIR: project, HOME: home, USERPROFILE: home, CLAUDE_PID: '', ...ROOMY, ...env },
-    encoding: 'utf8',
-  });
-}
-const decision = (result) => (result.stdout === '' ? 'allow' : JSON.parse(result.stdout).hookSpecificOutput.permissionDecision);
-const reasonOf = (result) => JSON.parse(result.stdout).hookSpecificOutput.permissionDecisionReason;
-const jobsIn = (home) => JSON.parse(fs.readFileSync(path.join(home, '.claude', 'locks', 'heavy-jobs.json'), 'utf8'));
-
-test('Windows の案内のパスはスラッシュで区切る', () => {
-  assert.match(outsideTabReason('Herdr', 'C:\\work\\heavy-task\\scripts'), /C:\/work\/heavy-task\/scripts\/run-in-tab\.mjs/);
-});
-
-test('ほかに重い処理が無く空いていれば、一覧に載せて通す。動いていれば材料を添えて止める', () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-home-'));
-  const project = projectWith(JSON.stringify({ heavy: ['just ci'] }));
-  assert.equal(decision(hookAs(project, home, 'a')), 'allow');
-  const [job] = jobsIn(home);
-  assert.equal(job.session, 'a');
-  assert.equal(job.what, 'just ci');
-  assert.equal(job.foreground, true);
-  const denied = hookAs(project, home, 'b');
-  assert.equal(decision(denied), 'deny');
-  const reason = reasonOf(denied);
-  assert.match(reason, /^重い処理を始める前に判断が要るので、止めました（ほかの重い処理を 1 件実行中）/);
-  assert.match(reason, /CPU の空き 100%/);
-  assert.match(reason, /メモリの空き 4\.0 GiB \/ 8\.0 GiB/);
-  assert.match(reason, /「just ci」/);
-  assert.match(reason, new RegExp(`CLAUDE_HEAVY_SEEN=${job.id}`));
-  assert.equal(decision(hookAs(project, home, 'b', 'git status')), 'allow', '軽いものは止めない');
-  assert.equal(decision(hookAs(project, home, 'a')), 'allow', '自分の前景の処理は、次の処理を出した時点で終わっている');
-});
-
-test('見た一覧の印があれば通し、見た後に増えた処理があればもう一度止める', () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-home-'));
-  const project = projectWith(JSON.stringify({ heavy: ['just ci'] }));
-  assert.equal(decision(hookAs(project, home, 'a')), 'allow');
-  const [first] = jobsIn(home);
-  assert.equal(decision(hookAs(project, home, 'b', `CLAUDE_HEAVY_SEEN=${first.id} just ci`)), 'allow');
-  assert.equal(jobsIn(home).length, 2);
-  const again = hookAs(project, home, 'c', `CLAUDE_HEAVY_SEEN=${first.id} just ci`);
-  assert.equal(decision(again), 'deny');
-  assert.match(reasonOf(again), /一覧を見た後に、ほかの重い処理が 1 件増えた/);
-  const ids = jobsIn(home).map((job) => job.id).join(',');
-  assert.match(reasonOf(again), new RegExp(`CLAUDE_HEAVY_SEEN=${ids}`));
-  assert.equal(decision(hookAs(project, home, 'c', `CLAUDE_HEAVY_SEEN=${ids},zzzz just ci`)), 'allow', '見た処理が終わって減っていてもよい');
-});
-
-test('一覧が空でも、CPU やメモリが厳しければ材料を添えて止める', () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-home-'));
-  const project = projectWith(JSON.stringify({ heavy: ['just ci'] }));
-  const cpu = hookAs(project, home, 'a', 'just ci', { env: { GUARD_HEAVY_CPU_IDLE: '4' } });
-  assert.match(reasonOf(cpu), /CPU の空きが 4% で、10% を切っている/);
-  assert.match(reasonOf(cpu), /CLAUDE_HEAVY_SEEN=none/);
-  const memory = hookAs(project, home, 'a', 'just ci', { env: { GUARD_HEAVY_MEMORY: JSON.stringify({ total: 8 * 1024 ** 3, available: 1.5 * 1024 ** 3, level: null }) } });
-  assert.match(reasonOf(memory), /メモリの空きが少ない/);
-  const mac = hookAs(project, home, 'a', 'just ci', { env: { GUARD_HEAVY_MEMORY: JSON.stringify({ total: 8 * 1024 ** 3, available: 3 * 1024 ** 3, level: 2 }) } });
-  assert.match(reasonOf(mac), /OS の判定: 注意/);
-  assert.equal(decision(hookAs(project, home, 'a', 'CLAUDE_HEAVY_SEEN=none just ci', { env: { GUARD_HEAVY_CPU_IDLE: '4' } })), 'allow');
-});
-
-test('メモリが尽きかけていれば、見た一覧の印があっても止め、強行の印だけが通す', () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-home-'));
-  const project = projectWith(JSON.stringify({ heavy: ['just ci'] }));
-  for (const memory of [{ total: 8 * 1024 ** 3, available: 0.5 * 1024 ** 3, level: null }, { total: 8 * 1024 ** 3, available: 3 * 1024 ** 3, level: 4 }]) {
-    const env = { GUARD_HEAVY_MEMORY: JSON.stringify(memory) };
-    const stopped = hookAs(project, home, 'a', 'CLAUDE_HEAVY_SEEN=none just ci', { env });
-    assert.match(reasonOf(stopped), /^メモリが尽きかけているため、重い処理を止めました/);
-    assert.equal(decision(hookAs(project, home, 'a', 'CLAUDE_FORCE_HEAVY=1 just ci', { env })), 'allow');
-  }
-  assert.equal(jobsIn(home).length, 1, '強行した処理も一覧に載せる（同じセッションの前景の処理は置き換える）');
-  // 64 GiB のマシンで空きが 5 GiB（1割未満でも 4 GiB 以上）は、尽きかけとみなさない。
-  const big = { GUARD_HEAVY_MEMORY: JSON.stringify({ total: 64 * 1024 ** 3, available: 5 * 1024 ** 3, level: null }) };
-  assert.equal(decision(hookAs(project, home, 'b', `CLAUDE_HEAVY_SEEN=${jobsIn(home)[0].id} just ci`, { env: big })), 'allow');
-});
-
-test('同じセッションでもサブエージェントは別の持ち主として扱う', () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-agent-'));
-  const project = projectWith(JSON.stringify({ heavy: ['just ci'] }));
-  assert.equal(decision(hookAs(project, home, 'a', 'just ci', { agent: 'one' })), 'allow');
-  assert.equal(decision(hookAs(project, home, 'a', 'just ci', { agent: 'one' })), 'allow');
-  assert.equal(decision(hookAs(project, home, 'a', 'just ci', { agent: 'two' })), 'deny');
-});
-
-test('後ろで流す処理は、同じセッションが次の処理を出しても動いているものとして残す', () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-home-'));
-  const project = projectWith(JSON.stringify({ heavy: ['just ci'] }));
-  assert.equal(decision(hookAs(project, home, 'a', 'just ci', { toolInput: { run_in_background: true } })), 'allow');
-  assert.equal(decision(hookAs(project, home, 'a')), 'deny');
-});
-
-test('タブへ渡す処理は、タブへ渡したコマンドと一緒に予約として載せる', () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-home-'));
-  const project = projectWith(JSON.stringify({ heavy: ['just ci'] }));
-  assert.equal(decision(hookAs(project, home, 'a', "node run-in-tab.mjs --label ci -- 'just ci 2>&1'")), 'allow');
-  const [job] = jobsIn(home);
-  assert.equal(job.tab, true);
-  assert.equal(job.command, 'just ci 2>&1');
-  assert.ok(job.until - job.since === 5 * 60 * 1000);
-});
-
-test('--admit の id を run-in-tab.mjs の --heavy で渡したものは、二重に載せない', () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-home-'));
-  const project = projectWith(JSON.stringify({ heavy: ['just ci'] }));
-  const run = (...args) => spawnSync(process.execPath, [path.join(__dirname, 'guard-heavy-commands.cjs'), ...args], { env: { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_PID: '', HC_TERMINAL_ID: '', ...ROOMY }, encoding: 'utf8' });
-  const id = /一覧の id: (\w+)/.exec(run('--admit', '--session', 'a', '--what', 'x').stdout)[1];
-  assert.equal(decision(hookAs(project, home, 'a', `node run-in-tab.mjs --heavy ${id} -- 'just ci'`)), 'allow');
-  assert.equal(decision(hookAs(project, home, 'a', `FOO=1 /usr/bin/node run-in-tab.mjs --heavy=${id} -- 'just ci'`)), 'allow');
-  assert.equal(decision(hookAs(project, home, 'a', `node run-in-tab.mjs --heavy ${id} -- 'just ci'`, { agent: 'one' })), 'allow', 'サブエージェントは呼び出し元の --admit を使える');
-  assert.equal(jobsIn(home).length, 1);
-  assert.equal(decision(hookAs(project, home, 'b', `node run-in-tab.mjs --heavy ${id} -- 'just ci'`)), 'deny', 'ほかのセッションの id では飛ばさない');
-  assert.equal(decision(hookAs(project, home, 'b', "node run-in-tab.mjs --heavy zzzz -- 'just ci'")), 'deny', '一覧に無い id では、ふつうに判断する');
-  assert.equal(decision(hookAs(project, home, 'b', `echo --heavy ${id}; node run-in-tab.mjs -- 'just ci'`)), 'deny', 'run-in-tab.mjs の引数でなければ見ない');
-});
-
-test('セッションが分からなければ、一覧に載せずに資源だけを見る', () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-home-'));
-  const project = projectWith(JSON.stringify({ heavy: ['just ci'] }));
-  assert.equal(decision(hookAs(project, home, undefined)), 'allow');
-  assert.equal(fs.existsSync(path.join(home, '.claude', 'locks', 'heavy-jobs.json')), false);
-});
-
-test('--admit は hook と同じ判断で一覧に載せ、--done で外す。--ready は材料を JSON で出す', () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-home-'));
-  const run = (...args) =>
-    spawnSync(process.execPath, [path.join(__dirname, 'guard-heavy-commands.cjs'), ...args], {
-      env: { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_PID: '', CLAUDE_CODE_SESSION_ID: '', HC_TERMINAL_ID: '', ...ROOMY },
+const decisionOf = (result) => (result.stdout === '' ? {} : JSON.parse(result.stdout).hookSpecificOutput);
+function hookIn(home, project, command, { env = {}, background } = {}) {
+  return decisionOf(
+    spawnSync(process.execPath, [path.join(__dirname, 'guard-heavy-commands.cjs')], {
+      input: JSON.stringify({ tool_name: 'Bash', tool_input: { command, ...(background ? { run_in_background: true } : {}) }, cwd: project }),
+      env: { ...process.env, HC_TERMINAL_ID: 't1', HERDR_ENV: '', HEAVY_QUEUE_ID: '', CLAUDE_PROJECT_DIR: project, HOME: home, USERPROFILE: home, ...env },
       encoding: 'utf8',
-    });
-  const first = run('--admit', '--session', 'a', '--what', '全体のビルド');
-  assert.equal(first.status, 0);
-  const id = /一覧の id: (\w+)/.exec(first.stdout)[1];
-  const second = run('--admit', '--session', 'b', '--what', '変換');
-  assert.equal(second.status, 1);
-  assert.match(second.stdout, /「全体のビルド」/);
-  assert.match(second.stdout, new RegExp(`--seen ${id} を付けて --admit`));
-  assert.equal(run('--admit', '--session', 'b', '--what', '変換', '--seen', id).status, 0);
-  assert.equal(run('--admit', '--what', 'x').status, 2);
-  const ready = JSON.parse(run('--ready', 'b').stdout);
-  assert.equal(ready.ids.length, 2);
-  assert.equal(ready.roomy, true);
-  assert.equal(ready.critical, false);
-  assert.match(ready.text, /実行中の重い処理（2件）/);
-  assert.match(run('--done', id).stdout, /一覧から外した/);
-  assert.equal(JSON.parse(run('--ready', 'b').stdout).ids.length, 1);
-  assert.match(run('--status').stdout, /このマシン: CPU の空き 100%/);
+    }),
+  );
+}
+
+test('案内のパスは、Windows でもスラッシュで区切る', () => {
+  assert.match(outsideReason([{ key: 'just ci' }], 'Herdr', 'C:\\work\\heavy-task\\scripts'), /C:\/work\/heavy-task\/scripts\/run-in-tab\.mjs/);
+});
+
+test('止める理由は、流す先に合わせて案内する', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-home-'));
+  const project = projectWith(JSON.stringify({ heavy: ['just ci'], resident: ['just serve'] }));
+  assert.match(hookIn(home, project, 'just ci').permissionDecisionReason, /^重い処理は、hc の別の端末[\s\S]*見つけた重い処理: just ci[\s\S]*run-in-tab\.mjs/);
+  assert.match(hookIn(home, project, 'just ci', { env: { HC_TERMINAL_ID: '' } }).permissionDecisionReason, /^重い処理は、[\s\S]*heavy-queue\.cjs run --/);
+  assert.match(hookIn(home, project, 'hc run --on my-mac -- just ci').permissionDecisionReason, /^重い処理は、ほかのマシンへ直に送らず/);
+});
+
+test('並ぶ形は通す。すぐ始まらないときだけ、前景を止めて run_in_background を求める', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-home-'));
+  fs.mkdirSync(path.join(home, '.claude'));
+  fs.writeFileSync(path.join(home, '.claude', 'heavy-queue.json'), JSON.stringify({ big: 1, small: 0 }));
+  const project = projectWith(JSON.stringify({ heavy: ['just ci'] }));
+  const command = "node run-in-tab.mjs --label ci -- 'just ci'";
+  assert.equal(hookIn(home, project, command).permissionDecision, undefined);
+  const job = queue.join({ process: process.pid, size: 'big', keys: ['x'], repo: 'r', what: 'x', root: project }, { home });
+  queue.start(job.id, { home });
+  queue.leave(job.id, { options: { home } });
+  const low = hookIn(home, project, command, { env: { HEAVY_QUEUE_MEASURE: JSON.stringify({ idle: 100, totalMB: 16384, availableMB: 100, critical: false, diskGB: 100 }) } });
+  assert.match(low.permissionDecisionReason, /メモリの空き/, '枠が空いていても、測った値で待つなら止める');
+  const again = queue.join({ process: process.pid, size: 'big', keys: ['x'], repo: 'r', what: 'x', root: project }, { home });
+  queue.start(again.id, { home });
+  const waits = hookIn(home, project, command);
+  assert.equal(waits.permissionDecision, 'deny');
+  assert.match(waits.permissionDecisionReason, /^重い処理は、[\s\S]*run_in_background: true/);
+  assert.equal(hookIn(home, project, command, { background: true }).permissionDecision, undefined);
+  assert.equal(hookIn(home, project, "hc run --on my-mac -- node heavy-queue.cjs run -- 'just ci'").permissionDecision, undefined, 'ほかのマシンの列に並ぶものは、ここの列では待たない');
+  assert.equal(hookIn(home, project, "node run-in-tab.mjs -- 'sleep 5'").permissionDecision, undefined, '軽いものは並ばない');
+  assert.equal(hookIn(home, project, "node run-in-tab.mjs -- 'node unknown.mjs'").permissionDecision, 'deny', '軽いと言い切れないものは並ぶので、同じに扱う');
+});
+
+test('列の順番を変えるのは、設定した場所のセッションだけが確かめずにできる', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-home-'));
+  const project = projectWith();
+  for (const command of ['node ~/x/heavy-queue.cjs top ab12', 'node "$HOME/x/heavy-queue.cjs" top ab12', 'cd /x && node heavy-queue.cjs top ab12']) {
+    assert.equal(hookIn(home, project, command).permissionDecision, 'ask', command);
+  }
+  for (const command of ['node ~/x/heavy-queue.cjs status', 'git commit -m "heavy-queue.cjs top を足す"', 'grep -n "heavy-queue.cjs top" README.md']) {
+    assert.equal(hookIn(home, project, command).permissionDecision, undefined, command);
+  }
+  fs.mkdirSync(path.join(home, '.claude'));
+  fs.writeFileSync(path.join(home, '.claude', 'heavy-queue.json'), JSON.stringify({ topFrom: [project] }));
+  assert.equal(hookIn(home, project, 'node ~/x/heavy-queue.cjs top ab12').permissionDecision, undefined);
+});
+
+test('bash -c・スクリプトのファイル・heredoc で書いたスクリプトの中も見る', () => {
+  const dir = projectWith(JSON.stringify({ heavy: ['just ci'] }));
+  fs.writeFileSync(path.join(dir, 'x.sh'), '#!/bin/bash\nset -e\ncargo build\n');
+  fs.writeFileSync(path.join(dir, 'light.sh'), 'echo cargo build\n');
+  const project = loadConfig(dir);
+  const found = (command) => heavySegments(command, project, () => true, segmentContext(dir, project)).map(({ key }) => key);
+  const allowed = loadConfig(projectWith(JSON.stringify({ light: ['bash x.sh'] })));
+  assert.deepEqual(heavySegments('bash x.sh', allowed, () => true, segmentContext(dir, allowed)), [], 'light に書いたスクリプトの中身は見ない');
+  assert.deepEqual(found("bash -c 'cd x; cargo build'"), ['cargo build']);
+  assert.deepEqual(found('zsh -lc "just ci"'), ['just ci']);
+  assert.deepEqual(found('bash x.sh'), ['cargo build']);
+  assert.deepEqual(found('./x.sh a'), ['cargo build']);
+  assert.deepEqual(found("cat > y.sh <<'E'\njust ci\nE\nbash y.sh"), ['just ci']);
+  assert.deepEqual(found('bash light.sh'), []);
+  assert.deepEqual(found('source x.sh'), [], '関数を読み込むだけのことが多いので見ない');
+  assert.deepEqual(found("bash -lc 'just ci' 2>&1 | tail -20"), ['just ci']);
+  assert.deepEqual(found("ssh my-mac 'just ci' > log"), ['just ci']);
+  assert.deepEqual(found("bash -c 'echo $1' x 'just ci'"), []);
+  assert.deepEqual(found("LANG='C' bash -lc 'just ci'"), ['just ci']);
+  assert.deepEqual(found('pwsh -NoProfile -Command cargo build'), ['cargo build']);
+  assert.deepEqual(found("pwsh -c 'cargo build' *>&1"), ['cargo build']);
+  assert.deepEqual(found("powershell -Command 'just ci' *> log.txt"), ['just ci']);
+  assert.deepEqual(found('n=$(($(wc -l < f) + 1)) && just ci'), ['just ci']);
+  assert.deepEqual(found('grep -q x <<<yes\njust ci'), ['just ci'], 'here-string の後ろの行も見る');
+  assert.deepEqual(found('until just ci; do sleep 5; done'), ['just ci']);
+  assert.deepEqual(found('if ! cargo build; then echo x; fi'), ['cargo build']);
+  assert.deepEqual(found('bash missing.sh'), []);
+  assert.deepEqual(found("cat > y.md <<'E'\njust ci\nE\nbash light.sh"), [], '流さないファイルの中身は見ない');
+  assert.deepEqual(found("node -e 'it'\\''s' && just ci"), ['just ci']);
+});
+
+test('設定に無い just のレシピは、流れるコマンドで見る', { skip: spawnSync('just', ['--version']).status !== 0 && 'just が無い' }, () => {
+  const dir = projectWith();
+  fs.writeFileSync(path.join(dir, 'justfile'), 'release: build\n  echo done\nbuild:\n  cargo build --release\nfmt:\n  echo fmt\n');
+  const project = loadConfig(dir);
+  const found = (command) => heavySegments(command, project, () => true, segmentContext(dir, project)).map(({ key }) => key);
+  assert.deepEqual(found('just release'), ['just release']);
+  assert.deepEqual(found('just fmt'), []);
+});
+
+test('列に並ぶか・種類の名前・動き続けるものを見分ける', () => {
+  const dir = projectWith(JSON.stringify({ heavy: ['just ci'], light: ['node wait.mjs'], resident: ['just serve'] }));
+  assert.equal(spawnSync('git', ['init', '-q', dir]).status, 0);
+  assert.deepEqual(classify('sleep 5; gh run watch 1', dir), { queue: false, resident: false, vm: false, keys: [] });
+  for (const command of ['gh run watch 1 2>&1 | tail', 'echo x >&2', 'gh pr view &> log', 'if [[ a == b && -n "$x" ]]; then sleep 1; fi', 'for ((i = 0; i < 3; i++)); do sleep $((i * 2)); done', 'echo $((now - start))', 'while [ $(($(date +%s) - $(stat -c %Y log))) -lt 60 ]; do sleep 5; done', 'echo $((now - start)) && sleep $(( (a + b) * 2 ))', '{ sleep 1; }']) {
+    assert.equal(classify(command, dir).queue, false, command);
+  }
+  assert.equal(classify('until cargo test; do sleep 5; done', dir).queue, true);
+  assert.equal(classify('source .env && gh run watch', dir).queue, false, 'source は、ほかのコマンドの準備とみなす');
+  assert.equal(classify('pnpm dev:build', dir).resident, false);
+  assert.equal(classify('pnpm dev & sleep 10; node scripts/e2e.mjs', dir).resident, false);
+  for (const command of ['pnpm dev', 'source .env && pnpm dev', 'node wait.mjs && pnpm dev 2>&1 | tee dev.log', 'pnpm dev & wait', 'just dev']) assert.equal(classify(command, dir).resident, true, command);
+  assert.equal(classify('pnpm dev & just ci', dir).resident, false, '後ろに終わる処理があれば、動き続けるものとみなさない');
+  const served = projectWith(JSON.stringify({ resident: ['bash server.sh'] }));
+  fs.writeFileSync(path.join(served, 'server.sh'), 'node server.mjs\n');
+  assert.equal(classify('bash server.sh', served).resident, true, 'resident に書いたスクリプトの中のサーバーも同じ');
+  for (const command of ['cargo test', 'cd web && cargo test 2>&1', "echo 'a; b' && cargo test", 'test ! -f .skip && cargo test', '# x\ncargo test']) assert.equal(exitTells(command), true, command);
+  for (const command of ['cargo test | tail', 'cargo test; echo x', 'cargo test || true', 'cargo test &', 'cargo test\necho x', '! cargo test', "bash -c 'cargo test 2>&1 | tail'"]) assert.equal(exitTells(command), false, command);
+  assert.equal(classify('node wait.mjs', dir).queue, false);
+  assert.equal(classify('node other.mjs', dir, ['node other.mjs']).queue, false);
+  assert.equal(classify('node other.mjs', dir, [{ regex: '(' }]).queue, true, '読めない light は無いものとする');
+  assert.deepEqual(classify('node --x scripts/other.mjs a', dir).keys, ['node other.mjs']);
+  assert.deepEqual(classify('just ci && cargo test --lib', dir).keys, ['just ci', 'cargo test']);
+  assert.equal(classify('just serve', dir).resident, true);
+  assert.equal(classify('pnpm run dev', dir).resident, true);
+  assert.equal(classify('just ci', dir).resident, false);
+  assert.equal(classify('bash ~/x/vm-checks/scripts/linux/vm.sh run a -- x', dir).vm, true);
+  assert.equal(classify('bash ~/x/vm-checks/scripts/linux/vm.sh status', dir).keys.length, 1);
 });
 
 function gitRepo(configText) {
