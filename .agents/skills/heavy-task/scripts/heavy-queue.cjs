@@ -729,7 +729,7 @@ async function runCommand(argv) {
     });
     child.on('exit', (exit, name) => {
       // 止めた回は、後片付けして 0 で終わる処理でも、うまく終わった回にしない（長さを覚えず、呼んだ側にも止めたと返す）。
-      const code = interruptedBy ? 128 + os.constants.signals[interruptedBy] : (exit ?? 128 + (os.constants.signals[name] ?? 0));
+      const code = interruptedBy && !exit ? 128 + os.constants.signals[interruptedBy] : (exit ?? 128 + (os.constants.signals[name] ?? 0));
       if (killAt === null) resolve(code);
       else drainGroup(child.pid, killAt).then(() => resolve(code));
     });
