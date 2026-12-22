@@ -46,13 +46,9 @@ stop_vm() {
   running && return 1
   return 0
 }
-# 鍵を失ったと分かったときだけ偽。確かめられなければ（node の失敗など）持っているとみなし、今までどおり VM を止めて鍵を外す。
-still_holds() {
-  local out
-  out=$(node "$LOCK" holds --pid "$$" 2>/dev/null) || true
-  [[ "$out" == *'"holds":false'* ]] && return 1
-  [[ "$out" == *'"holds":true'* ]] || echo 'VM の鍵を持っているか確かめられないので、持っているとみなして片付けます' >&2
-  return 0
+# 撮影のディスクがあるか。無ければ断る
+require_staging() {
+  [[ -f "$VM_DIR/staging.qcow2" ]] || { echo "撮影の VM がありません。先に vm.sh stage $VM で作ってください" >&2; exit 1; }
 }
 cleanup() {
   local code=$?
@@ -70,9 +66,7 @@ cleanup() {
   exit "$code"
 }
 trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-trap 'exit 129' HUP
+exit_on_signals
 
 # ホストのコマンドに渡す値 (頭のコメントの run)。$1 は VM_OUT_DIR
 export_host_env() {
@@ -262,7 +256,7 @@ else
 fi
 if [[ "$action" == stage && "$VM_OS" != ubuntu-* ]]; then echo "撮影の見た目は Ubuntu の VM にだけ当てられます: $VM_OS" >&2; exit 2; fi
 if (( staging )); then
-  [[ -f "$VM_DIR/staging.qcow2" ]] || { echo "撮影の VM がありません。先に vm.sh stage $VM で作ってください" >&2; exit 1; }
+  require_staging
   DISK="$VM_DIR/staging.qcow2"
 fi
 case "$VM_OS" in
@@ -344,7 +338,7 @@ stage)
   exit "$rc";;
 run)
   # 鍵を待つ間に、ほかの流し手の update が撮影のディスクを消すことがある
-  if (( staging )) && [[ ! -f "$DISK" ]]; then echo "撮影の VM がありません。先に vm.sh stage $VM で作ってください" >&2; exit 1; fi
+  if (( staging )); then require_staging; fi
   display=(-display none -device virtio-vga)
   if (( staging )); then display=(-display none -device "virtio-vga,$STAGING_RES"); fi
   if [[ "$VM_OS" == arch-hyprland ]]; then display=(-display egl-headless -device virtio-vga-gl); VM_EGL=1; fi

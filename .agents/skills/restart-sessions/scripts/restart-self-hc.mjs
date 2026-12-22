@@ -25,6 +25,8 @@ import {
   liveNames,
   lastStartNote,
   NAME_PATTERN,
+  noSelfMessage,
+  noSessionMessage,
   readScreen,
   selfId,
   sessionOf,
@@ -44,7 +46,6 @@ const { on: allowBackground, rest, unknown } = takeOnlyFlag(process.argv.slice(2
 if (unknown) skip(`知らない引数 ${unknown}。${USAGE}`);
 const [handoff, nameArg] = rest;
 if (!handoff) skip(USAGE);
-const noteMove = (message) => message && log(message);
 
 // --- 何かを変える前に、確かめられることは全部ここで確かめる ---
 
@@ -53,10 +54,10 @@ if (problem) skip(problem);
 
 const self = selfId();
 const info = self ? terminalInfo(self) : null;
-if (!info) skip(`自分の端末（HC_TERMINAL_ID=${self || '空'}）を hc から引けない（${hcError()}）`);
+if (!info) skip(noSelfMessage(self));
 // セッションIDは、資料が渡らなかったときに戻る手がかり。引けなければ止める。
 const sid = sessionOf(info);
-if (!sid) skip(`自分の端末 ${self} のセッションIDを claude agents から引けない（${hcError() || '前景の pid に当たる項目が無い'}）`);
+if (!sid) skip(noSessionMessage(`自分の端末 ${self}`));
 // 時間がかかりうるので、照合の前に済ませる
 const note = paceNote(self);
 
@@ -113,7 +114,7 @@ if (started.result === 'exited') {
   fail(`新しい端末 ${created} の claude がすぐに終わった（終了コード ${started.info?.exit_code ?? '不明'}）。'hc read ${created}' で理由を見て、'hc rm ${created}' で外してから呼び直す。旧セッションはそのまま`);
 }
 // 一覧の行を新しい端末へ移す（親子のつながりと作業の題を、立て直した後のセッションへ引き継ぐ）。記録できなくても立て直しは進める。
-noteMove(moveRow({ from: self, to: created, sid, name }));
+moveRow({ from: self, to: created, sid, name }, log);
 if (started.result === 'blocked') {
   fail(
     `新しい端末 ${created} がダイアログで止まっている。端末で答えれば資料を読み始め、読み終えたら旧の端末を閉じる。呼び直さない（端末が増える）。` +

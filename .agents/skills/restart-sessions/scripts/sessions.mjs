@@ -16,9 +16,9 @@
 // --rpc は一覧のマシンでだけ受ける（ほかのマシンで受けると、溜める・送るがその先でまた起きて輪になる）。
 
 import { reporter, unknownFlag } from './lib/cli.mjs';
-import { addressOf, machineMap, peerName, selfWho } from './lib/fleet.mjs';
+import { addressOf, machineMap, peerName, refOf, selfWho } from './lib/fleet.mjs';
 import { hcError, isClaude, selfId, terminalInfo } from './lib/hc.mjs';
-import { callRegistry, localHost, REFUSED, registryConfig } from './lib/registry-client.mjs';
+import { callRegistryLogged, localHost, REFUSED, registryConfig } from './lib/registry-client.mjs';
 import { applyOp, canonicalHost, isOpenRow, openRegistry, RefusedError } from './lib/registry.mjs';
 
 const { log, skip } = reporter('sessions');
@@ -87,6 +87,15 @@ function agentName(row, map) {
   return { claude: true, name: peerName(info, { local: row.machine === map.local }) };
 }
 
+// 引数の JSON を読む。読めなければ SKIP する（after は、そのとき変わっていないことを伝える後ろの文）。
+function readArgs(text, after = '') {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    return skip(`引数の JSON を読めない（${error.message}）${after}`);
+  }
+}
+
 const [op, json] = argv;
 if (unknownFlag([op ?? ''])) skip(`知らない引数 ${op}。usage: sessions.mjs <操作> ['<引数の JSON>']`);
 if (op === 'claim' || op === 'release') {
@@ -99,13 +108,9 @@ if (op === 'claim' || op === 'release') {
     if (!map) skip(`hc machine ls を読めない（${hcError()}）。${unchanged}`);
     const me = selfWho(map);
     if (!me) skip(`呼び出し元が hc の claude の端末でない（HC_TERMINAL_ID の端末を引けない）。${unchanged}`);
-    args = { todo: json, sid: me.sid, machine: me.machine, terminal: me.terminal, name: me.name, cwd: me.cwd };
+    args = { todo: json, ...refOf(me), name: me.name, cwd: me.cwd };
   } else {
-    try {
-      args = JSON.parse(json);
-    } catch (error) {
-      skip(`引数の JSON を読めない（${error.message}）。${unchanged}`);
-    }
+    args = readArgs(json, `。${unchanged}`);
     // machine は、ほかのマシンなら hc の名前（`linux`）でも受け、一覧の形（canonicalHost）に直す。知らないマシンは断る。
     // 一覧に無いマシンで呼ぶと、どの端末にも当たらない行を足し、その行が印を持ち続けるため。
     // hc machine ls にこのマシンは載らないので、このマシンは一覧の形でだけ受ける。
@@ -118,8 +123,7 @@ if (op === 'claim' || op === 'release') {
       args.machine = machine;
     }
   }
-  const outcome = callRegistry(op, args);
-  for (const note of outcome.notes ?? []) log(note);
+  const outcome = callRegistryLogged(log, op, args);
   if (outcome.disabled) skip(`config.local.json に registry が無いので、${unchanged}`);
   if (outcome.error) skip(`${outcome.error}。${unchanged}`);
   if (outcome.queued) skip(`一覧のマシンに届かない。${unchanged}`);
@@ -135,8 +139,7 @@ if (op === 'claims') {
   // 呼び出し元は hc を叩かず、HC_TERMINAL_ID の端末で引く（一覧は終わっていない行の端末から先に引くので、セッションIDは要らない）。
   // hc で端末とセッションIDを調べると、その分だけ呼ぶ側の待ち時間（lib/registry-client.mjs の QUICK）を超えうるため。
   const terminal = selfId();
-  const outcome = callRegistry('claims', terminal ? { machine: localHost(), terminal } : {});
-  for (const note of outcome.notes ?? []) log(note);
+  const outcome = callRegistryLogged(log, 'claims', terminal ? { machine: localHost(), terminal } : {});
   if (outcome.disabled) skip('config.local.json に registry が無いので、着手の印を読めない');
   if (outcome.error) skip(outcome.error);
   await finish(`${JSON.stringify(outcome.result)}\n`);
@@ -146,8 +149,7 @@ if (op === 'parent') {
   if (!map) skip(`hc machine ls を読めない（${hcError()}）`);
   const me = selfWho(map);
   if (!me) skip('自分の端末で claude が動いていない（HC_TERMINAL_ID の端末を引けない）');
-  const outcome = callRegistry('whoami', { sid: me.sid, machine: me.machine, terminal: me.terminal });
-  for (const note of outcome.notes ?? []) log(note);
+  const outcome = callRegistryLogged(log, 'whoami', refOf(me));
   if (outcome.disabled) skip('config.local.json に registry が無いので、一覧から親を引けない。依頼文に書かれた宛名に返す');
   if (outcome.error) skip(`一覧から親を引けない（${outcome.error}）。依頼文に書かれた宛名に返すか、無ければ要約の 残り: に「返信は未達」と書く`);
   // 自分の行が無い、または launch.mjs で起動した（task のラベルがある）のに題が無い: 起動の記録がまだ届いておらず（溜めたまま）、
@@ -171,16 +173,7 @@ if (op === 'parent') {
   await finish(`${JSON.stringify({ kind: 'session', name, live, title: parent.title, sid: parent.sid, machine: parent.machine })}\n`);
 }
 if (!op) skip("usage: sessions.mjs <操作> ['<引数の JSON>']");
-let args = {};
-if (json) {
-  try {
-    args = JSON.parse(json);
-  } catch (error) {
-    skip(`引数の JSON を読めない（${error.message}）`);
-  }
-}
-const outcome = callRegistry(op, args);
-for (const note of outcome.notes ?? []) log(note);
+const outcome = callRegistryLogged(log, op, json ? readArgs(json) : {});
 if (outcome.disabled) skip('config.local.json に registry が無いので、一覧を使わない');
 if (outcome.error) skip(outcome.error);
 if (outcome.queued) {

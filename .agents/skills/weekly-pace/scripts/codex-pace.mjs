@@ -6,58 +6,47 @@
 //   --json なら {pct, elapsedHours, remainingHours, activeElapsedHours, activeTotalHours, projected, verdict, primaryPct} を出す
 //   （判定不可のとき projected と verdict は null。primaryPct は5時間枠の使用率）。
 
-import { execFileSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
-import { activeHoursFrom, describe, project } from './projection.mjs';
+import { activeHoursFrom } from './projection.mjs';
 import { readStdinIfAsked } from './stdin.mjs';
+import { fail, HOUR_MS, report, runUsage } from './usage.mjs';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
+const args = process.argv.slice(2);
 
 async function loadUsage() {
-  const input = await readStdinIfAsked(process.argv.slice(2));
+  const input = await readStdinIfAsked(args);
   if (input?.trim()) return JSON.parse(input);
   // codex-usage.mjs は自分の8秒で打ち切るが、子が残っても待ち続けないよう、こちらでも上限を付ける。
   // restart-sessions の lib/pace.mjs が外から付ける12秒より短くし、こちらが先に打ち切る。
-  const raw = execFileSync('node', [join(__dirname, 'codex-usage.mjs')], {
-    encoding: 'utf8',
-    timeout: 10000,
-    stdio: ['ignore', 'pipe', 'inherit'],
-  });
-  return JSON.parse(raw);
+  return runUsage('codex-usage.mjs', 10000);
 }
 
 let activeHours;
 try {
-  activeHours = activeHoursFrom(process.argv.slice(2));
+  activeHours = activeHoursFrom(args);
 } catch (err) {
-  process.stderr.write(`${err.message}\n`);
-  process.exit(1);
+  fail(err.message);
 }
 
 let usage;
 try {
   usage = await loadUsage();
 } catch (err) {
-  process.stderr.write(`Codexの使用量を取得できなかった: ${err.message}\n`);
-  process.exit(1);
+  fail(`Codexの使用量を取得できなかった: ${err.message}`);
 }
 
 const secondary = usage.secondary;
 if (!secondary || typeof secondary.usedPercent !== 'number' || !secondary.resetsAt || !secondary.windowDurationMins) {
-  process.stderr.write('secondary(週次枠)の情報が取れなかった。\n');
-  process.exit(1);
+  fail('secondary(週次枠)の情報が取れなかった。');
 }
 
-const windowHours = secondary.windowDurationMins / 60;
-const remainingHours = (secondary.resetsAt * 1000 - Date.now()) / 3_600_000;
-const elapsedHours = windowHours - remainingHours;
-const pct = secondary.usedPercent;
-const result = project({ pct, resetsAtMs: secondary.resetsAt * 1000, windowHours, activeHours });
-
-if (process.argv.includes('--json')) {
-  const primaryPct = usage.primary?.usedPercent ?? null;
-  console.log(JSON.stringify({ pct, elapsedHours, remainingHours, ...result, primaryPct }));
-} else {
-  console.log(describe('Codex Weekly', pct, remainingHours, activeHours, result));
-}
+const resetsAtMs = secondary.resetsAt * 1000;
+report({
+  label: 'Codex Weekly',
+  args,
+  pct: secondary.usedPercent,
+  remainingHours: (resetsAtMs - Date.now()) / HOUR_MS,
+  resetsAtMs,
+  windowHours: secondary.windowDurationMins / 60,
+  activeHours,
+  primaryPct: usage.primary?.usedPercent ?? null,
+});

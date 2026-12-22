@@ -12,9 +12,9 @@ import { homedir } from 'node:os';
 import { reporter, takeOnlyFlag } from './lib/cli.mjs';
 import { loadHubCwd } from './lib/config.mjs';
 import { isHubCwd } from './lib/exit.mjs';
-import { addressOf, liveClaudeTerminals, machineMap, selfWho, splitAddress } from './lib/fleet.mjs';
+import { addressOf, liveClaudeTerminals, machineMap, refOf, sameTerminal, selfWho, splitAddress } from './lib/fleet.mjs';
 import { closeTerminal, hcError, readScreen } from './lib/hc.mjs';
-import { callRegistry } from './lib/registry-client.mjs';
+import { callRegistry, callRegistryLogged } from './lib/registry-client.mjs';
 import { isOpenRow } from './lib/registry.mjs';
 import { dialogOpen } from './lib/screen.mjs';
 
@@ -44,13 +44,13 @@ if (!terminal) skip(`${target} に当たる、claude が動いている端末が
 const where = splitAddress(terminal.address, map);
 
 const me = selfWho(map);
-if (me && me.machine === where.machine && me.terminal === where.terminal) skip('自分自身は止めない。仕事が完了したら exit-self.mjs で終わる');
+if (me && sameTerminal(me, where)) skip('自分自身は止めない。仕事が完了したら exit-self.mjs で終わる');
 
 const looked = callRegistry('whoami', { sid: terminal.sid, ...where }).result;
 const row = looked?.self ?? null;
 const parent = looked?.parent ?? null;
 if (!force) {
-  const mine = me && parent && parent.machine === me.machine && parent.terminal === me.terminal && !parent.ended_at;
+  const mine = me && parent && sameTerminal(parent, me) && !parent.ended_at;
   const parentGone = !row || row.parent == null || !parent || !isOpenRow(parent);
   // 親でなく、親がいないときだけ、相談役（hub）かを設定で見る。設定が壊れていれば hub かを決められないので止まる。
   let hub = false;
@@ -68,9 +68,8 @@ if (!force) {
 }
 
 if (!closeTerminal(terminal.address)) skip(`${terminal.address} を閉じられなかった（${hcError()}）`);
-const by = me ? { sid: me.sid, machine: me.machine, terminal: me.terminal } : null;
-const recorded = callRegistry('stop', { target: { sid: terminal.sid, ...where }, by });
-for (const note of recorded.notes ?? []) log(note);
+const by = me ? refOf(me) : null;
+const recorded = callRegistryLogged(log, 'stop', { target: { sid: terminal.sid, ...where }, by });
 if (recorded.error) log(`止めたが、一覧に記録できなかった（${recorded.error}）`);
 else if (recorded.queued) log(`止めたが、一覧のマシンに届かないので記録を手元に溜めた（${recorded.reason}）`);
 process.stdout.write(`OK\t${terminal.address}\t${terminal.title}\tresume:${terminal.sid}\n`);

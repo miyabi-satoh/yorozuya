@@ -34,6 +34,8 @@ export function registryConfig({ config = loadConfig(), home = os.homedir() } = 
 
 export const localHost = () => canonicalHost(os.hostname());
 
+const nodeFs = { readFileSync, writeFileSync, renameSync };
+
 const spoolPath = (home = os.homedir()) => path.join(home, '.claude', 'session-registry-spool.jsonl');
 
 // ADR: すぐ答えが要る読み取り。溜めたものを送らず、hc の呼び出しごとに QUICK_TIMEOUT_MS で諦める（callRegistry）。
@@ -74,7 +76,7 @@ function hcTransport(host, cli = REMOTE_CLI, { timeout } = {}) {
 
 // 溜めたものを順に送る。届かないものが出たら、そこから後ろを残す。向こうが断ったものは捨てて先へ進む（溜め続けても通らないため）。
 // 返すのは { sent, dropped: [理由], left }。
-function flushSpool({ file, transport, fs = { readFileSync, writeFileSync, renameSync }, touch = () => {} }) {
+function flushSpool({ file, transport, fs = nodeFs, touch = () => {} }) {
   let lines;
   try {
     lines = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean);
@@ -176,11 +178,18 @@ export function withLock(file, fn, { waitMs = 60_000 } = {}) {
   }
 }
 
+// 一覧の設定を引く。一覧を使えないときは、呼び出し側がそのまま返すもの（disabled・error）を stop に入れる。
+function configFor(deps) {
+  const config = deps.config !== undefined ? deps.config : registryConfig();
+  if (config === null) return { stop: { disabled: true } };
+  if (config.error) return { stop: { error: config.error } };
+  return { config };
+}
+
 // 一覧への操作を1つ流す。deps はテストで差し替える。
 export function callRegistry(op, args = {}, deps = {}) {
-  const config = deps.config !== undefined ? deps.config : registryConfig();
-  if (config === null) return { disabled: true };
-  if (config.error) return { error: config.error };
+  const { config, stop } = configFor(deps);
+  if (stop) return stop;
   const here = deps.localHost ?? localHost();
   if (here === config.host) {
     try {
@@ -206,16 +215,22 @@ export function callRegistry(op, args = {}, deps = {}) {
   return withLock(file, (held, touch) => remoteCall({ op, args, transport, file, append, fs: deps.fs, held, touch }));
 }
 
+// callRegistry を流し、溜めたものを送ったときの知らせ（notes）を log に出す。
+export function callRegistryLogged(log, op, args) {
+  const outcome = callRegistry(op, args);
+  for (const note of outcome.notes ?? []) log(note);
+  return outcome;
+}
+
 // 溜めたものだけを送る（新しい操作は足さない）。一覧をめったに呼ばないもの（ディスクの空きの見張り）が、溜めた知らせを次の呼び出しまで抱えないため。
 // 返すのは callRegistry と同じ disabled・error か、flushSpool の結果。一覧のマシン・溜めたものが無いときは何もしない。鍵を取れなければ busy（ほかが送っている）。
 export function flushPending(deps = {}) {
-  const config = deps.config !== undefined ? deps.config : registryConfig();
-  if (config === null) return { disabled: true };
-  if (config.error) return { error: config.error };
+  const { config, stop } = configFor(deps);
+  if (stop) return stop;
   const none = { sent: 0, dropped: [], left: 0 };
   if ((deps.localHost ?? localHost()) === config.host) return none;
   const file = deps.spool ?? spoolPath();
-  const fs = deps.fs ?? { readFileSync, writeFileSync, renameSync };
+  const fs = deps.fs ?? nodeFs;
   try {
     if (!fs.readFileSync(file, 'utf8').trim()) return none;
   } catch {

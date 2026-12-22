@@ -4,6 +4,12 @@
 import { isOpenRow as isOpen } from './registry.mjs';
 
 const key = (machine, terminal) => `${machine}\t${terminal}`;
+// 端末（{ machine, terminal }）の並びを、key で引ける集まりにする。
+export const terminalKeys = (terminals) => new Set(terminals.map((t) => key(t.machine, t.terminal)));
+export const hasTerminal = (keys, { machine, terminal }) => keys.has(key(machine, terminal));
+
+// セッションの名前に、作業の題を添える。
+export const withTitle = (name, row) => `${name}${row.title ? `「${row.title}」` : ''}`;
 
 // 行の状態。live は liveClaudeTerminals の要素（マシン・端末で引く）、connected はつながっているマシン（canonicalHost）。
 // - live: 端末が生きていて claude が動いている（terminal に hc の様子）。
@@ -19,9 +25,16 @@ export function rowState(row, live, connected, unsure = new Set()) {
   }
   if (row.stopped_at) return { kind: 'stopped', terminal };
   if (row.vanished_at) return { kind: 'vanished', terminal, fresh: false };
-  if (!connected.has(row.machine) || unsure.has(key(row.machine, row.terminal))) return { kind: 'unknown', terminal: null };
+  if (!connected.has(row.machine) || hasTerminal(unsure, row)) return { kind: 'unknown', terminal: null };
   if (terminal) return { kind: 'live', terminal };
   return { kind: 'vanished', terminal: null, fresh: true };
+}
+
+// 行から rowState を引く関数を作る。
+function stateReader({ liveTerminals, connected, unsure }) {
+  const unsureKeys = terminalKeys(unsure);
+  const live = new Map(liveTerminals.map((t) => [key(t.machine, t.terminal), t]));
+  return (row) => rowState(row, live, connected, unsureKeys);
 }
 
 // 親が生きているか（結果を受け取れるか）。つながっていないマシンの親は、生きているものとして扱う（分からないものを「いない」と言わない）。
@@ -34,10 +47,9 @@ function parentAlive(parent, states) {
 // rows は一覧の行（snapshot）、liveTerminals は liveClaudeTerminals の結果、hubId は hub の行の id。
 // 返すのは、行ごとの状態と、hub の見出しごとの行と、一覧へ書くこと（apply の引数）。
 export function judge({ rows, liveTerminals, connected, hubId = null, unsure = [] }) {
-  const unsureKeys = new Set(unsure.map((t) => key(t.machine, t.terminal)));
-  const live = new Map(liveTerminals.map((t) => [key(t.machine, t.terminal), t]));
+  const stateOf = stateReader({ liveTerminals, connected, unsure });
   const byId = new Map(rows.map((row) => [row.id, row]));
-  const states = new Map(rows.map((row) => [row.id, rowState(row, live, connected, unsureKeys)]));
+  const states = new Map(rows.map((row) => [row.id, stateOf(row)]));
   // 行のある端末は足さない（閉じられずに残った、終わった行の端末も含む）。伝え済みで材料に無い行の端末は、一覧の側（ensureRow）がセッションIDで見つけて足さない。
   const known = new Set(rows.map((row) => key(row.machine, row.terminal)));
   const apply = { ensure: [], reopen: [], sids: [], vanished: [], seen: [] };
@@ -84,9 +96,8 @@ export function judge({ rows, liveTerminals, connected, hubId = null, unsure = [
 
 // 子の一覧（--children）。親が自分の子の様子を見るためのもので、伝えたかどうかは見ない。
 export function judgeChildren({ children, liveTerminals, connected, unsure = [] }) {
-  const unsureKeys = new Set(unsure.map((t) => key(t.machine, t.terminal)));
-  const live = new Map(liveTerminals.map((t) => [key(t.machine, t.terminal), t]));
-  return children.map((row) => ({ row, state: rowState(row, live, connected, unsureKeys) }));
+  const stateOf = stateReader({ liveTerminals, connected, unsure });
+  return children.map((row) => ({ row, state: stateOf(row) }));
 }
 
 // 知らせを出したマシンを、hub が片付けのセッションを起こすときに使う形で書く。ほかのマシンは launch.mjs の --on に渡す hc の名前を添える。

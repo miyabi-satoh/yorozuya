@@ -17,9 +17,9 @@ import { loadHubCwd } from './lib/config.mjs';
 import { reporter } from './lib/cli.mjs';
 import { closeSelfDetached, isHubCwd, parseExitArgs, sendMessageProblem } from './lib/exit.mjs';
 import { liveClaudeTerminals, machineMap } from './lib/fleet.mjs';
-import { judgeChildren } from './lib/reconcile.mjs';
-import { callRegistry, localHost } from './lib/registry-client.mjs';
-import { backgroundWorkHint, cwdOf, hcError, isClaude, selfId, sessionOf, terminalInfo } from './lib/hc.mjs';
+import { hasTerminal, judgeChildren, terminalKeys, withTitle } from './lib/reconcile.mjs';
+import { callRegistry, callRegistryLogged, localHost } from './lib/registry-client.mjs';
+import { backgroundWorkHint, cwdOf, hcError, isClaude, noSelfMessage, noSessionMessage, selfId, sessionOf, terminalInfo } from './lib/hc.mjs';
 import { transcriptsOf } from './lib/transcript.mjs';
 
 const { log, skip } = reporter('exit-self');
@@ -35,7 +35,7 @@ if (args.misplaced) skip(`${args.misplaced} が要約の後ろにある。オプ
 
 const self = selfId();
 const info = self ? terminalInfo(self) : null;
-if (!info) skip(`自分の端末（HC_TERMINAL_ID=${self || '空'}）を hc から引けない（${hcError()}）`);
+if (!info) skip(noSelfMessage(self));
 if (!isClaude(info)) skip(`この端末で動いているのは claude ではない: ${info.foreground?.name ?? '不明'}`);
 const cwd = cwdOf(info);
 const { hubCwd, error: configError } = loadHubCwd();
@@ -43,7 +43,7 @@ if (configError) skip(configError);
 if (isHubCwd(cwd, homedir(), hubCwd)) skip('相談役（hub）のセッションは自分で終わらない');
 const name = info.name || self;
 const sid = sessionOf(info);
-if (!sid) skip(`自分の端末 ${self} のセッションIDを claude agents から引けない（${hcError() || '前景の pid に当たる項目が無い'}）。resume の手がかりが無いまま終わらない`);
+if (!sid) skip(`${noSessionMessage(`自分の端末 ${self}`)}。resume の手がかりが無いまま終わらない`);
 
 if (!args.allowBackground) {
   const hint = backgroundWorkHint(self);
@@ -71,20 +71,19 @@ const me = { sid, machine: localHost(), terminal: self, name, cwd };
 
 // 動いている子が残っていれば終わらない。子の結果を受けてから親へ返すため（exit-self.md「子に依頼したあと」）。
 // 一覧のマシンに届かないなど、確かめられないときは止めずに進む（一覧のマシンが止まっている間も終われるように）。
-const kids = callRegistry('children', me);
-for (const note of kids.notes ?? []) log(note);
+const kids = callRegistryLogged(log, 'children', me);
 if (kids.result?.children?.length) {
   const map = machineMap();
   const fleet = map ? liveClaudeTerminals(map) : null;
   if (!map || !fleet) log(`子が生きているかを確かめられない（${hcError()}）。確かめずに進む`);
   else {
     // 中身を読めなかった子の端末（unsure）も、生きているものとして止まる側に倒す。
-    const unsure = new Set(fleet.unsure.map((t) => `${t.machine}\t${t.terminal}`));
+    const unsure = terminalKeys(fleet.unsure);
     const running = judgeChildren({ children: kids.result.children, liveTerminals: fleet.terminals, unsure: fleet.unsure, connected: map.connected }).filter(
-      ({ row, state }) => state.terminal || (!row.ended_at && !row.stopped_at && unsure.has(`${row.machine}\t${row.terminal}`)),
+      ({ row, state }) => state.terminal || (!row.ended_at && !row.stopped_at && hasTerminal(unsure, row)),
     );
     if (running.length) {
-      const names = running.map(({ row, state }) => `${state.terminal?.title || state.terminal?.address || `${row.machine}/${row.terminal}`}${row.title ? `「${row.title}」` : ''}`).join('・');
+      const names = running.map(({ row, state }) => withTitle(state.terminal?.title || state.terminal?.address || `${row.machine}/${row.terminal}`, row)).join('・');
       skip(`子のセッションが実行中（${names}）。結果を受けるか、stop-session.mjs で止めてから呼び直す`);
     }
   }
@@ -92,8 +91,7 @@ if (kids.result?.children?.length) {
   log(`子がいるかを確かめられない（${kids.error}）。確かめずに進む`);
 }
 
-let recorded = callRegistry('exit', { ...me, summary: args.summary, ...(args.toUser ? { toUser: true } : {}) });
-for (const note of recorded.notes ?? []) log(note);
+let recorded = callRegistryLogged(log, 'exit', { ...me, summary: args.summary, ...(args.toUser ? { toUser: true } : {}) });
 if (recorded.error) skip(`最終報告を一覧に記録できない（${recorded.error}）。記録が残らないので終わらない`);
 if (recorded.disabled) log('config.local.json に registry が無いので、最終報告を一覧に記録していない');
 if (recorded.queued) log(`一覧のマシンに届かないので、最終報告を手元に溜めた（${recorded.reason}）`);

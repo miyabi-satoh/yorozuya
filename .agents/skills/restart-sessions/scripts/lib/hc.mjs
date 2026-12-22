@@ -112,13 +112,14 @@ export function statusOf(info) {
   return typeof status === 'string' ? status : (status?.state ?? '');
 }
 
+// claude のプロセスを引くときに見る pid。前景（claude をシェルから起動したもの）を先に、次に端末のプログラム。
+// claude を端末のプログラムとして起動したものは、どのマシンも両方が claude 本体の pid と一致する（macOS・Linux・Windows で実測）。
+export const claudePids = (info) => [info?.foreground?.pid, info?.pid].filter(Number.isInteger);
+
 // 端末の前景の pid と同じ pid の claude agents の項目から、セッションIDを取る。引けなければ ''。
-// pid は前景（claude をシェルから起動したもの）を先に、次に端末のプログラムの pid で引く。claude を端末のプログラムとして起動したものは、
-// どのマシンも両方が claude 本体の pid と一致する（macOS・Linux・Windows で実測）。
 export function sessionIdOf(info, agents) {
   if (!Array.isArray(agents)) return '';
-  for (const pid of [info?.foreground?.pid, info?.pid]) {
-    if (!Number.isInteger(pid)) continue;
+  for (const pid of claudePids(info)) {
     const id = agents.find((agent) => agent?.pid === pid)?.sessionId;
     if (typeof id === 'string' && id !== '') return id;
   }
@@ -236,6 +237,10 @@ export function folderExists(machine, folder, windows) {
 export function sessionOf(info) {
   return sessionIdOf(info, agentsFor(info));
 }
+
+// 端末とセッションIDを引けないときの文。
+export const noSelfMessage = (self) => `自分の端末（HC_TERMINAL_ID=${self || '空'}）を hc から引けない（${hcError()}）`;
+export const noSessionMessage = (where) => `${where} のセッションIDを claude agents から引けない（${hcError() || '前景の pid に当たる項目が無い'}）`;
 
 // 端末のマシンの claude agents の一覧（claudeAgents）。Windows のマシンかは、作業フォルダーにドライブ文字があるかで見る。
 export function agentsFor(info) {
@@ -394,7 +399,8 @@ export function successorName(name, taken) {
   if (!name || !taken.has(name)) return name;
   const base = name.replace(/-[2-9]$/, '');
   const suffixed = (n) => `${base.slice(0, 30).replace(/-+$/, '')}-${n}`;
-  const candidates = base === name ? [2, 3, 4, 5, 6, 7, 8, 9].map(suffixed) : [base, ...[2, 3, 4, 5, 6, 7, 8, 9].map(suffixed)];
+  const numbered = [2, 3, 4, 5, 6, 7, 8, 9].map(suffixed);
+  const candidates = base === name ? numbered : [base, ...numbered];
   return candidates.find((candidate) => candidate !== name && !taken.has(candidate)) ?? '';
 }
 

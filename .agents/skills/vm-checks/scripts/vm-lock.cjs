@@ -249,15 +249,22 @@ function loadQueue() {
   return fs.existsSync(file) ? require(file) : null;
 }
 
+// 列から外す。外せなくても、流し手が終われば列からも外れるので、知らせるだけにする。
+function tryLeaving(leave) {
+  try {
+    leave();
+  } catch (error) {
+    process.stderr.write(`重い処理の列から外せなかった: ${error.message}\n`);
+  }
+}
+
 // 止めた VM の流し手に、列の枠を空けさせる。もう並んだ処理の中で起動した VM なら、その処理は続いているので、VM の数からだけ外す。
 function freeTurns(queue, reaped, at) {
   for (const { lock } of reaped) {
-    try {
+    tryLeaving(() => {
       const own = queue.leaveOf(lock.meta?.runner ?? lock.process, at);
       if (!own && lock.meta?.ticket) queue.update(lock.meta.ticket, { vm: false }, at);
-    } catch (error) {
-      process.stderr.write(`重い処理の列から外せなかった: ${error.message}\n`);
-    }
+    });
   }
 }
 
@@ -301,12 +308,8 @@ function reapInTurn(options) {
 
 function releaseInTurn(options) {
   const result = release(options);
-  // 列を扱えなくても、鍵は外れている。流し手が終われば列からも外れる。
-  try {
-    loadQueue()?.leaveOf(options.pid, { home: options.home });
-  } catch (error) {
-    process.stderr.write(`重い処理の列から外せなかった: ${error.message}\n`);
-  }
+  // 列を扱えなくても、鍵は外れている。
+  tryLeaving(() => loadQueue()?.leaveOf(options.pid, { home: options.home }));
   return result;
 }
 

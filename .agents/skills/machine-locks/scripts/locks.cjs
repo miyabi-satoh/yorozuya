@@ -48,6 +48,9 @@ function lockPath(resource, options) {
   return path.join(lockDir(options), `${resource}.json`);
 }
 
+// 今の時刻を決めておく。1つの操作の中で、時刻を読み直して判断が食い違わないように。
+const withNow = (options) => ({ ...options, now: options.now ?? Date.now() });
+
 const isLock = (value) =>
   value !== null &&
   typeof value === 'object' &&
@@ -114,11 +117,10 @@ const isOwn = (lock, { session, root, sameRoot }) => lock.session === session ||
 // state: free（置かれていない）・held・expired（見込みの時刻を過ぎた）・dead（持ち主が落ちた）。
 // alive は last の持ち主が生きているか（分からなければ null）。切れた後に持ち主が落ちたかを、呼ぶ側が知らせるため。
 function status(resource, options) {
-  const now = options.now ?? Date.now();
-  const opts = { ...options, now };
+  const opts = withNow(options);
   const raw = readRaw(resource, opts);
   const alive = raw === undefined ? null : holderAlive(raw, opts);
-  const state = raw === undefined ? 'free' : raw.until <= now ? 'expired' : alive === false ? 'dead' : 'held';
+  const state = raw === undefined ? 'free' : raw.until <= opts.now ? 'expired' : alive === false ? 'dead' : 'held';
   if (state === 'held') return { state, lock: raw, last: raw, alive };
   return { state, lock: null, last: raw ?? null, alive };
 }
@@ -224,9 +226,8 @@ function writeLock(resource, lock, options) {
 // expect（{ session, since, until }）を渡すと、置かれた鍵がそれと同じときだけ置く（鍵が無ければ置かない）。
 // 見てから置くまでの間に別の鍵へ置き換わっていたら、置かずに changed: true を返す（見た鍵の後始末をする呼ぶ側のため）。
 function acquire(resource, options) {
-  const { session, root, what, ms } = options;
-  const now = options.now ?? Date.now();
-  const opts = { ...options, now };
+  const opts = withNow(options);
+  const { session, root, what, ms, now } = opts;
   return withMutex(resource, opts, () => {
     const { lock: held, last } = status(resource, opts);
     if (options.expect !== undefined && (last?.session !== options.expect.session || last?.since !== options.expect.since || last?.until !== options.expect.until)) return { ok: false, changed: true, heldBy: held };
@@ -253,8 +254,7 @@ function acquire(resource, options) {
 const releasable = (lock, options) => lock.session === options.session || (isOwn(lock, options) && holderAlive(lock, options) !== true);
 
 function release(resource, options) {
-  const now = options.now ?? Date.now();
-  const opts = { ...options, now };
+  const opts = withNow(options);
   return withMutex(resource, opts, () => {
     const raw = readRaw(resource, opts);
     if (raw === undefined || !releasable(raw, opts)) return { released: null };
@@ -267,8 +267,7 @@ function release(resource, options) {
 // 持ち主でなくても消せる。誰も使っていない鍵なので。見張る側が、終わりを知らせた後に片付け、読み続けずに済むようにするため。
 // holder・until を渡すと、その鍵のときだけ消す（知らせた後に別の鍵へ置き換わっていたら、知らせていない鍵を消さないため）。
 function clear(resource, options) {
-  const now = options.now ?? Date.now();
-  const opts = { ...options, now };
+  const opts = withNow(options);
   return withMutex(resource, opts, () => {
     const { state, last } = status(resource, opts);
     if ((state !== 'expired' && state !== 'dead') || last === null) return { cleared: null };
@@ -285,8 +284,8 @@ function claimsPath(resource, options) {
 }
 
 function claim(resource, options) {
-  const now = options.now ?? Date.now();
-  const opts = { ...options, now };
+  const opts = withNow(options);
+  const { now } = opts;
   return withMutex(resource, opts, () => {
     const file = claimsPath(resource, opts);
     const current = readJson(file);
@@ -375,5 +374,5 @@ function main(argv) {
 if (require.main === module) {
   process.exitCode = main(process.argv.slice(2));
 } else {
-  module.exports = { acquire, release, clear, claim, status, lockDir, lockPath, pidAlive, sleepSync, withMutex, writeAtomic, claudePidOf, holderAlive };
+  module.exports = { acquire, release, clear, claim, status, lockDir, lockPath, pidAlive, sleepSync, withMutex, writeAtomic };
 }

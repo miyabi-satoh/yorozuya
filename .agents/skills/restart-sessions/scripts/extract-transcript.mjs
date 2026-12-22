@@ -216,7 +216,7 @@ function previousHandoff() {
     return { path, text: joined?.trim() ?? null };
   }
   const text = read(path);
-  return { path, text: text === null ? null : text.trim() };
+  return { path, text: text?.trim() ?? null };
 }
 // 前の資料の節は丸ごと残し、余った分だけそのまた前を頭から残す（そのまた前も同じ形なので、状態メモと新しい世代が残る）。
 // 前の資料の節だけで上限を超えたら、頭（状態メモ）と末尾（そのセッションの最後のやり取り）を残して中を省き、そのまた前はつながない。
