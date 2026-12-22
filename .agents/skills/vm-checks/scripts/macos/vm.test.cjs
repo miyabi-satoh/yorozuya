@@ -98,7 +98,7 @@ test('重い処理の列に並び、ホストのコマンドに列の番号を�
   assert.deepEqual(queued(f.root), []);
 });
 
-test('launchd が起動した VM の本体の優先度を、流し手と同じところまで下げる', { skip }, async (t) => {
+test('launchd が起動した VM の本体の優先度を、流し手と同じところまで下げる', { skip: skip || (os.getPriority() >= 10 && '列の中では、始めから優先度が下がっている') }, async (t) => {
   const f = fixture(t), asked = path.join(f.root, 'asked');
   const body = spawn('sleep', ['60'], { stdio: 'ignore' });
   t.after(() => body.kill());

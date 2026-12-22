@@ -153,7 +153,8 @@ async function runner(dir) {
     };
     write(process.stdout, `[run-in-tab] ${endedAt.toISOString()} 終了 ${describe(result)}\n`);
     unwatch();
-    leaveQueue(place, code);
+    // 止めた回は、後片付けして 0 で終わる処理でも、長さを覚えない。
+    leaveQueue(place, interruptedBy ? undefined : code);
     // 途中まで書いた exit.json を待つ側が読まないよう、rename で置く。
     writeAtomic(exitFile(dir), JSON.stringify(result));
     process.exit(exitCode(result));
@@ -225,7 +226,8 @@ function describe({ code, signal, interruptedBy, error, seconds, waitedSeconds }
 
 function exitCode({ code, signal, interruptedBy }) {
   // 3221225786 をそのまま返すと 58 に丸められ、普通の失敗に見える。
-  if (code === STATUS_CONTROL_C_EXIT) return 128 + os.constants.signals[interruptedBy];
+  // 止めた回を、後片付けして 0 で終わる処理でも、成功と見せない。
+  if (code === STATUS_CONTROL_C_EXIT || (interruptedBy && code === 0)) return 128 + os.constants.signals[interruptedBy];
   return code ?? 128 + (os.constants.signals[signal] ?? 0);
 }
 

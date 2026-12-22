@@ -140,7 +140,7 @@ yield_vm() {
   local nice pid
   nice=$(ps -o ni= -p "$$") || return 0
   if (( nice <= 0 )); then return 0; fi
-  for pid in $(lsof -t "${TART_HOME:-$HOME/.tart}/vms/$TART_NAME/disk.img" 2>/dev/null); do renice "$nice" "$pid" >/dev/null 2>&1 || true; done
+  for pid in $(with_timeout 10 lsof -t "${TART_HOME:-$HOME/.tart}/vms/$TART_NAME/disk.img" 2>/dev/null); do renice "$nice" "$pid" >/dev/null 2>&1 || true; done
 }
 # ゲストエージェントが答えるまで待つ (ログインしたユーザーの GUI のセッションで動くので、デスクトップが上がった印にもなる)
 wait_agent() {
@@ -299,6 +299,7 @@ tidy_staging() {
 bootstrap() {
   local ip askpass tarball
   ip=$("$TART" ip "$TART_NAME" --wait 300) || { echo 'VM の IP が分かりませんでした' >&2; return 1; }
+  yield_vm
   askpass="$STATE/askpass"
   printf '#!/bin/sh\necho %s\n' "$GUEST_PASSWORD" > "$askpass"; chmod 700 "$askpass"
   local ssh=(env SSH_ASKPASS="$askpass" SSH_ASKPASS_REQUIRE=force DISPLAY=:0 ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -o PubkeyAuthentication=no "$GUEST_USER@$ip")

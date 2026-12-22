@@ -646,7 +646,7 @@ function startsDirectly(name) {
 const OWN_GROUP = process.platform !== 'win32';
 
 // 流している処理の子孫まで知らせを送る。Windows では、Ctrl+C とコンソールを閉じた知らせは同じコンソールの子孫にも直に届くので、
-// 強制終了だけを受け持つ。シェルだけを先に終わらせると、子孫をたどれなくなる。
+// 強制終了だけを受け持つ。シェルだけを先に終わらせると、子孫をたどれなくなる。Ctrl+C を無視する子孫は、シェルが先に終わると残りうる。
 function signalTree(pid, name) {
   try {
     if (OWN_GROUP) process.kill(-pid, name);
@@ -684,12 +684,14 @@ async function runCommand(argv) {
   const abort = new AbortController();
   let child = null;
   let killAt = null;
+  let interruptedBy = null;
   for (const name of ['SIGHUP', 'SIGINT', 'SIGTERM']) {
     process.on(name, () => {
       if (child) {
         signalTree(child.pid, name);
         if (killAt === null) setTimeout(() => signalTree(child.pid, 'SIGKILL'), INTERRUPT_GRACE_MS);
         killAt ??= Date.now() + INTERRUPT_GRACE_MS;
+        interruptedBy ??= name;
       } else abort.abort(Object.assign(new Error(`${name} を受けた`), { exitCode: 128 + os.constants.signals[name] }));
     });
   }
@@ -726,7 +728,8 @@ async function runCommand(argv) {
       resolve(127);
     });
     child.on('exit', (exit, name) => {
-      const code = exit ?? 128 + (os.constants.signals[name] ?? 0);
+      // 止めた回は、後片付けして 0 で終わる処理でも、うまく終わった回にしない（長さを覚えず、呼んだ側にも止めたと返す）。
+      const code = interruptedBy ? 128 + os.constants.signals[interruptedBy] : (exit ?? 128 + (os.constants.signals[name] ?? 0));
       if (killAt === null) resolve(code);
       else drainGroup(child.pid, killAt).then(() => resolve(code));
     });
