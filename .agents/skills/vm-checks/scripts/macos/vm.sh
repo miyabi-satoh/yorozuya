@@ -134,11 +134,22 @@ boot() {
   printf '%s\n' "$tart_pid" > "$STATE/tart.pid"
   started=1
 }
+# VM の本体の優先度を、この流し手と同じところまで下げる。本体は launchd が起動する別のプロセスで、流し手の優先度を継がないため。
+# 本体は、VM のディスクを開いているプロセスで見分ける。下げられなくても続ける
+yield_vm() {
+  local nice pid
+  nice=$(ps -o ni= -p "$$") || return 0
+  if (( nice <= 0 )); then return 0; fi
+  for pid in $(lsof -t "${TART_HOME:-$HOME/.tart}/vms/$TART_NAME/disk.img" 2>/dev/null); do renice "$nice" "$pid" >/dev/null 2>&1 || true; done
+}
 # ゲストエージェントが答えるまで待つ (ログインしたユーザーの GUI のセッションで動くので、デスクトップが上がった印にもなる)
 wait_agent() {
-  local deadline=$((SECONDS + $1))
+  local deadline=$((SECONDS + $1)) up
   while (( SECONDS < deadline )); do
-    if with_timeout 20 "$TART" exec "$TART_NAME" true >/dev/null 2>&1; then return 0; fi
+    up=0
+    if with_timeout 20 "$TART" exec "$TART_NAME" true >/dev/null 2>&1; then up=1; fi
+    yield_vm
+    if (( up )); then return 0; fi
     running || return 1
     sleep 3
   done

@@ -642,9 +642,23 @@ function startsDirectly(name) {
   return (process.env.PATH ?? '').split(path.delimiter).some((dir) => dir && fs.existsSync(path.join(dir, `${name}.exe`)));
 }
 
+// 止めるときにシェルの子孫まで届くよう、流す処理のプロセスグループを分ける（Windows には無い）。残った子孫が、空いた枠の外で動き続けないように。
+const OWN_GROUP = process.platform !== 'win32';
+
+// 流している処理の子孫まで知らせを送る。Windows では、Ctrl+C とコンソールを閉じた知らせは同じコンソールの子孫にも直に届くので、
+// 強制終了だけを受け持つ。シェルだけを先に終わらせると、子孫をたどれなくなる。
+function signalTree(pid, name) {
+  try {
+    if (OWN_GROUP) process.kill(-pid, name);
+    else if (name === 'SIGKILL') spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 5000 });
+  } catch {
+    // 既に終わっていてもよい。
+  }
+}
+
 // 止めた処理の子孫が片付くのを待つ。期限を過ぎたら強制終了する。残したまま枠を空けると、枠の外で動き続けるため。
 async function drainGroup(pid, killAt) {
-  if (process.platform === 'win32') return;
+  if (!OWN_GROUP) return;
   const send = (name) => {
     try {
       return process.kill(-pid, name);
@@ -669,22 +683,12 @@ async function runCommand(argv) {
   const say = (text) => process.stderr.write(`[heavy-queue] ${text}\n`);
   const abort = new AbortController();
   let child = null;
-  // 止めるときにシェルの子孫まで届くよう、プロセスグループを分ける（Windows には無い）。残った子孫が、空いた枠の外で動き続けないように。
-  const ownGroup = process.platform !== 'win32';
-  const signalChild = (name) => {
-    try {
-      if (ownGroup) process.kill(-child.pid, name);
-      else child.kill(name);
-    } catch {
-      // 既に終わっていてもよい。
-    }
-  };
   let killAt = null;
   for (const name of ['SIGHUP', 'SIGINT', 'SIGTERM']) {
     process.on(name, () => {
       if (child) {
-        signalChild(name);
-        if (killAt === null) setTimeout(() => signalChild('SIGKILL'), INTERRUPT_GRACE_MS);
+        signalTree(child.pid, name);
+        if (killAt === null) setTimeout(() => signalTree(child.pid, 'SIGKILL'), INTERRUPT_GRACE_MS);
         killAt ??= Date.now() + INTERRUPT_GRACE_MS;
       } else abort.abort(Object.assign(new Error(`${name} を受けた`), { exitCode: 128 + os.constants.signals[name] }));
     });
@@ -716,7 +720,7 @@ async function runCommand(argv) {
   if (job && isResident(line, process.cwd())) setTimeout(() => free(), RESIDENT_HOLD_MS).unref();
   const code = await new Promise((resolve) => {
     // グループを分けた処理は端末を読めないので、標準入力が端末のときは渡さない。
-    child = spawn(file, args, { stdio: [process.stdin.isTTY ? 'ignore' : 'inherit', 'inherit', 'inherit'], detached: ownGroup, env: job ? { ...process.env, [TICKET]: job.id } : process.env });
+    child = spawn(file, args, { stdio: [process.stdin.isTTY ? 'ignore' : 'inherit', 'inherit', 'inherit'], detached: OWN_GROUP, env: job ? { ...process.env, [TICKET]: job.id } : process.env });
     child.on('error', (error) => {
       say(`起動できない: ${error.message}`);
       resolve(127);
@@ -750,4 +754,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { MINUTE, RESIDENT_HOLD_MS, SMALL_MS, TICKET, configOf, currentTicket, describe, drainGroup, holdReason, isResident, join, leave, leaveOf, prune, read, remember, start, statusText, takeTurn, top, turns, update, usual, watchOverrun, wouldWait, yieldToUser };
+module.exports = { MINUTE, OWN_GROUP, RESIDENT_HOLD_MS, SMALL_MS, TICKET, configOf, currentTicket, describe, drainGroup, holdReason, isResident, join, leave, leaveOf, prune, read, remember, signalTree, start, statusText, takeTurn, top, turns, update, usual, watchOverrun, wouldWait, yieldToUser };

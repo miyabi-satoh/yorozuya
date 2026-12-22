@@ -118,24 +118,14 @@ async function runner(dir) {
   let interruptedBy = null;
   let killAt = null;
   const turn = new AbortController();
-  // 止めるときにシェルの子孫まで届くよう、プロセスグループを分ける（Windows には無い）。
-  const ownGroup = process.platform !== 'win32';
-  const signalChild = (name) => {
-    try {
-      if (ownGroup) process.kill(-child.pid, name);
-      else child.kill(name);
-    } catch {
-      // 既に終わっていてもよい。
-    }
-  };
   for (const name of ['SIGHUP', 'SIGINT', 'SIGTERM']) {
     process.on(name, () => {
-      if (child) signalChild(name);
+      if (child) queue.signalTree(child.pid, name);
       // 続けて届いても、最初の理由を残し、強制終了の時刻を延ばさない。
       if (interruptedBy) return;
       interruptedBy = name;
       killAt = Date.now() + INTERRUPT_GRACE_MS;
-      if (child) setTimeout(() => signalChild('SIGKILL'), INTERRUPT_GRACE_MS);
+      if (child) setTimeout(() => queue.signalTree(child.pid, 'SIGKILL'), INTERRUPT_GRACE_MS);
       else turn.abort(new Error('順番を待っている間に止められた'));
     });
   }
@@ -203,7 +193,7 @@ async function runner(dir) {
   const [shell, args] = shellFor(job.command, process.platform, env, fs.existsSync);
   write(process.stdout, `[run-in-tab] shell: ${shell}\n[run-in-tab] $ ${job.command}\n`);
   // 入力を待つコマンドが誰にも気づかれず止まり続けないよう、標準入力は渡さない。
-  child = spawn(shell, args, { cwd: job.cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: ownGroup });
+  child = spawn(shell, args, { cwd: job.cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: queue.OWN_GROUP });
   child.stdout.on('data', (chunk) => write(process.stdout, chunk));
   child.stderr.on('data', (chunk) => write(process.stderr, chunk));
 

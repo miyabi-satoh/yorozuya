@@ -98,6 +98,17 @@ test('重い処理の列に並び、ホストのコマンドに列の番号を�
   assert.deepEqual(queued(f.root), []);
 });
 
+test('launchd が起動した VM の本体の優先度を、流し手と同じところまで下げる', { skip }, async (t) => {
+  const f = fixture(t), asked = path.join(f.root, 'asked');
+  const body = spawn('sleep', ['60'], { stdio: 'ignore' });
+  t.after(() => body.kill());
+  fs.writeFileSync(path.join(f.root, 'bin', 'lsof'), `#!/bin/sh\necho "$2" > '${asked}'\necho ${body.pid}\n`, { mode: 0o755 });
+  const result = await start(f.env, ['run', 'm27', '--out', path.join(f.root, 'out'), '--', 'true']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(os.getPriority(body.pid), 10);
+  assert.match(fs.readFileSync(asked, 'utf8'), /\/\.tart\/vms\/m27-run-\d+\/disk\.img$/m);
+});
+
 test('前の回が残した複製を消してから流す', { skip }, async (t) => {
   const f = fixture(t);
   fs.mkdirSync(path.join(f.root, 'vms', 'm27-run-1'));
