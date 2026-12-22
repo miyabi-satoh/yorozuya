@@ -53,7 +53,7 @@ const m = $.CGDisplayCopyDisplayMode($.CGMainDisplayID());
 [$.CGDisplayModeGetPixelWidth(m), $.CGDisplayModeGetPixelHeight(m), $.CGDisplayModeGetWidth(m), $.CGDisplayModeGetHeight(m)].join(" ")')
   echo "画面: $mode (画素の幅 高さ・論理の幅 高さ)"
   [[ "$mode" == "$w $h $((w / 2)) $((h / 2))" ]] || { echo "画面が ${w}x${h} の 2倍 (論理 $((w / 2))x$((h / 2))) になっていません" >&2; rc=1; }
-  defaults read -g AppleLanguages | grep -q '"ja-JP"\|ja-JP' || { echo '言語が日本語になっていません' >&2; rc=1; }
+  defaults read -g AppleLanguages | grep -q 'ja-JP' || { echo '言語が日本語になっていません' >&2; rc=1; }
   if defaults read -g AppleInterfaceStyle >/dev/null 2>&1; then echo '外観がライトになっていません' >&2; rc=1; fi
   exit "$rc"
 fi

@@ -7,7 +7,7 @@ import path from 'node:path';
 
 import { callRegistry, localHost } from './registry-client.mjs';
 import { canonicalHost } from './registry.mjs';
-import { agentsFor, cwdOf, hc, hcError, isClaude, machineOf, selfId, sessionIdOf, sessionOf, statusOf, terminalInfo } from './hc.mjs';
+import { agentsFor, claudePids, cwdOf, hc, hcError, isClaude, machineOf, selfId, sessionIdOf, sessionOf, statusOf, terminalInfo } from './hc.mjs';
 
 // hc の名前とマシン（canonicalHost）の対応と、つながっているマシン。取れなければ null。
 export function machineMap() {
@@ -51,8 +51,7 @@ export function addressOf(row, map) {
 export function peerName(info, { local, home = os.homedir() }) {
   const title = info?.title ?? '';
   if (!local) return title;
-  for (const pid of [info?.foreground?.pid, info?.pid]) {
-    if (!Number.isInteger(pid)) continue;
+  for (const pid of claudePids(info)) {
     try {
       const record = JSON.parse(readFileSync(path.join(home, '.claude', 'sessions', `${pid}.json`), 'utf8'));
       if (record?.pid === pid && typeof record.name === 'string' && record.name) return record.name;
@@ -71,6 +70,15 @@ export function selfWho(map) {
   return { sid: sessionOf(info), machine: map.local, terminal: self, name: info.name ?? '', cwd: cwdOf(info), title: info.title ?? '', info };
 }
 
+// 一覧の操作に渡す、セッションの指し方（selfWho の結果から）。
+export const refOf = (who) => ({ sid: who.sid, machine: who.machine, terminal: who.terminal });
+
+// 同じ端末か（どちらも一覧の形 { machine, terminal }）。
+export const sameTerminal = (a, b) => a.machine === b.machine && a.terminal === b.terminal;
+
+// hc ls の項目が、生きた claude の端末として載っているか。
+export const listedAsClaude = (t) => t?.state === 'live' && t.agent === 'claude-code';
+
 // 全マシンの、生きていて claude が前に出ている端末。hc ls はつながっているほかのマシンの端末も並べる（`linux/t5`）。
 // セッションIDは、マシンごとに claude agents を1回だけ引いて当てる。
 // 返すのは { terminals, unsure }。unsure は、hc ls に claude の端末として載っていたのに中身（hc get）を読めなかった端末で、
@@ -80,7 +88,7 @@ export function liveClaudeTerminals(map) {
   if (!Array.isArray(listed)) return null;
   const unsure = [];
   const infos = [];
-  for (const t of listed.filter((t) => t?.state === 'live' && t.agent === 'claude-code')) {
+  for (const t of listed.filter(listedAsClaude)) {
     const info = terminalInfo(t.address);
     if (info) {
       if (isClaude(info)) infos.push(info);
@@ -111,15 +119,17 @@ export function liveClaudeTerminals(map) {
 }
 
 // 立て直し（restart）で、一覧の行を旧の端末から新しい端末へ移す。from・to は hc の address。
-// 返すのは、呼び出し元が log に出す一文（記録できたか、一覧を使わない環境なら ''）。立て直しの成否は変えない。
-export function moveRow({ from, to, sid, name }) {
+// 記録できなければ log に出すだけで、立て直しの成否は変えない（一覧を使わない環境では何も出さない）。
+export function moveRow({ from, to, sid, name }, log) {
   const map = machineMap();
   const old = map && splitAddress(from, map);
   const now = map && splitAddress(to, map);
-  if (!old || !now) return `一覧の行を新しい端末へ移せなかった（マシンを引けない: ${hcError()}）。後の突き合わせが旧の行を「報告なしで消えた」と出す`;
+  const failed = (why) => log(`一覧の行を新しい端末へ移せなかった（${why}）。後の突き合わせが旧の行を「報告なしで消えた」と出す`);
+  if (!old || !now) {
+    failed(`マシンを引けない: ${hcError()}`);
+    return;
+  }
   const outcome = callRegistry('move', { from: { ...old, sid }, to: { ...now, name } });
-  if (outcome.disabled) return '';
-  if (outcome.error) return `一覧の行を新しい端末へ移せなかった（${outcome.error}）。後の突き合わせが旧の行を「報告なしで消えた」と出す`;
-  if (outcome.queued) return `一覧のマシンに届かないので、行の付け替えを手元に溜めた（${outcome.reason}）`;
-  return '';
+  if (outcome.error) failed(outcome.error);
+  else if (outcome.queued) log(`一覧のマシンに届かないので、行の付け替えを手元に溜めた（${outcome.reason}）`);
 }

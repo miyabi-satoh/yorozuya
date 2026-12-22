@@ -116,6 +116,9 @@ function commandWords(segment) {
   return words;
 }
 
+// 値を次の語に取る、git の大域オプション。
+const GIT_VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree']);
+
 // `git -C <path> push` のように、push の前のオプションを飛ばす。push なら、-C の先 (無ければ '') を返す。
 function gitPushDir(words) {
   if (words[0] !== 'git') return null;
@@ -124,7 +127,7 @@ function gitPushDir(words) {
     if (words[i] === 'push') return dir;
     if (!words[i].startsWith('-')) return null;
     if (words[i] === '-C') dir = words[i + 1] ?? '';
-    if (['-C', '-c', '--git-dir', '--work-tree'].includes(words[i])) i++;
+    if (GIT_VALUE_OPTIONS.has(words[i])) i++;
   }
   return null;
 }
@@ -143,19 +146,20 @@ function hasPrePushHook(cwd) {
   }
 }
 
-// cwd から見た dir (git -C の先。空なら cwd) のリポジトリに pre-push のフックがあるか。
 // FIX: Git Bash の `/c/...` は、Windows の node では `C:\c\...` と解決されるので、ドライブの形に直す。
-function hasPrePushHookAt(cwd, dir) {
-  const target = process.platform === 'win32' ? dir.replace(/^\/([a-zA-Z])(\/|$)/, '$1:/') : dir;
-  return hasPrePushHook(path.resolve(cwd, target));
+function fromGitBashPath(value) {
+  return process.platform === 'win32' && typeof value === 'string' ? value.replace(/^\/([a-zA-Z])(\/|$)/, '$1:/') : value;
 }
 
-// FIX: Git Bash のドライブ表記を Windows の node が解決できる形に直す。
+// cwd から見た dir (git -C の先。空なら cwd) のリポジトリに pre-push のフックがあるか。
+function hasPrePushHookAt(cwd, dir) {
+  return hasPrePushHook(path.resolve(cwd, fromGitBashPath(dir)));
+}
+
 function resolveDir(cwd, dir) {
   if (!cwd || !dir || /['"$`]/.test(dir) || dir === '-') return null;
   if (dir === '~' || dir.startsWith('~/')) dir = os.homedir() + dir.slice(1);
-  if (process.platform === 'win32') dir = dir.replace(/^\/([a-zA-Z])(\/|$)/, '$1:/');
-  return path.resolve(cwd, dir);
+  return path.resolve(cwd, fromGitBashPath(dir));
 }
 
 function existingDir(dir) {
@@ -174,7 +178,7 @@ function gitCommand(words, cwd) {
   let i = 1;
   while (words[i]?.startsWith('-')) {
     const option = words[i++];
-    if (['-C', '-c', '--git-dir', '--work-tree'].includes(option)) {
+    if (GIT_VALUE_OPTIONS.has(option)) {
       const value = words[i++];
       if (option === '-C') cwd = resolveDir(cwd, value);
     }
@@ -182,17 +186,18 @@ function gitCommand(words, cwd) {
   return { words: ['git', ...words.slice(i)], cwd };
 }
 
-
 // --- 送り先と中身 ---
 
 const baseName = (word) => (word ?? '').replace(/^.*[\\/]/, '').replace(/\.exe$/i, '');
 const PLACEHOLDER = /''|""/g;
+// 語の全体が、空にした引用1つか。
+const isPlaceholder = (word) => /^(?:''|"")$/.test(word ?? '');
 
 // 引用を空にした文の一部を、中身に戻す。引用1つだけならその中身（シェルの行）、ほかの語と並ぶなら引用したまま戻す。
 function restore(text, quotes) {
   // 後ろに付いたファイルへの出力（'…' > log）は、送る文ではない。
   text = text.replace(/(?:\d+|\*)?(?:>>?|<)\s*\S+/g, ' ');
-  if (/^(?:''|"")$/.test(text.trim())) return quotes[0] ?? '';
+  if (isPlaceholder(text.trim())) return quotes[0] ?? '';
   let next = 0;
   return text.replace(PLACEHOLDER, () => `"${(quotes[next++] ?? '').replace(/(["\\$`])/g, '\\$1')}"`);
 }
@@ -214,7 +219,7 @@ function tail(segment, quotes, from, valueOptions) {
   const start = tokens[i]?.index ?? segment.length;
   const quoteAt = (index) => quotes.slice((segment.slice(0, index).match(PLACEHOLDER) ?? []).length);
   for (const [name, value] of Object.entries(options)) {
-    if (value === "''" || value === '""') options[name] = quoteAt(segment.search(new RegExp(`${name}(?:=|\\s+)`)) + name.length)[0];
+    if (isPlaceholder(value)) options[name] = quoteAt(segment.search(new RegExp(`${name}(?:=|\\s+)`)) + name.length)[0];
   }
   return { options, text: restore(segment.slice(start), quoteAt(start)), one: restore(tokens[i]?.[0] ?? '', quoteAt(start)), first: tokens[i]?.[0], after: (n) => {
     const at = tokens[i + n]?.index ?? segment.length;
@@ -235,7 +240,7 @@ function innerOf(words, segment, quotes, cwd) {
   const offset = [...segment.matchAll(/\S+/g)].findIndex((m) => m[0] === words[0]);
   const tool = baseName(words[0]);
   if (tool === 'node') {
-    const script = words[1]?.match(/^(?:''|"")$/) ? quotes[0] : words[1];
+    const script = isPlaceholder(words[1]) ? quotes[0] : words[1];
     if (/(^|[\\/])run-in-tab\.mjs$/.test(script ?? '')) {
       const { options, text } = tail(segment, quotes, offset + 2, /^--(?:label|cwd|dir|tail|attach|expect)$/);
       const dash = [...segment.matchAll(/\S+/g)].findIndex(([word]) => word === '--');
@@ -275,7 +280,7 @@ function innerOf(words, segment, quotes, cwd) {
 
 // 流すシェルのスクリプトの中身。同じコマンドの heredoc で書いたもの（まだファイルが無い・古いことがある）を先に見る。読めなければ ''。
 function scriptText({ script, quotes, cwd }, bodies) {
-  const name = /^(?:''|"")$/.test(script ?? '') ? quotes[0] : script;
+  const name = isPlaceholder(script) ? quotes[0] : script;
   if (!name) return '';
   const written = bodies.filter(({ line }) => line.replace(/["']/g, '').split(/\s+|>+/).some((word) => word && baseName(word) === baseName(name)));
   if (written.length > 0) return written.map(({ body }) => body).join('\n');
@@ -332,7 +337,7 @@ function commandSegments(command, { cwd = null, via, depth = 0, moved = false, o
     if (['cd', 'pushd', 'popd', 'Set-Location'].includes(words[0])) {
       moved = true;
       const args = words.slice(1).filter((word) => !['-P', '-L', '--'].includes(word));
-      const dir = /^(?:''|"")$/.test(args[0] ?? '') ? quotes[0] : args[0];
+      const dir = isPlaceholder(args[0]) ? quotes[0] : args[0];
       cwd = cwd && scoped && words[0] !== 'popd' ? (args.length === 0 ? os.homedir() : args.length === 1 ? resolveDir(cwd, dir) : null) : null;
     }
     const found = { words, via, cwd, moved, outer, wrapper: false };
@@ -535,4 +540,4 @@ function classify(command, cwd, extraLight = []) {
   return { queue: heavy.length > 0 || unknown.length > 0, resident: Boolean(last && isListed('resident', last, context, config)), vm: [...heavy, ...unknown].some(({ words, vm }) => vm || isVm(words)), keys: [...new Set(named.map(short))] };
 }
 
-module.exports = { CONFIG_PATH, baseName, classify, commandSegments, exitTells, hasPrePushHookAt, heavySegments, loadConfig, repoRoot, segmentContext, toMatcher };
+module.exports = { CONFIG_PATH, baseName, classify, commandSegments, exitTells, fromGitBashPath, hasPrePushHookAt, heavySegments, isPlaceholder, loadConfig, repoRoot, segmentContext, toMatcher };

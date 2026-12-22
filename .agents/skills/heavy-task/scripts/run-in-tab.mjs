@@ -26,7 +26,9 @@ import { createRequire } from 'node:module';
 import { parseArgs } from 'node:util';
 
 const require = createRequire(import.meta.url);
+const { fromGitBashPath } = require('./commands.cjs');
 const queue = require('./heavy-queue.cjs');
+const { INTERRUPT_GRACE_MS, readJson } = queue;
 
 const POLL_MS = 1000;
 // シェルの起動が遅い場合より長く、起動に失敗したのに気づくのが遅れすぎない長さ。
@@ -35,8 +37,6 @@ const START_TIMEOUT_MS = 30_000;
 const OUTPUT_DRAIN_MS = 2000;
 const DEFAULT_TAIL_LINES = 40;
 const TAIL_BYTES = 256 * 1024;
-// 止める知らせを無視する処理は、この後で強制終了する。
-const INTERRUPT_GRACE_MS = 5000;
 const PANE_CHECK_MS = 5000;
 // タブが閉じると、タブの側はこの間に exit.json を書く。INTERRUPT_GRACE_MS と OUTPUT_DRAIN_MS の和より長くする。
 const CLOSED_TAB_GRACE_MS = 10_000;
@@ -81,14 +81,6 @@ const logFile = (dir) => path.join(dir, 'output.log');
 const exitFile = (dir) => path.join(dir, 'exit.json');
 const startedFile = (dir) => path.join(dir, 'started.json');
 const settledFile = (dir) => path.join(dir, 'settled.json');
-
-function readJson(file) {
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch {
-    return null;
-  }
-}
 
 // タブの中で動く側。出力はタブの画面とログの両方へ出す。
 async function runner(dir) {
@@ -244,6 +236,10 @@ function tailOf(file, lines) {
   return buffer.toString('utf8').trimEnd().split('\n').slice(-lines).join('\n');
 }
 
+function printLogTail(dir, lines) {
+  console.log(`--- ログの末尾 ${lines} 行 ---\n${tailOf(logFile(dir), lines)}\n---`);
+}
+
 // job.hc があれば hc の端末、無ければ Herdr のペインとタブ。待ち直し（--attach）でも、始めた側の道具で見る。
 function paneIsGone(job) {
   if (job.hc) {
@@ -294,12 +290,9 @@ function readTabScreen(job) {
   return herdr('pane', 'read', job.pane, '--lines', '20');
 }
 
+// 案内に載せる、タブの指し方。
+const tabId = (job) => job.hc ?? job.tab;
 const screenCommand = (job) => (job.hc ? `hc read ${job.hc}` : `herdr pane read ${job.pane} --lines 20`);
-
-// FIX: Git Bash の `/c/...` は、Windows の node では `C:\c\...` と解決されるので、ドライブの形に直す（commands.cjs の resolveDir と同じ）。
-function fromGitBashPath(value) {
-  return process.platform === 'win32' && typeof value === 'string' ? value.replace(/^\/([a-zA-Z])(\/|$)/, '$1:/') : value;
-}
 
 // 案内に載せるパス。Windows の `C:\Users\…` を引用せずに Git Bash へ貼ると \ が落ちるので、/ で区切って単一引用符で包む。
 function pastable(value) {
@@ -315,9 +308,9 @@ function overrunReport(dir, job, minutes, tailLines) {
   } catch {
     // ログがまだ無くても、見込みを過ぎたことは伝える。
   }
-  console.log(`--- ログの末尾 ${tailLines} 行 ---\n${tailOf(logFile(dir), tailLines)}\n---`);
+  printLogTail(dir, tailLines);
   console.log(
-    `見込みの ${minutes} 分を過ぎても終わっていません。タブは動いたままです（${job.label}、${job.hc ?? job.tab}）。\n${grown}` +
+    `見込みの ${minutes} 分を過ぎても終わっていません。タブは動いたままです（${job.label}、${tabId(job)}）。\n${grown}` +
       `ログ: ${logFile(dir)}\n画面: ${screenCommand(job)}\n進んでいるかを確かめ、待ち直すなら --attach ${pastable(dir)} --expect <分>、止めるならタブを閉じる。`,
   );
   return EXIT_OVERRUN;
@@ -344,14 +337,14 @@ async function waitFor(dir, tailLines, expectMinutes) {
     const overdue = Date.now() >= deadline();
     const result = readJson(exitFile(dir));
     if (result) {
-      console.log(`--- ログの末尾 ${tailLines} 行 ---\n${tailOf(logFile(dir), tailLines)}\n---`);
+      printLogTail(dir, tailLines);
       console.log(`${describe(result)}\nログ: ${logFile(dir)}`);
       closeTab(job);
       return exitCode(result);
     }
     if (fs.existsSync(settledFile(dir))) {
-      console.log(`--- ログの末尾 ${tailLines} 行 ---\n${tailOf(logFile(dir), tailLines)}\n---`);
-      console.log(`動き続けています。タブは残しています（${job.label}、${job.hc ?? job.tab}）。使い終わったら閉じてください。\nログ: ${logFile(dir)}`);
+      printLogTail(dir, tailLines);
+      console.log(`動き続けています。タブは残しています（${job.label}、${tabId(job)}）。使い終わったら閉じてください。\nログ: ${logFile(dir)}`);
       return 0;
     }
     if (paneGoneAt === null && Date.now() - paneCheckedAt >= PANE_CHECK_MS) {
@@ -359,7 +352,7 @@ async function waitFor(dir, tailLines, expectMinutes) {
       if (paneIsGone(job)) paneGoneAt = paneCheckedAt;
     }
     if (paneGoneAt !== null && Date.now() - paneGoneAt >= CLOSED_TAB_GRACE_MS) {
-      console.log(`--- ログの末尾 ${tailLines} 行 ---\n${tailOf(logFile(dir), tailLines)}\n---`);
+      printLogTail(dir, tailLines);
       console.log(`終わりを記録しないままタブが閉じられました。\nログ: ${logFile(dir)}`);
       return EXIT_NO_RECORD;
     }
@@ -370,7 +363,7 @@ async function waitFor(dir, tailLines, expectMinutes) {
       } catch {
         // 画面を読めなくても、始まらなかったことは伝える。
       }
-      console.log(`タブの中で処理が始まりませんでした。タブは残しています（${job.hc ?? job.tab}）。\n${screen}`);
+      console.log(`タブの中で処理が始まりませんでした。タブは残しています（${tabId(job)}）。\n${screen}`);
       return EXIT_NO_RECORD;
     }
     if (overdue) return overrunReport(dir, job, expectMinutes, tailLines);
@@ -492,7 +485,7 @@ function hcName(label) {
   return (n) => (n === 1 ? slug.slice(0, 32) : `${slug.slice(0, 32 - String(n).length - 1).replace(/-+$/, '')}-${n}`).replace(/-+$/, '');
 }
 
-// runner がもう job.json を読んでいる間に書き直すので、途中まで書いた中身を読ませないよう、別のファイルに書いて置き換える。
+// runner がもう job.json を読んでいる間に書き直すことがある。
 function writeJob(jobDir, job) {
   writeAtomic(jobFile(jobDir), JSON.stringify(job, null, 2));
 }

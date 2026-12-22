@@ -75,14 +75,6 @@ shutdown_vm() {
   wait "$tart_pid" 2>/dev/null || true
   started=0
 }
-# 鍵を失ったと分かったときだけ偽。確かめられなければ（node の失敗など）持っているとみなし、今までどおり VM を止めて鍵を外す。
-still_holds() {
-  local out
-  out=$(node "$LOCK" holds --pid "$$" 2>/dev/null) || true
-  [[ "$out" == *'"holds":false'* ]] && return 1
-  [[ "$out" == *'"holds":true'* ]] || echo 'VM の鍵を持っているか確かめられないので、持っているとみなして片付けます' >&2
-  return 0
-}
 cleanup() {
   local code=$?
   trap - EXIT
@@ -100,9 +92,7 @@ cleanup() {
   exit "$code"
 }
 trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-trap 'exit 129' HUP
+exit_on_signals
 
 exists() { "$TART" get "$1" >/dev/null 2>&1; }
 acquire() {
@@ -155,6 +145,11 @@ wait_agent() {
   done
   return 1
 }
+# 起動して、ゲストエージェントが答えるまで待つ。答えなければ終わる。引数は boot と同じ
+boot_ready() {
+  boot "$@"
+  wait_agent 300 || { echo 'ゲストエージェントが答えません' >&2; exit 1; }
+}
 guest() {
   if [[ "${1:-}" == -i ]]; then shift; "$TART" exec -i "$TART_NAME" "$@"; else "$TART" exec "$TART_NAME" "$@"; fi
 }
@@ -192,10 +187,12 @@ function run(argv) {
 }
 # tart exec の1回で運ぶ大きさ (20MB は通り、43MB は切れた)
 CHUNK_MB=16
+# $1 バイトを運ぶ回数
+chunk_count() { echo $(( ($1 + CHUNK_MB * 1048576 - 1) / (CHUNK_MB * 1048576) )); }
 put() {
   local file=$1 dest=$2 size count i
   size=$(stat -f %z "$file") || return 1
-  count=$(( (size + CHUNK_MB * 1048576 - 1) / (CHUNK_MB * 1048576) ))
+  count=$(chunk_count "$size")
   guest sh -c ': > "$1"' sh "$dest.part" || return 1
   for ((i = 0; i < count; i++)); do
     dd if="$file" bs=1048576 skip=$((i * CHUNK_MB)) count="$CHUNK_MB" 2>/dev/null | guest -i sh -c 'cat >> "$1"' sh "$dest.part" || return 1
@@ -214,7 +211,7 @@ get() {
   local src=$1 file=$2 size count i tmp
   size=$(guest stat -f %z "$src") || return 1
   [[ "$size" =~ ^[0-9]+$ ]] || return 1
-  count=$(( (size + CHUNK_MB * 1048576 - 1) / (CHUNK_MB * 1048576) ))
+  count=$(chunk_count "$size")
   tmp=$(mktemp "${file}.tmp.XXXXXX") || return 1
   for ((i = 0; i < count; i++)); do
     guest dd if="$src" bs=1048576 skip=$((i * CHUNK_MB)) count="$CHUNK_MB" 2>/dev/null >> "$tmp" || { rm -f "$tmp"; return 1; }
@@ -386,7 +383,6 @@ record)
 esac
 minutes=60; wait_minutes=60; boot_minutes=5; out= image= display=$STAGING_DISPLAY staging=0 separator=0
 [[ "$action" != create ]] || minutes=90
-[[ "$action" != setup ]] || minutes=60
 while (( $# )); do
   case "$1" in
     -h|--help) usage; exit 0;;
@@ -441,13 +437,11 @@ create)
 setup)
   TART_NAME=$VM
   # まず窓を出さずに起動し、許可がそろっていれば窓を出さずに終える
-  boot "$STATE/setup-check.log" --no-graphics
-  wait_agent 300 || { echo 'ゲストエージェントが答えません' >&2; exit 1; }
+  boot_ready "$STATE/setup-check.log" --no-graphics
   if check_permissions 2>/dev/null; then echo '許可はもうあります'; quiet_desktop; shutdown_vm; exit $?; fi
   shutdown_vm || exit 1
   # 窓を出す。ユーザーが VM の中で許可を与えるのを待ち、そろったら中から止める
-  boot "$STATE/setup.log" --no-audio --no-clipboard
-  wait_agent 300 || { echo 'ゲストエージェントが答えません' >&2; exit 1; }
+  boot_ready "$STATE/setup.log" --no-audio --no-clipboard
   # 許可の画面を開き、オートメーションの確認を出しておく。どの画面で何を押すかは、呼んだセッションがユーザーに一歩ずつ伝える
   guest open 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture' || true
   guest osascript -e 'tell application "System Events" to get name of first process' >/dev/null 2>&1 &
@@ -463,8 +457,7 @@ setup)
   quiet_desktop
   shutdown_vm || exit 1
   # 窓を出さずに起動し直して、許可が残ったかを見る
-  boot "$STATE/setup-check.log" --no-graphics
-  wait_agent 300 || { echo 'ゲストエージェントが答えません' >&2; exit 1; }
+  boot_ready "$STATE/setup-check.log" --no-graphics
   rc=0; check_permissions || rc=1
   shutdown_vm || rc=1
   exit "$rc";;
@@ -473,13 +466,11 @@ stage)
   TART_NAME="$VM-staging-part"; clone=$TART_NAME
   "$TART" clone "$VM" "$TART_NAME"
   "$TART" set "$TART_NAME" --display "${display}px@144" --no-display-refit
-  boot "$STATE/stage.log" --no-graphics
-  wait_agent 300 || { echo 'ゲストエージェントが答えません' >&2; exit 1; }
+  boot_ready "$STATE/stage.log" --no-graphics
   guest -i bash -s "$display" < "$HERE/stage-macos.sh"
   # 言語と見た目は、ログインし直すと効く (自動でログインする)
   shutdown_vm || exit 1
-  boot "$STATE/stage-check.log" --no-graphics
-  wait_agent 300 || { echo 'ゲストエージェントが答えません' >&2; exit 1; }
+  boot_ready "$STATE/stage-check.log" --no-graphics
   sleep "${VM_CHECKS_SETTLE:-10}"
   guest -i bash -s check "$display" < "$HERE/stage-macos.sh"
   shutdown_vm || exit 1

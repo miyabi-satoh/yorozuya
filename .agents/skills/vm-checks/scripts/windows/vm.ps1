@@ -52,6 +52,21 @@ function Get-VmState([string]$Name) {
 }
 function Test-VmExists([string]$Name) { [bool](Get-VM -Name $Name -ErrorAction SilentlyContinue) }
 function Test-VmCheckpoint([string]$Name, [string]$Checkpoint) { [bool](Get-VMCheckpoint -VMName $Name -Name $Checkpoint -ErrorAction SilentlyContinue) }
+function Assert-CleanCheckpoint([string]$Name, [string]$Checkpoint) {
+    if (-not (Test-VmCheckpoint $Name $Checkpoint)) { throw "チェックポイントがありません: $Checkpoint（先に vm.ps1 setup $Name を実行してください）" }
+}
+# きれいな状態のチェックポイントの名前
+function Get-CleanCheckpointName($Vm) { if ($Vm.checkpoint) { $Vm.checkpoint } else { 'clean' } }
+# ホストの一時フォルダーを作り、そのパスを返す
+function New-TempFolder {
+    $path = Join-Path $env:TEMP ('vm-checks-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory $path | Out-Null
+    return $path
+}
+# powershell.exe の -EncodedCommand に渡す形
+function ConvertTo-EncodedCommand([string]$Text) { [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Text)) }
+# GuestScript の出力 (Invoke-GuestRun が VM に残したもの) を読む
+function Read-GuestOutput($Session) { Invoke-Command -Session $Session { Get-Content -Raw -LiteralPath 'C:\vm-checks\output.txt' -Encoding UTF8 -ErrorAction SilentlyContinue } }
 function Close-GuestSession($Session) { Remove-PSSession $Session -ErrorAction SilentlyContinue }
 function New-ConfiguredVm($Name, $Root, $Iso, $DiskGB, $Tpm, $Replace) {
     $folder = Join-Path $Root $Name
@@ -193,7 +208,7 @@ function Set-UpStaging($Name, $Credential, $User, $Checkpoint, $Staging, $Boot) 
         $look = Join-Path $PSScriptRoot 'staging-look.ps1'
         $code = Invoke-GuestRun $session $Name $User $look '' @() @("$($Staging.Scale)") $true (Get-Date).AddMinutes(10) (Get-Date).AddMinutes($Boot)
         # 書けずに飛ばした設定も出す (撮った画面で見る所の手がかり)
-        $output = Invoke-Command -Session $session { Get-Content -Raw -LiteralPath 'C:\vm-checks\output.txt' -Encoding UTF8 -ErrorAction SilentlyContinue }
+        $output = Read-GuestOutput $session
         Write-Host $output
         if ($code -ne 0) { throw '撮影用の見た目を設定できません' }
         # 倍率とタスクバーはサインインし直すと効く
@@ -224,7 +239,8 @@ function Clear-VmMedia([string]$Name) {
 function Restart-Guest($Session, [string]$Name, [pscredential]$Credential) {
     # FIX: 強制電源断では書いた直後のレジストリが残らないため、中から再起動する。
     # 再起動で PowerShell Direct の接続が切れ、「Hyper-V ソケット ターゲット プロセスが終了しました」が出ることがある。再起動は進むので無視する
-    $booted = Invoke-Command -Session $Session { (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString('o') }
+    $bootTime = { (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString('o') }
+    $booted = Invoke-Command -Session $Session $bootTime
     try { Invoke-Command -Session $Session { Restart-Computer -Force } -ErrorAction Stop } catch { Write-Host "再起動の接続の切れを無視しました: $($_.Exception.Message)" }
     Close-GuestSession $Session
     # 再起動の直後は、落ちる途中の OS にまだつながる。起動の時刻が変わるまで、つなぎ直して待つ (更新の適用で長くかかる)
@@ -232,7 +248,7 @@ function Restart-Guest($Session, [string]$Name, [pscredential]$Credential) {
     do {
         Start-Sleep -Seconds 10
         $session = Open-GuestSession $Name $Credential $deadline
-        $now = try { Invoke-Command -Session $session { (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString('o') } -ErrorAction Stop } catch { $booted }
+        $now = try { Invoke-Command -Session $session $bootTime -ErrorAction Stop } catch { $booted }
         if ($now -eq $booted) { Close-GuestSession $session; $session = $null }
     } until ($session -or (Get-Date) -gt $deadline)
     if (-not $session) { throw "VM $Name が再起動しませんでした" }
@@ -256,7 +272,7 @@ try {
 } catch { $r.error = "$_" }
 $r | ConvertTo-Json | Set-Content -Encoding utf8 'C:\Windows\Temp\vm-checks-wu.json'
 '@
-    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($inner))
+    $encoded = ConvertTo-EncodedCommand $inner
     $session = Open-GuestSession $Name $Credential (Get-Date).AddMinutes($Boot)
     try {
         $previous = $null
@@ -294,8 +310,7 @@ function Install-GuestBase([string]$Name, [pscredential]$Credential, [string]$Us
     try {
         $installed = Invoke-Command -Session $session { Test-Path "$env:ProgramFiles\PowerShell\7\pwsh.exe" }
         if (-not $installed) {
-            $temp = Join-Path $env:TEMP ('vm-checks-' + [guid]::NewGuid().ToString('N'))
-            New-Item -ItemType Directory $temp | Out-Null
+            $temp = New-TempFolder
             & gh release download -R PowerShell/PowerShell -p 'PowerShell-*-win-x64.zip' -D $temp | Out-Host
             if ($LASTEXITCODE -ne 0) { throw 'PowerShell のダウンロードに失敗しました' }
             $zip = Get-ChildItem $temp -Filter 'PowerShell-*-win-x64.zip' | Select-Object -First 1
@@ -327,16 +342,14 @@ function Save-WingetRelease {
     if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { throw 'setup には GitHub CLI（gh）が必要です' }
     $tag = (& gh release view -R microsoft/winget-cli --json tagName --jq .tagName | Out-String).Trim()
     if ($LASTEXITCODE -ne 0 -or -not $tag) { throw 'winget-cli の最新のリリースを引けません' }
-    $dir = Join-Path $env:TEMP ('vm-checks-' + [guid]::NewGuid().ToString('N'))
-    New-Item -ItemType Directory $dir | Out-Null
+    $dir = New-TempFolder
     & gh release download $tag -R microsoft/winget-cli -p 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle' -p 'DesktopAppInstaller_Dependencies.zip' -D $dir | Out-Host
     if ($LASTEXITCODE -ne 0) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue; throw "winget-cli $tag のダウンロードに失敗しました" }
     return [pscustomobject]@{ Tag = $tag; Dir = $dir }
 }
 function Update-GuestWinget($Session, [string]$Name, [string]$User, [double]$Boot, $Winget) {
     $tag = $Winget.Tag
-    $temp = Join-Path $env:TEMP ('vm-checks-' + [guid]::NewGuid().ToString('N'))
-    New-Item -ItemType Directory $temp | Out-Null
+    $temp = New-TempFolder
     try {
         # FIX: PowerShell Direct のセッション（ネットワークのログオン）の Add-AppxPackage は、入っている WindowsAppRuntime を依存と認めず
         # 0x80073CF3 で断り、winget の実行のエイリアスも動かない。ログオンしているユーザーのタスク（run -Interactive と同じ経路）で入れる
@@ -378,7 +391,7 @@ exit 0
 '@
     # FIX: Windows 10 の PowerShell 7 では International モジュールの Get-WinUserLanguageList が「Cannot marshal 'parameter #2'」で失敗する。
     # VM の中の Windows PowerShell 5.1 で実行する
-    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($inner))
+    $encoded = ConvertTo-EncodedCommand $inner
     $script = "powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand $encoded; exit `$LASTEXITCODE"
     $file = Join-Path $env:TEMP ('vm-checks-ime-' + [guid]::NewGuid().ToString('N') + '.ps1')
     try {
@@ -386,7 +399,7 @@ exit 0
         $deadline = (Get-Date).AddMinutes(5)
         $code = Invoke-GuestRun $Session $Name $User $file '' @() @() $true $deadline $deadline
         if ($code -ne 0) {
-            $output = Invoke-Command -Session $Session { Get-Content -Raw -LiteralPath 'C:\vm-checks\output.txt' -Encoding UTF8 -ErrorAction SilentlyContinue }
+            $output = Read-GuestOutput $Session
             throw "日本語入力の設定に失敗しました: $output"
         }
     } finally { if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force } }
@@ -615,6 +628,10 @@ if ($env:VM_CHECKS_HYPERV_SHIM) { . $env:VM_CHECKS_HYPERV_SHIM }
 function Get-Usage { foreach ($line in (Get-Content -LiteralPath $PSCommandPath -Encoding UTF8 | Select-Object -Skip 1)) { if ($line -notmatch '^#') { break }; $line -replace '^# ?', '' } }
 # 引数の誤り。Linux・macOS の流し手と同じく、使い方を標準エラーに出して 2 で終わる
 function Exit-Usage { foreach ($line in Get-Usage) { [Console]::Error.WriteLine($line) }; exit 2 }
+# 長さの引数の形を見る。分は正の整数、-Wait は 0 以上の数
+function Assert-Times($Minutes, $Boot, $Wait) {
+    if ("$Minutes" -notmatch '^[1-9]\d*$' -or "$Boot" -notmatch '^[1-9]\d*$' -or "$Wait" -notmatch '^\d+(\.\d+)?$') { Exit-Usage }
+}
 if ($args.Count -eq 0 -or $args[0] -in '-h','--help') {
     Get-Usage
     exit 0
@@ -647,12 +664,12 @@ try {
             }
             if (-not $opts.GuestScript -or ($opts.Staging -and $opts.Variant)) { Exit-Usage }
             $minutes = if ($opts.Minutes) { $opts.Minutes } else { 60 }; $wait = if ($opts.ContainsKey('Wait')) { $opts.Wait } else { 60 }; $boot = if ($opts.Boot) { $opts.Boot } else { 5 }
-            if ("$minutes" -notmatch '^[1-9]\d*$' -or "$boot" -notmatch '^[1-9]\d*$' -or "$wait" -notmatch '^\d+(\.\d+)?$') { Exit-Usage }
+            Assert-Times $minutes $boot $wait
             if ([double]$minutes -lt 5) { [Console]::Error.WriteLine('-Minutes は 5 以上にしてください (終わりの 3 分を、結果の持ち帰りと VM の停止に使うため)'); exit 2 }
             $config = Read-VmChecksConfig
             $vm = $config.hyperv.vms[$name]
             if (-not $vm -or -not $vm.account) { throw "VM の設定または account がありません: $name" }
-            $clean = if ($vm.checkpoint) { $vm.checkpoint } else { 'clean' }
+            $clean = Get-CleanCheckpointName $vm
             # 設定の名前 (ConvertFrom-Json -AsHashtable のキーは大文字と小文字を区別する) と同じ綴りのときだけ受ける
             if ($opts.Variant -and -not (@((Get-VariantConfig $vm $clean (Get-StagingConfig $vm).Checkpoint).Keys) -ccontains $opts.Variant)) { throw "設定の variants にありません: $($opts.Variant)" }
             $checkpoint = if ($opts.Staging) { (Get-StagingConfig $vm).Checkpoint } elseif ($opts.Variant) { $opts.Variant } else { $clean }
@@ -713,7 +730,7 @@ try {
             }
             $minutes = if ($operation -eq 'create') { 30 } elseif ($options.Minutes) { $options.Minutes } elseif ($operation -in 'stage','variant') { 60 } else { 240 }
             $wait = if ($options.ContainsKey('Wait')) { $options.Wait } else { 60 }; $boot = if ($options.Boot) { $options.Boot } else { 10 }
-            if ("$minutes" -notmatch '^[1-9]\d*$' -or "$boot" -notmatch '^[1-9]\d*$' -or "$wait" -notmatch '^\d+(\.\d+)?$') { Exit-Usage }
+            Assert-Times $minutes $boot $wait
             $config = Read-VmChecksConfig
             if (-not $config.hyperv -or -not $config.hyperv.vms -or -not $config.hyperv.vms[$name]) { throw "VM の設定がありません: $name" }
             $vm = $config.hyperv.vms[$name]; $exists = Test-VmExists $name
@@ -726,18 +743,18 @@ try {
             if ($operation -in 'setup','stage','variant') {
                 if (-not $vm.account -or -not (Test-Path -LiteralPath $vm.account -PathType Leaf)) { throw 'アカウントのファイルがありません' }
                 $account = Read-VmAccount $vm.account; $user = $account.User; $password = $account.Password; $credential = $account.Credential
-                $checkpoint = if ($vm.checkpoint) { $vm.checkpoint } else { 'clean' }
+                $checkpoint = Get-CleanCheckpointName $vm
                 # setup も、作り直したきれいな状態に合わない撮影用のチェックポイントを消すので、名前を確かめる
                 $staging = Get-StagingConfig $vm
                 if ($staging.Checkpoint -eq $checkpoint) { throw 'staging.checkpoint をきれいな状態のチェックポイントと同じ名前にはできません' }
                 $variants = Get-VariantConfig $vm $checkpoint $staging.Checkpoint
                 if ($operation -eq 'variant') {
                     if (@($variants.Keys) -cnotcontains $variant) { throw "設定の variants にありません: $variant" }
-                    if (-not (Test-VmCheckpoint $name $checkpoint)) { throw "チェックポイントがありません: $checkpoint（先に vm.ps1 setup $name を実行してください）" }
+                    Assert-CleanCheckpoint $name $checkpoint
                 }
                 if ($operation -eq 'stage') {
                     if ($staging.Scale -notin 100, 125, 150, 175, 200, 225, 250, 300) { throw "staging.scale は Windows の倍率の段 (100〜300) にしてください: $($staging.Scale)" }
-                    if (-not (Test-VmCheckpoint $name $checkpoint)) { throw "チェックポイントがありません: $checkpoint（先に vm.ps1 setup $name を実行してください）" }
+                    Assert-CleanCheckpoint $name $checkpoint
                 }
             }
             Enter-VmLock $name $minutes $wait "$operation $name$(if ($variant) { " $variant" })`: 準備"

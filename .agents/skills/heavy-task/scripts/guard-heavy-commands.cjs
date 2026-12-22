@@ -15,7 +15,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { CONFIG_PATH, commandSegments, hasPrePushHookAt, heavySegments, loadConfig, segmentContext } = require('./commands.cjs');
+const { CONFIG_PATH, commandSegments, hasPrePushHookAt, heavySegments, isPlaceholder, loadConfig, segmentContext } = require('./commands.cjs');
 const queue = require('./heavy-queue.cjs');
 
 const QUEUED = new Set(['tab', 'queue']);
@@ -73,7 +73,7 @@ const expandHome = (dir) => path.resolve(dir.replace(/^~(?=[\\/]|$)/, os.homedir
 function movesQueue(command, cwd) {
   // パスを引用していると語が空になるので、元の文も見る。
   const quoted = /heavy-queue\.cjs["']\s+top\b/.test(command);
-  return commandSegments(command, { cwd }).some(({ words }) => words[1] !== undefined && words.some((word, i) => words[i + 1] === 'top' && (/(^|[\\/])heavy-queue\.cjs$/.test(word) || (quoted && /^(?:''|"")$/.test(word)))));
+  return commandSegments(command, { cwd }).some(({ words }) => words[1] !== undefined && words.some((word, i) => words[i + 1] === 'top' && (/(^|[\\/])heavy-queue\.cjs$/.test(word) || (quoted && isPlaceholder(word)))));
 }
 
 // 決めたこと（hook の出力）を返す。止めないなら null。

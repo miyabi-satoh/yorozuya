@@ -13,22 +13,14 @@
 //
 // Weekly% はアカウント全体で共有される値なので、どのマシン・どのセッションで取っても同じ。
 
-import { execFileSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
-import { activeHoursFrom, describe, project } from './projection.mjs';
+import { activeHoursFrom } from './projection.mjs';
 import { readStdinIfAsked } from './stdin.mjs';
+import { fail, HOUR_MS, report, runUsage } from './usage.mjs';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
 const WEEKLY_CYCLE_HOURS = 168; // 7日
 
 const args = process.argv.slice(2);
 const textFlagIndex = args.indexOf('--text');
-
-function fail(message) {
-  process.stderr.write(`${message}\n`);
-  process.exit(1);
-}
 
 if (textFlagIndex >= 0 && args[textFlagIndex + 1] === undefined) fail('--text には値が要る。');
 
@@ -44,7 +36,7 @@ function fromUsage(usage) {
   }
   return {
     pct: secondary.usedPercent,
-    remainingHours: (secondary.resetsAt * 1000 - Date.now()) / 3_600_000,
+    remainingHours: (secondary.resetsAt * 1000 - Date.now()) / HOUR_MS,
     primaryPct: usage.primary?.usedPercent ?? null,
   };
 }
@@ -69,14 +61,8 @@ function fromScreen(raw) {
 
 function fetchUsage() {
   try {
-    // 失敗の理由（トークン切れ・429 など）は claude-usage.mjs が stderr に出すので、そのまま流す。
-    const raw = execFileSync('node', [join(__dirname, 'claude-usage.mjs')], {
-      encoding: 'utf8',
-      // restart-sessions の lib/pace.mjs が外から付ける10秒より短くし、こちらが先に打ち切る。
-      timeout: 9000,
-      stdio: ['ignore', 'pipe', 'inherit'],
-    });
-    return JSON.parse(raw);
+    // restart-sessions の lib/pace.mjs が外から付ける10秒より短くし、こちらが先に打ち切る。
+    return runUsage('claude-usage.mjs', 9000);
   } catch {
     fail('Claude の使用量を取得できなかった。画面のテキストを渡せば、ステータスラインから読める。');
   }
@@ -95,17 +81,14 @@ const { pct, remainingHours, primaryPct } = !input
   : input.startsWith('{')
     ? fromUsage(JSON.parse(input))
     : fromScreen(input);
-const elapsedHours = WEEKLY_CYCLE_HOURS - remainingHours;
 // 画面から読んだときは残りが分単位なので、リセットの時刻も分単位の誤差を持つ。目安には足りる。
-const result = project({
+report({
+  label: 'Weekly',
+  args,
   pct,
-  resetsAtMs: Date.now() + remainingHours * 3_600_000,
+  remainingHours,
+  resetsAtMs: Date.now() + remainingHours * HOUR_MS,
   windowHours: WEEKLY_CYCLE_HOURS,
   activeHours,
+  primaryPct,
 });
-
-if (args.includes('--json')) {
-  console.log(JSON.stringify({ pct, elapsedHours, remainingHours, ...result, primaryPct }));
-} else {
-  console.log(describe('Weekly', pct, remainingHours, activeHours, result));
-}

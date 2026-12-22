@@ -8,16 +8,14 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-const [reportPath, repo] = process.argv.slice(2);
-if (!reportPath || !repo) {
-  console.error("usage: node check-locations.mjs <report.html> <repo root>");
-  process.exit(2);
-}
-
 const fail = (msg) => {
   console.error(msg);
   process.exit(2);
 };
+
+const [reportPath, repo] = process.argv.slice(2);
+if (!reportPath || !repo) fail("usage: node check-locations.mjs <report.html> <repo root>");
+
 let html;
 let files;
 try {
@@ -55,9 +53,11 @@ const countLines = (f) => {
   }
   return lineCount.get(f);
 };
+const isOutside = (p) => /^(?:\/|~|[A-Za-z]:[\\/])/.test(p);
+const stripDot = (p) => p.replace(/^\.\//, "");
 const resolve = (p) => {
-  if (/^(?:\/|~|[A-Za-z]:[\\/])/.test(p)) return [];
-  const clean = p.replace(/^\.\//, "");
+  if (isOutside(p)) return [];
+  const clean = stripDot(p);
   if (fileSet.has(clean)) return [clean];
   return files.filter((f) => f === clean || f.endsWith(`/${clean}`));
 };
@@ -82,8 +82,8 @@ for (const block of blocks) {
     const hits = resolve(path);
     if (hits.length !== 1) {
       // ディレクトリの部分がまるごとリポジトリにあるのに当たらなければ、書き間違い。依存のソースは絶対パスか ~/ から書かせる（ひな形）ので、ここには来ない。
-      const dir = path.replace(/^\.\//, '').split('/').slice(0, -1).join('/');
-      if (hits.length === 0 && !/^(?:\/|~|[A-Za-z]:[\\/])/.test(path) && dir && files.some(f => f.startsWith(`${dir}/`))) {
+      const dir = stripDot(path).split("/").slice(0, -1).join("/");
+      if (hits.length === 0 && !isOutside(path) && dir && files.some((f) => f.startsWith(`${dir}/`))) {
         console.log(`NG  ${shown} → パスが見つからない`);
         bad++;
         prev = path;

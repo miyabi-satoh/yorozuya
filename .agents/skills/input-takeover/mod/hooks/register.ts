@@ -8,6 +8,11 @@ const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'fish'])
 const KEYWORDS = new Set(['then', 'do', 'else', 'elif', 'if', 'while', 'until', '!', '{'])
 const WRAPPERS = new Set(['sudo', 'xargs', 'env', 'timeout', 'nohup', 'exec', 'time', 'command', 'doas', 'nice'])
 
+// 頭の環境変数の割り当て（NAME=値）。
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
+// command -v・-V は、名前を調べるだけで流さない。
+const LOOKUP_ONLY = /^-[a-zA-Z]*[vV]/
+
 // 引用された引数は1語に保ち、コマンド置換は別のコマンドとして読む。
 function simpleCommands(source: string): SimpleCommand[] {
   const commands: SimpleCommand[] = []
@@ -71,12 +76,12 @@ function commandWords(words: string[]) {
   }
   let i = 0
   while (i < words.length) {
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i])) { i++; continue }
+    if (ASSIGNMENT.test(words[i])) { i++; continue }
     const name = basename(words[i])
     if (KEYWORDS.has(name)) { i++; continue }
     if (name === 'env') {
       i++
-      while (i < words.length && (words[i].startsWith('-') || /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i]))) {
+      while (i < words.length && (words[i].startsWith('-') || ASSIGNMENT.test(words[i]))) {
         if (['-u', '--unset', '-C', '--chdir'].includes(words[i])) i++
         i++
       }
@@ -90,7 +95,7 @@ function commandWords(words: string[]) {
     if (Object.hasOwn(valueOptions, name)) {
       i++
       while (words[i]?.startsWith('-')) {
-        if (name === 'command' && /^-[a-zA-Z]*[vV]/.test(words[i])) return []
+        if (name === 'command' && LOOKUP_ONLY.test(words[i])) return []
         if (valueOptions[name].includes(words[i])) i++
         i++
       }
@@ -100,6 +105,9 @@ function commandWords(words: string[]) {
   }
   return words.slice(i)
 }
+
+// 並んだコマンドの、最後のものの道具の名前。無ければ ''。
+const lastTool = (commands: SimpleCommand[]) => basename(commandWords(commands[commands.length - 1]?.words ?? [])[0] ?? '')
 
 // mod の実行環境は Node の Buffer を持たないので、PowerShell の UTF-16LE をここで読む。
 function decodePowerShell(text: string) {
@@ -149,8 +157,7 @@ export const takesInputInBash = (command: string): boolean => {
       .map(match => ({ match, start: heredocStart(line, match.index ?? 0) }))
       .filter(item => item.start !== null)
     for (const { match, start } of heredocs) {
-      const cmds = simpleCommands(line.slice(start ?? 0, match.index))
-      const receiver = basename(commandWords(cmds[cmds.length - 1]?.words ?? [])[0] ?? '')
+      const receiver = lastTool(simpleCommands(line.slice(start ?? 0, match.index)))
       // 同じパイプの後続も本文を受け取る。;・&&・|| の後は別のコマンド。
       const suffix = line.slice((match.index ?? 0) + match[0].length)
       let pipelineEnd = suffix.length, pipe = -1, quote = ''
@@ -171,8 +178,7 @@ export const takesInputInBash = (command: string): boolean => {
       // 区切りを引用しない heredoc（<<EOF）は、本文のコマンド置換をシェルが実行する。引用した区切り（<<'EOF'）の本文は文字のまま。
       if (!match[2]) for (const sub of body.join('\n').match(/\$\([^)]*\)|`[^`]*`/g) ?? []) kept.push(`: ${sub}`)
       // コマンド置換の中の heredoc は、置換の結果を受けるコマンド（bash -c "$(cat <<'EOF' …)"・eval・ssh）が本文を実行することがある。
-      const outerCmds = start ? simpleCommands(line.slice(0, Math.max(0, start - 2))) : []
-      const outer = basename(commandWords(outerCmds[outerCmds.length - 1]?.words ?? [])[0] ?? '')
+      const outer = lastTool(start ? simpleCommands(line.slice(0, Math.max(0, start - 2))) : [])
       const receivers = [receiver, ...downstream]
       if ([...receivers, outer].some(name => INPUT_TOOLS.has(name))) return true
       if ([...receivers, outer].some(name => SHELLS.has(name) || name === 'ssh' || name === 'eval') && takesInputInBash(body.join('\n'))) return true
@@ -210,9 +216,9 @@ export const takesInputInBash = (command: string): boolean => {
     // ラッパー（sudo・xargs など）の値を取る選択肢は覚えきれず、読み違えると後ろのコマンドを見落とす。
     // そこで、ラッパーの後ろの、- で始まらない語のそれぞれから始まるコマンドも同じ規則で見る（止める側に倒す）。
     // sudo grep osascript f のように、ラッパーの下のコマンドの引数に道具の名前があるだけの形も止まるが、まれで、鍵を求めるだけで済む。
-    const first = item.words.findIndex(word => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word) && !KEYWORDS.has(word))
+    const first = item.words.findIndex(word => !ASSIGNMENT.test(word) && !KEYWORDS.has(word))
     const wrapper = first < 0 ? '' : basename(item.words[first])
-    if (!WRAPPERS.has(wrapper) || (wrapper === 'command' && /^-[a-zA-Z]*[vV]/.test(item.words[first + 1] ?? ''))) continue
+    if (!WRAPPERS.has(wrapper) || (wrapper === 'command' && LOOKUP_ONLY.test(item.words[first + 1] ?? ''))) continue
     for (let j = first + 1; j < item.words.length; j++) {
       if (!item.words[j].startsWith('-') && check(item.words[j], item.words.slice(j + 1), item.nested)) return true
     }
@@ -340,6 +346,9 @@ async function homeDir($: EngineInterface) {
   return home.replace(/\\/g, '/').replace(/\/+$/, '')
 }
 
+// 効いている鍵のファイル（土台が置く）。
+const lockPath = async ($: EngineInterface) => `${await homeDir($)}/.claude/locks/input.json`
+
 // 鍵の隣に置く、この mod だけが使う記録（了承・終わったセッションの鍵）と、土台が書く知らせの札（claims）。
 // 了承・終わりの記録は、読んでから書くまでにほかのセッションに消されても、問い直すか、終わりの hook の書き直しで済む。
 async function recordPath($: EngineInterface, name: 'approved' | 'ended' | 'claims') {
@@ -382,9 +391,10 @@ async function recordApproval($: EngineInterface, session: string, approvedAt: n
 // 書く文は、skill に頼らず mod が出す（外す経路のどれでも漏れないように）。
 const NOTICE_TITLE = 'キーボードとマウス'
 const RETURNED = 'キーボードとマウスを返しました。もう使って大丈夫です。'
+const minutesLeft = (lock: InputLock, now: number) => Math.ceil((lock.until - now) / 60000)
 // 返した後に、ほかのセッションがもう鍵を置いていれば、使ってよいとは言わず、その操作の途中だと伝える。
 const inUseBy = (lock: InputLock, now: number) =>
-  `キーボードとマウスは、いま ${lock.root} の「${lock.what}」が使っています（あと${Math.ceil((lock.until - now) / 60000)}分の見込み）。`
+  `キーボードとマウスは、いま ${lock.root} の「${lock.what}」が使っています（あと${minutesLeft(lock, now)}分の見込み）。`
 async function afterReturn($: EngineInterface, session: string) {
   const held = await effectiveLock($)
   return held === undefined || held.session === session ? RETURNED : inUseBy(held, await $.clock.now())
@@ -393,6 +403,9 @@ const returnedNotice = (what: string, after: string) => `「${what}」が終わ�
 const sessionEndedNotice = (what: string, root: string, after: string) => `${root} のセッションが終わったので、「${what}」の鍵を外しました。${after}`
 const expiredNotice = (what: string, root: string) =>
   `${root} の「${what}」の鍵が、外されないまま見込みの時間を過ぎて切れました。キーボードとマウスは使えますが、操作が続いていることもあるので、画面が止まっているのを見てから使ってください。`
+
+// 続けてよい失敗は、デバッグのログにだけ残す。
+const debug = ($: EngineInterface, text: string) => $.ui.log(`input-takeover: ${text}`, { to: 'debug' })
 
 async function announce($: EngineInterface, text: string) {
   $.ui.log(text)
@@ -423,7 +436,7 @@ async function recordEnded($: EngineInterface, lock: InputLock) {
     await $.fs.write(path, JSON.stringify({ ...keepFresh(await readRecord<Ended>($, path), now), [lock.session]: { root: lock.root, what: lock.what, until: lock.until, at: now } }))
     if ((await readRecord<Ended>($, path))[lock.session]?.until === lock.until) return
   }
-  $.ui.log(`input-takeover: 終わった鍵の記録を書けなかった（${lock.what}）`, { to: 'debug' })
+  debug($, `終わった鍵の記録を書けなかった（${lock.what}）`)
 }
 
 // 同じ知らせを出すのは1つのセッションだけにする。札は土台が取り合いの順番の中で取るので、同時に取りに来ても1つだけが取れる。
@@ -458,10 +471,10 @@ async function noticeExpired($: EngineInterface, lock: InputLock, options: { has
   if (await claimNotice($, expiredKey(lock), session)) await announce($, expiredNotice(lock.what, lock.root))
 }
 
-// 持ち主のセッションが外さずに落ちた鍵を知らせる。終わりの hook が走らなかったときにだけ見つかる。
-async function noticeDead($: EngineInterface, lock: InputLock) {
+// 持ち主のセッション（owner）が終わった鍵を知らせる。
+async function noticeEnded($: EngineInterface, lock: { what: string; root: string; until: number }, owner: string) {
   const session = await $.session.id()
-  if (await claimNotice($, endedKey(lock, lock.session), session)) await announce($, sessionEndedNotice(lock.what, lock.root, await afterReturn($, session)))
+  if (await claimNotice($, endedKey(lock, owner), session)) await announce($, sessionEndedNotice(lock.what, lock.root, await afterReturn($, session)))
 }
 
 // 置かれたままの鍵（切れたもの・持ち主が落ちたもの）の終わりを知らせ、終わりを知らせ終えたものは片付ける。
@@ -473,8 +486,9 @@ async function noticeLast($: EngineInterface, status: Status, options: { hasWait
   if (status.alive === false) {
     // 時間切れを知らせる前に落ちていたら、終わったことだけを知らせる（同じ出来事を2つ続けて知らせないため）。
     if (status.state === 'expired') await claimNotice($, expiredKey(last), await $.session.id())
+    // 落ちたのがここで見つかるのは、終わりの hook が走らなかったときだけ。
     // 切れてから NOTICE_WINDOW_MS を過ぎて落ちたものは、古い話なので知らせずに片付ける。
-    if (status.state === 'dead' || late < NOTICE_WINDOW_MS) await noticeDead($, last)
+    if (status.state === 'dead' || late < NOTICE_WINDOW_MS) await noticeEnded($, last, last.session)
   } else if (status.state === 'expired') {
     await noticeExpired($, last, options)
   }
@@ -484,13 +498,12 @@ async function noticeLast($: EngineInterface, status: Status, options: { hasWait
 
 async function watch($: EngineInterface) {
   const now = await $.clock.now()
-  const session = await $.session.id()
   for (const [ended, lock] of Object.entries(await readRecord<Ended>($, await recordPath($, 'ended')))) {
     if (typeof lock?.at !== 'number' || now - lock.at >= NOTICE_WINDOW_MS) continue
-    if (await claimNotice($, endedKey(lock, ended), session)) await announce($, sessionEndedNotice(lock.what, lock.root, await afterReturn($, session)))
+    await noticeEnded($, lock, ended)
   }
   // 鍵のファイルが無いときは、土台を呼ばない（見張りは15秒ごとに、同じマシンのセッションの数だけ走るため）。
-  if (await $.fs.exists(`${await homeDir($)}/.claude/locks/input.json`)) await noticeLast($, await lockStatus($))
+  if (await $.fs.exists(await lockPath($))) await noticeLast($, await lockStatus($))
 }
 
 // 同じフォルダのセッションの鍵は、立ち上がり直す前の自分のものとみなし、start と end で引き継がせる。
@@ -501,8 +514,7 @@ const START_FIRST = `キーボード・マウス・フォーカスを奪う操�
 
 // ほかのセッションの鍵の持ち主と残りの分。
 async function describeLock($: EngineInterface, lock: InputLock) {
-  const minutes = Math.ceil((lock.until - (await $.clock.now())) / 60000)
-  return `${lock.root} の「${lock.what}」、あと${minutes}分の見込み`
+  return `${lock.root} の「${lock.what}」、あと${minutesLeft(lock, await $.clock.now())}分の見込み`
 }
 
 async function heldByMessage($: EngineInterface, lock: InputLock) {
@@ -552,7 +564,7 @@ async function start($: EngineInterface, input: { what?: unknown; minutes?: unkn
     try {
       answer = await $.ui.ask(text, { options: [APPROVE, 'やめる'], header: HEADER })
     } catch (error) {
-      $.ui.log(`input-takeover: 了承のダイアログが答えのないまま終わった: ${String(error)}`, { to: 'debug' })
+      debug($, `了承のダイアログが答えのないまま終わった: ${String(error)}`)
       return { deny: notAnswered(String(error)) }
     }
     if (answer !== APPROVE) return { deny: declined(answer) }
@@ -562,7 +574,7 @@ async function start($: EngineInterface, input: { what?: unknown; minutes?: unkn
   const grace = asks ? GRACE_MS : 0
   if (!Number.isFinite(grace + minutes * 60000 + (await $.clock.now()))) return { deny: 'minutes が大きすぎます。' }
   // 上書きすると、見張りがまだ知らせていない前の鍵の終わりが消えるので、先に知らせる。知らせは鍵を置くのを妨げない。
-  await noticeLast($, await lockStatus($), { hasWaited: true }).catch(error => $.ui.log(`input-takeover: 前の鍵の終わりを知らせられなかった: ${String(error)}`, { to: 'debug' }))
+  await noticeLast($, await lockStatus($), { hasWaited: true }).catch(error => debug($, `前の鍵の終わりを知らせられなかった: ${String(error)}`))
   // 答えを待つ間にほかのセッションが鍵を置いていれば、置けずにその鍵が返る。
   const placed = (await locks($, ['acquire', 'input', '--what', what, '--ms', String(grace + minutes * 60000), '--same-root'])) as { ok: boolean; heldBy?: InputLock }
   if (!placed.ok) return { deny: placed.heldBy === undefined ? '鍵を置けなかった。start を呼び直し、続くならユーザーに知らせる。' : await heldByMessage($, placed.heldBy) }
@@ -640,7 +652,7 @@ export const register: Register = on => {
     // 人のいないセッション（-p・SDK）は見張らない。知らせを引き受けると、誰にも見えないまま済んだことになるため。
     if (e.isInteractive) {
       $.clock.every(WATCH_MS, () => {
-        watch($).catch(error => $.ui.log(`input-takeover: 入力の鍵の見張りが失敗した: ${String(error)}`, { to: 'debug' }))
+        watch($).catch(error => debug($, `入力の鍵の見張りが失敗した: ${String(error)}`))
       })
     }
     await $.tool.register({
@@ -690,14 +702,14 @@ export const register: Register = on => {
       // end で返したと知らせた鍵も記録しない。
       const worthRecording = async (lock: InputLock) =>
         (await $.clock.now()) - lock.until < NOTICE_WINDOW_MS && !(await hasNoticed($, returnedKey(lock)))
-      const held = (await readRecord<unknown>($, `${await homeDir($)}/.claude/locks/input.json`)) as Partial<InputLock>
+      const held = (await readRecord<unknown>($, await lockPath($))) as Partial<InputLock>
       const mine = held.session === e.sessionId && typeof held.until === 'number' ? (held as InputLock) : null
       if (mine !== null && (await worthRecording(mine))) await recordEnded($, mine)
       const { released } = (await locks($, ['release', 'input'], e.sessionId)) as { released: InputLock | null }
       // 土台は、同じフォルダーの落ちたセッションの鍵も外す。それは読んだ鍵と違うので、外した後に記録する。
       if (released !== null && released.session !== mine?.session && (await worthRecording(released))) await recordEnded($, released)
     } catch (error) {
-      $.ui.log(`input-takeover: 終わるときに入力の鍵を外せなかった: ${String(error)}`, { to: 'debug' })
+      debug($, `終わるときに入力の鍵を外せなかった: ${String(error)}`)
     }
     return next(e)
   })

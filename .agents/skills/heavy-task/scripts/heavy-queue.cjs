@@ -132,6 +132,8 @@ function read(options = {}) {
   return (Array.isArray(jobs) ? jobs : []).filter((job) => isJob(job) && locks.pidAlive(job.process)).sort(byOrder);
 }
 
+const isRunning = (job) => job.state === 'running';
+
 // 先頭へ移したもの（rank が大きいほど先）、並んだ順。
 const byOrder = (a, b) => (b.rank ?? 0) - (a.rank ?? 0) || a.seq - b.seq;
 
@@ -145,15 +147,21 @@ function change(options, fn) {
   });
 }
 
+// match に当てはまる最初の処理を列から外して返す。無ければ null。
+function take(jobs, match) {
+  const at = jobs.findIndex(match);
+  return at < 0 ? null : jobs.splice(at, 1)[0];
+}
+
 // 短い処理として数えるか。短いはずの処理が長引いたら、大きい処理として数え直す。VM は短くてもメモリを大きく取るので、大きい処理に数える。
-const isSmall = (job, now) => job.size === 'small' && !job.vm && !(job.state === 'running' && now - job.started > SMALL_MS);
+const isSmall = (job, now) => job.size === 'small' && !job.vm && !(isRunning(job) && now - job.started > SMALL_MS);
 
 // 待っている処理のうち、枠が空いていて始めてよいものを決める。返すのは id から { ok, why } への Map。
 // 前の処理が、枠はあるのに測った値で待っていても、その枠は後ろの処理に渡さない（追い越され続けて始まらなくなるため）。
 // VM の数だけで待っている処理は、枠を使わないので、後ろの処理が先に始まってよい。
 function turns(jobs, config, now) {
-  const running = jobs.filter((job) => job.state === 'running');
-  const waiting = jobs.filter((job) => job.state !== 'running');
+  const running = jobs.filter(isRunning);
+  const waiting = jobs.filter((job) => !isRunning(job));
   let small = running.filter((job) => isSmall(job, now)).length;
   let big = running.length - small;
   let vms = running.filter((job) => job.vm).length;
@@ -202,7 +210,7 @@ function start(id, options = {}, hold = () => null) {
   const now = nowOf(options);
   return change(options, (jobs) => {
     const job = jobs.find((other) => other.id === id);
-    if (!job || job.state === 'running') return job ?? null;
+    if (!job || isRunning(job)) return job ?? null;
     if (!turns(jobs, configOf(options), now).get(id).ok || hold(job, jobs)) return null;
     job.state = 'running';
     job.started = now;
@@ -216,10 +224,7 @@ function start(id, options = {}, hold = () => null) {
 // 列から外す。started と code を渡すと（終わった処理）、うまく終わったときの長さを覚える。
 function leave(id, { code, options = {} } = {}) {
   const now = nowOf(options);
-  const job = change(options, (jobs) => {
-    const at = jobs.findIndex((other) => other.id === id);
-    return at < 0 ? null : jobs.splice(at, 1)[0];
-  });
+  const job = change(options, (jobs) => take(jobs, (other) => other.id === id));
   if (job?.started !== undefined && code === 0) remember(job, now - job.started, options);
   // VM を使うことは、失敗した回からも覚える。次から、始める前に VM の数とメモリを見られるように。
   else if (job?.started !== undefined && job.vm) remember(job, null, options);
@@ -228,10 +233,7 @@ function leave(id, { code, options = {} } = {}) {
 
 // 受け持ちのプロセスがその pid の処理を外す（vm-checks の流し手。長さは、うまく終わったか分からないので覚えない）。
 function leaveOf(pid, options = {}) {
-  return change(options, (jobs) => {
-    const at = jobs.findIndex((other) => other.process === pid);
-    return at < 0 ? null : jobs.splice(at, 1)[0];
-  });
+  return change(options, (jobs) => take(jobs, (other) => other.process === pid));
 }
 
 // 動いてからの秒数。読めなければ null。
@@ -254,10 +256,7 @@ function prune(jobs, options = {}) {
     const age = processAgeSeconds(job.process);
     return age !== null && now - age * 1000 > job.since + 5000;
   });
-  if (gone.length > 0) change(options, (current) => gone.forEach(({ id }) => {
-    const at = current.findIndex((job) => job.id === id);
-    if (at >= 0) current.splice(at, 1);
-  }));
+  if (gone.length > 0) change(options, (current) => gone.forEach(({ id }) => take(current, (job) => job.id === id)));
   return gone.length;
 }
 
@@ -271,7 +270,7 @@ function update(id, fields, options = {}) {
 
 function top(id, options = {}) {
   return change(options, (jobs) => {
-    const job = jobs.find((other) => other.id === id && other.state !== 'running');
+    const job = jobs.find((other) => other.id === id && !isRunning(other));
     if (!job) return null;
     job.rank = Math.max(0, ...jobs.map((other) => other.rank ?? 0)) + 1;
     return job;
@@ -281,7 +280,7 @@ function top(id, options = {}) {
 // この環境が、列に並んで始まった処理の中なら、その処理。
 function currentTicket(options = {}) {
   const id = process.env[TICKET];
-  return id ? (read(options).find((job) => job.id === id && job.state === 'running') ?? null) : null;
+  return id ? (read(options).find((job) => job.id === id && isRunning(job)) ?? null) : null;
 }
 
 // --- ふだんの長さ ---
@@ -391,10 +390,10 @@ function holdReason(job, jobs, measured, config, now, waited) {
   if (measured.critical) return 'メモリが尽きかけている';
   if (isSmall(job, now)) return null;
   if (measured.diskGB !== null && measured.diskGB < config.diskFloorGB) return `ディスクの空きが ${measured.diskGB.toFixed(1)}GB で、${config.diskFloorGB}GB を切っている`;
-  const settling = jobs.filter((other) => other.state === 'running' && !isSmall(other, now) && now - other.started < SETTLING_JOB_MS);
+  const settling = jobs.filter((other) => isRunning(other) && !isSmall(other, now) && now - other.started < SETTLING_JOB_MS);
   const promisedMB = settling.reduce((sum, other) => sum + (other.vm ? VM_MB : JOB_MB), 0);
   const floorMB = job.vm ? config.vmMemoryFloorMB : config.memoryFloorMB;
-  const memoryWaitMs = jobs.some((other) => other.state === 'running') ? MEMORY_WAIT_MS : LONE_MEMORY_WAIT_MS;
+  const memoryWaitMs = jobs.some(isRunning) ? MEMORY_WAIT_MS : LONE_MEMORY_WAIT_MS;
   if (measured.availableMB !== null && measured.availableMB - promisedMB < floorMB && waited < memoryWaitMs) {
     const promised = promisedMB > 0 ? `（始めたばかりの処理が使う見込みの ${gib(promisedMB)} を引く前）` : '';
     return `メモリの空きが ${gib(measured.availableMB)}${promised} で、${gib(floorMB)} に足りない`;
@@ -508,12 +507,12 @@ async function takeTurn(input, { say = () => {}, signal, deadline = Infinity, op
       const turn = turns(jobs, config, now).get(job.id);
       if (!turn.ok) {
         [openSince, clearSince, held] = [null, null, false];
-        if (now - reapedAt >= REAP_MS && jobs.some((other) => other.vm && other.state === 'running')) {
+        if (now - reapedAt >= REAP_MS && jobs.some((other) => other.vm && isRunning(other))) {
           reapedAt = now;
           reapVms(options);
         }
-        const ahead = jobs.filter((other) => other.state !== 'running' && byOrder(other, mine) < 0).length;
-        show(`${turn.why}（実行中 ${jobs.filter((other) => other.state === 'running').length}・自分の前に ${ahead}。列の id: ${job.id}）`);
+        const ahead = jobs.filter((other) => !isRunning(other) && byOrder(other, mine) < 0).length;
+        show(`${turn.why}（実行中 ${jobs.filter(isRunning).length}・自分の前に ${ahead}。列の id: ${job.id}）`);
       } else {
         openSince ??= now;
         const measured = await measure(input.root);
@@ -603,8 +602,8 @@ function jobText(job) {
 }
 
 function statusText(jobs, config, measured, now) {
-  const running = jobs.filter((job) => job.state === 'running');
-  const waiting = jobs.filter((job) => job.state !== 'running');
+  const running = jobs.filter(isRunning);
+  const waiting = jobs.filter((job) => !isRunning(job));
   const order = turns(jobs, config, now);
   const memoryText = measured.availableMB === null ? '測れない' : `${gib(measured.availableMB)} / ${gib(measured.totalMB)}`;
   const lines = [
@@ -762,4 +761,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { MINUTE, OWN_GROUP, RESIDENT_HOLD_MS, SMALL_MS, STATUS_CONTROL_C_EXIT, TICKET, configOf, currentTicket, describe, drainGroup, holdReason, isResident, join, leave, leaveOf, prune, read, remember, signalTree, start, statusText, takeTurn, top, turns, update, usual, watchOverrun, wouldWait, yieldToUser };
+module.exports = { INTERRUPT_GRACE_MS, MINUTE, OWN_GROUP, RESIDENT_HOLD_MS, SMALL_MS, STATUS_CONTROL_C_EXIT, TICKET, configOf, currentTicket, describe, drainGroup, holdReason, isResident, join, leave, leaveOf, prune, read, readJson, remember, signalTree, start, statusText, takeTurn, top, turns, update, usual, watchOverrun, wouldWait, yieldToUser };

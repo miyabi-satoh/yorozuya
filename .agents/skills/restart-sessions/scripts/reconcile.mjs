@@ -15,10 +15,10 @@ import { homedir } from 'node:os';
 import { reporter, takeFlag } from './lib/cli.mjs';
 import { loadHubCwd } from './lib/config.mjs';
 import { isHubCwd } from './lib/exit.mjs';
-import { liveClaudeTerminals, machineMap, selfWho } from './lib/fleet.mjs';
+import { liveClaudeTerminals, machineMap, refOf, sameTerminal, selfWho } from './lib/fleet.mjs';
 import { hcError } from './lib/hc.mjs';
-import { judge, judgeChildren, noticeLine, noticeOn } from './lib/reconcile.mjs';
-import { callRegistry } from './lib/registry-client.mjs';
+import { judge, judgeChildren, noticeLine, noticeOn, withTitle } from './lib/reconcile.mjs';
+import { callRegistryLogged } from './lib/registry-client.mjs';
 import { isOpenRow } from './lib/registry.mjs';
 
 const { log, skip } = reporter('reconcile');
@@ -30,8 +30,7 @@ let childrenMode;
 if (rest.length) skip('usage: reconcile.mjs [--peek] [--json] | reconcile.mjs --children [--json]');
 
 const call = (op, args) => {
-  const outcome = callRegistry(op, args);
-  for (const note of outcome.notes ?? []) log(note);
+  const outcome = callRegistryLogged(log, op, args);
   if (outcome.disabled) skip('config.local.json に registry が無いので、一覧を使わない');
   if (outcome.error) skip(outcome.error);
   if (outcome.queued) skip(`一覧のマシンに届かない（${outcome.reason}）`);
@@ -46,15 +45,12 @@ const me = selfWho(map);
 
 const when = (iso) => (iso ? new Date(iso).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', hour12: false }) : '');
 const where = (row) => `${row.machine}/${row.terminal}`;
-const label = (row, state) => {
-  const name = state?.terminal?.title || row.name || '名前なし';
-  return `${name}${row.title ? `「${row.title}」` : ''}`;
-};
-const parentLabel = (parent) => (parent ? `${parent.name || parent.terminal}${parent.title ? `「${parent.title}」` : ''}` : 'ユーザー');
+const label = (row, state) => withTitle(state?.terminal?.title || row.name || '名前なし', row);
+const parentLabel = (parent) => (parent ? withTitle(parent.name || parent.terminal, parent) : 'ユーザー');
 
 if (childrenMode) {
   if (!me) skip('自分の端末で claude が動いていない（HC_TERMINAL_ID の端末を引けない）');
-  const { self, children } = call('children', { sid: me.sid, machine: me.machine, terminal: me.terminal });
+  const { self, children } = call('children', refOf(me));
   if (!self) {
     process.stdout.write(json ? '[]\n' : '子はいない（自分が一覧に無い）\n');
     process.exit(0);
@@ -89,7 +85,7 @@ if (!peek) {
 
 const { rows, notices = [] } = call('snapshot', {});
 // hub の行（呼び出し元）。hub が親の子の結果は SendMessage で hub に届いているので、伝え直さない。
-const mine = me ? rows.find((row) => row.machine === me.machine && row.terminal === me.terminal && isOpenRow(row)) : null;
+const mine = me ? rows.find((row) => sameTerminal(row, me) && isOpenRow(row)) : null;
 const { report, apply } = judge({ rows, liveTerminals: fleet.terminals, unsure: fleet.unsure, connected: map.connected, hubId: mine?.id ?? null });
 call('apply', peek ? { ...apply, seen: [] } : apply);
 // 知らせは出してから既読にする。出す前に落ちると、片付けのきっかけ（disk-low）を失うため。既読にできずに次も出るほうが害が小さい。

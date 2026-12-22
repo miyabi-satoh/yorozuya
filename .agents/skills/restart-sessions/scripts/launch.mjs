@@ -28,11 +28,11 @@ import { basename } from 'node:path';
 
 import { reporter } from './lib/cli.mjs';
 import { appendChildGuide } from './lib/prompts.mjs';
-import { liveClaudeTerminals, machineMap, selfWho, splitAddress } from './lib/fleet.mjs';
+import { listedAsClaude, liveClaudeTerminals, machineMap, refOf, sameTerminal, selfWho, splitAddress } from './lib/fleet.mjs';
 import { loadConfig } from './lib/config.mjs';
 import { CLAUDE_NAME, cwdForMachine, execStdout, folderExists, hc, hcError, hcErrorKind, machineHome, NAME_PATTERN, sessionOf, shellArgv, sleep, slugName, terminalInfo, waitForStart } from './lib/hc.mjs';
 import { badMemoryMinReason, candidatesFor, choose, gitBlocker, loadPlacement, parseProbe, PROBE_SCRIPT } from './lib/placement.mjs';
-import { callRegistry } from './lib/registry-client.mjs';
+import { callRegistry, callRegistryLogged } from './lib/registry-client.mjs';
 import { repoKey } from './lib/registry.mjs';
 
 const { log, skip, fail } = reporter('launch');
@@ -88,7 +88,7 @@ if (picked) {
     if (exists === null) log(`${opts.on} に ${opts.cwd} があるかを確かめられない（${hcError()}）。そのまま起動する`);
   }
 } else {
-  if (!fs.statSync(opts.cwd, { throwIfNoEntry: false })?.isDirectory()) skip(`${opts.cwd} というフォルダーが無い。このマシンにある作業フォルダーを --cwd に渡す。何も変えていない`);
+  if (!isFolder(opts.cwd)) skip(`${opts.cwd} というフォルダーが無い。このマシンにある作業フォルダーを --cwd に渡す。何も変えていない`);
   targetHomeDir = os.homedir();
 }
 program = appendChildGuide(program, targetHomeDir);
@@ -113,11 +113,11 @@ if (name && taken.includes(name)) skip(`端末の名前 ${name} はそのマシ�
 const me = selfWho(map);
 const repo = repoKey(opts.cwd);
 const live = fleet.terminals;
-const running = live.filter((t) => repoKey(t.cwd) === repo && !(me && t.machine === me.machine && t.terminal === me.terminal));
+const running = live.filter((t) => repoKey(t.cwd) === repo && !(me && sameTerminal(t, me)));
 if (running.length && !opts.alongside) {
   const listed = callRegistry('list', { open: true });
   const rows = listed.result?.rows ?? [];
-  const rowOf = (t) => rows.find((row) => row.machine === t.machine && row.terminal === t.terminal);
+  const rowOf = (t) => rows.find((row) => sameTerminal(row, t));
   const parentName = (row) => (row?.parent == null ? 'ユーザー' : (rows.find((r) => r.id === row.parent)?.name ?? `行 ${row.parent}`));
   const items = running.map((t) => {
     const row = rowOf(t);
@@ -155,9 +155,8 @@ for (let i = 0; i < 10 && !sid; i += 1) {
 if (!sid) log(`${created} のセッションIDを引けない。後の突き合わせ（reconcile.mjs）で埋まる`);
 
 const where = splitAddress(created, map);
-const parent = me && !opts.parentUser ? { sid: me.sid, machine: me.machine, terminal: me.terminal, name: me.name, cwd: me.cwd } : null;
-const recorded = callRegistry('register', { sid, ...where, name, cwd: opts.cwd, title: opts.title, parent });
-for (const note of recorded.notes ?? []) log(note);
+const parent = me && !opts.parentUser ? { ...refOf(me), name: me.name, cwd: me.cwd } : null;
+const recorded = callRegistryLogged(log, 'register', { sid, ...where, name, cwd: opts.cwd, title: opts.title, parent });
 if (recorded.disabled) log('config.local.json に registry が無いので、一覧に記録していない');
 else if (recorded.error) log(`一覧に記録できなかった（${recorded.error}）。起動はしている`);
 else if (recorded.queued) log(`一覧のマシンに届かないので、記録を手元に溜めた（${recorded.reason}）`);
@@ -169,6 +168,11 @@ for (let i = 0; i < 5 && !/^[^/\s]+-[0-9a-z]+\/[^/\s]+$/.test(title); i += 1) {
   title = terminalInfo(created)?.title ?? title;
 }
 process.stdout.write(`OK\t${created}\t${name}\t${title}\tsid:${sid}\tparent:${parent ? me.title || me.terminal : 'ユーザー'}\n`);
+
+// このマシンにそのフォルダーがあるか。
+function isFolder(dir) {
+  return Boolean(fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory());
+}
 
 // --cwd を、ホームを引いたマシン（machineHome の結果）の形に読み替える。
 function cwdOn(target) {
@@ -189,8 +193,8 @@ function pickMachine(map) {
   const me = selfWho(map);
   const sessionsOn = (host) =>
     listed.filter((t) => {
-      const where = t?.state === 'live' && t.agent === 'claude-code' ? splitAddress(t.address, map) : null;
-      return where?.machine === host && !(me && host === me.machine && where.terminal === me.terminal);
+      const where = listedAsClaude(t) ? splitAddress(t.address, map) : null;
+      return where?.machine === host && !(me && sameTerminal(where, me));
     }).length;
   const candidates = found.hosts.map((host) => {
     const bad = found.badMemoryMin.get(host);
@@ -203,7 +207,7 @@ function pickMachine(map) {
     let cwd = opts.cwd;
     let home = os.homedir();
     if (local) {
-      if (!fs.statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) return { host, skip: `${cwd} が無い` };
+      if (!isFolder(cwd)) return { host, skip: `${cwd} が無い` };
     } else {
       const target = machineHome(name);
       if (!target) return { host, skip: `応答がない（スリープか電源が切れているかもしれない。${hcError()}）` };

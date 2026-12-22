@@ -27,6 +27,7 @@ import {
   liveNames,
   machineOf,
   markRestarting,
+  noSessionMessage,
   prompt,
   readScreen,
   selfId,
@@ -54,7 +55,6 @@ if (!target || !name || !handoff) {
 
 // 止まるときは、先にタイルの保持を戻す（clearRestarting）。
 const { log, skip, fail } = reporter(name, clearRestarting);
-const noteMove = (message) => message && log(message);
 // 旧の端末のタイルを残している（rencon handover hold）間は true。旧が残ったまま止まるときは外す（残すと、後で旧が終わっても rencon がタイルを閉じず、来ない新しい端末を待ち続ける）。
 let restarting = false;
 function clearRestarting() {
@@ -87,7 +87,7 @@ if (statusOf(info) === 'blocked') skip(`端末 ${target} は承認・質問ダ�
 
 // 旧セッションID は、途中で止まっても claude --resume で戻れるよう先に控える。控えられないなら終了させない。
 const sid = sessionOf(info);
-if (!sid) skip(`端末 ${target} のセッションIDを claude agents から引けない（${hcError() || '前景の pid に当たる項目が無い'}）。resume の手がかりが無いまま終了させたくないので止まる`);
+if (!sid) skip(`${noSessionMessage(`端末 ${target}`)}。resume の手がかりが無いまま終了させたくないので止まる`);
 const cwd = cwdOf(info);
 if (!cwd) skip(`端末 ${target} の cwd を hc から取れない。新しい端末をどこで起動するか決められないので止まる`);
 
@@ -174,7 +174,7 @@ log(`新しい端末 ${created}${newName ? `（${newName}）` : ''}`);
 const started = waitForStart(created);
 if (started.result === 'exited') fail(`新しい端末 ${created} の claude がすぐに終わった（'hc read ${created}' で理由を見る）。${recovery}`);
 // 一覧の行を新しい端末へ移す（親子のつながりと作業の題を、立て直した後のセッションへ引き継ぐ）。記録できなくても立て直しは進める。
-noteMove(moveRow({ from: target, to: created, sid, name: newName }));
+moveRow({ from: target, to: created, sid, name: newName }, log);
 if (started.result === 'blocked') fail(`新しい端末 ${created} がダイアログで止まっている。端末で答えてもらえば、資料を読み始める`);
 if (started.result !== 'started') {
   fail(`起動はしたが資料を読み始めたのを確かめられない。'hc read ${created}' で見て、入力欄に依頼が残っていれば 'hc keys ${created} enter'、空なら「${request}」と打つ`);

@@ -39,3 +39,4 @@ Weekly 20%（稼働 12〜20時で経過 10h / 枠 56h、リセットまで残り
 | `scripts/codex-pace.mjs` | Codex 側。`codex-usage.mjs` の出力から週次枠の着地見込みを計算する |
 | `scripts/projection.mjs` | 両方が使う、稼働の時間帯で数える着地見込みと判定 |
 | `scripts/stdin.mjs` | 両方が使う、`--stdin` のときだけ stdin を読む処理 |
+| `scripts/usage.mjs` | 両方が使う、使用量のスクリプトの呼び出しと、判定の出力 |

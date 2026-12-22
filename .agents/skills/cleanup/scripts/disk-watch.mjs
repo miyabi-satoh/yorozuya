@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { callRegistry, flushPending, localHost } from '../../restart-sessions/scripts/lib/registry-client.mjs';
+import { callRegistryLogged, flushPending, localHost } from '../../restart-sessions/scripts/lib/registry-client.mjs';
 import { configOf, decide, GB, HOME_LABEL, locationState, stateOf } from './lib/disk-watch.mjs';
 
 const say = (message) => process.stderr.write(`[disk-watch] ${message}\n`);
@@ -84,8 +84,7 @@ for (const { label, path: where } of locations) {
   const { notice, next } = decide(previous, free, now, config, label);
   let line = `${label}: free ${(free / GB).toFixed(1)}GB（line ${config.minFreeGB}GB / recover ${config.recoverGB}GB）low=${next.low}`;
   if (notice) {
-    const outcome = callRegistry('notice', { machine: localHost(), kind: notice.kind, text: notice.text, at: new Date(now).toISOString() });
-    for (const note of outcome.notes ?? []) say(note);
+    const outcome = callRegistryLogged(say, 'notice', { machine: localHost(), kind: notice.kind, text: notice.text, at: new Date(now).toISOString() });
     if (outcome.disabled) die('config.local.json（restart-sessions）に registry が無いので、知らせを残せない');
     if (outcome.error) {
       say(`${label} の ${notice.kind} を残せない（${outcome.error}）。次の回で知らせ直す`);

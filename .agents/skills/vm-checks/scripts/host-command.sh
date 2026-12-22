@@ -1,5 +1,5 @@
-# linux/vm.sh・macos/vm.sh が source する、使い方の表示と、ホストのコマンドの動かし方・止め方、重い処理の列の番号の渡し方。
-# 呼ぶ側は host_pid を空で用意し、EXIT の trap で host_pid が残っていれば stop_host を呼ぶ
+# linux/vm.sh・macos/vm.sh が source する、使い方の表示と、ホストのコマンドの動かし方・止め方、重い処理の列の番号の渡し方、VM の鍵の確かめ方。
+# 呼ぶ側は LOCK (vm-lock.cjs のパス) を決め、host_pid を空で用意し、EXIT の trap で host_pid が残っていれば stop_host を呼ぶ
 
 # 頭のコメント (set の前まで) を使い方として出す
 usage() { sed -n '2,/^set /{/^#/s/^# \{0,1\}//p;}' "$0"; }
@@ -10,6 +10,21 @@ export_ticket() {
   local id
   id=$(sed -n 's/.*"ticket":"\([0-9a-f]*\)".*/\1/p' <<<"$1")
   if [[ -n "$id" ]]; then export HEAVY_QUEUE_ID="$id"; fi
+}
+
+# シグナルでも EXIT の trap を通して終わる
+exit_on_signals() {
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+}
+# 鍵を失ったと分かったときだけ偽。確かめられなければ（node の失敗など）持っているとみなし、今までどおり VM を止めて鍵を外す。
+still_holds() {
+  local out
+  out=$(node "$LOCK" holds --pid "$$" 2>/dev/null) || true
+  [[ "$out" == *'"holds":false'* ]] && return 1
+  [[ "$out" == *'"holds":true'* ]] || echo 'VM の鍵を持っているか確かめられないので、持っているとみなして片付けます' >&2
+  return 0
 }
 
 # ホストのコマンドを、自分のプロセスグループで裏で動かして待つ。表で動かすと、bash は TERM・HUP の trap をコマンドが
