@@ -72,7 +72,9 @@ test('測った値は、始めるのを遅らせる向きにだけ働く', () =>
   const hold = (measured, { job = waiting('b1'), jobs = [], waited = 0 } = {}) => queue.holdReason(job, jobs, { ...ROOMY, ...measured }, CONFIG, 0, waited);
   assert.equal(hold({}), null);
   assert.match(hold({ availableMB: 1000 }), /メモリの空き/);
-  assert.equal(hold({ availableMB: 1000 }, { waited: 31 * MINUTE }), null, '届かない下限で止まったままにしない');
+  assert.equal(hold({ availableMB: 1000 }, { waited: 6 * MINUTE }), null, '届かない下限で止まったままにしない');
+  assert.match(hold({ availableMB: 1000 }, { waited: 6 * MINUTE, jobs: [running('b9')] }), /メモリの空き/, 'ほかの処理が終われば空くので、長く待つ');
+  assert.equal(hold({ availableMB: 1000 }, { waited: 31 * MINUTE, jobs: [running('b9')] }), null);
   assert.match(hold({ critical: true }, { waited: 600 * MINUTE }), /尽きかけている/);
   assert.match(hold({ idle: 3 }), /CPU/);
   assert.equal(hold({ idle: 3 }, { waited: 11 * MINUTE }), null);

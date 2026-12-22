@@ -45,6 +45,8 @@ const SETTLE_MS = Number(process.env.HEAVY_QUEUE_SETTLE_MS) || 30 * 1000;
 const CPU_WAIT_MS = 10 * MINUTE;
 // メモリの下限に届かないまま待つ長さ。ふだんの使い方で下限に届かないマシンで、列が止まったままにならないように。尽きかけていれば、過ぎても始めない。
 const MEMORY_WAIT_MS = 30 * MINUTE;
+// 列でほかに実行中のものが無いときの、同じ長さ。足りないのは常駐するアプリの分なので、待っても空く見込みが小さい（2026-12-22 に、何も実行していないのに VM の下限に届かないマシンがあった）。
+const LONE_MEMORY_WAIT_MS = 5 * MINUTE;
 const CPU_IDLE_MIN = 10;
 // 始めたばかりの大きい処理は、使うメモリがまだ空きの値に出ていない。この間は、使う見込みを空きから引く。
 const SETTLING_JOB_MS = 2 * MINUTE;
@@ -390,7 +392,8 @@ function holdReason(job, jobs, measured, config, now, waited) {
   const settling = jobs.filter((other) => other.state === 'running' && !isSmall(other, now) && now - other.started < SETTLING_JOB_MS);
   const promisedMB = settling.reduce((sum, other) => sum + (other.vm ? VM_MB : JOB_MB), 0);
   const floorMB = job.vm ? config.vmMemoryFloorMB : config.memoryFloorMB;
-  if (measured.availableMB !== null && measured.availableMB - promisedMB < floorMB && waited < MEMORY_WAIT_MS) {
+  const memoryWaitMs = jobs.some((other) => other.state === 'running') ? MEMORY_WAIT_MS : LONE_MEMORY_WAIT_MS;
+  if (measured.availableMB !== null && measured.availableMB - promisedMB < floorMB && waited < memoryWaitMs) {
     const promised = promisedMB > 0 ? `（始めたばかりの処理が使う見込みの ${gib(promisedMB)} を引く前）` : '';
     return `メモリの空きが ${gib(measured.availableMB)}${promised} で、${gib(floorMB)} に足りない`;
   }
