@@ -412,15 +412,6 @@ const repoName = (root) => {
 };
 
 // コマンドから、列に載せる中身を作る。並ばなくてよいものは null。vm は VM の名前で、command の代わりに渡す（vm-checks の流し手）。
-// 終わらずに動き続けるものか。見分けられなければ、終わるものとして扱う。
-function isResident(command, cwd, options = {}) {
-  try {
-    return classify(command, cwd, configOf(options).light).resident;
-  } catch {
-    return false;
-  }
-}
-
 function describe({ command, root, label, session, name, expectMs, vm }, options = {}) {
   const kind = vm ? { queue: true, vm: true, keys: [`vm ${vm}`] } : classify(command, root, configOf(options).light);
   if (!kind.queue) return null;
@@ -432,7 +423,7 @@ function describe({ command, root, label, session, name, expectMs, vm }, options
     repo,
     keys: kind.keys,
     run,
-    ...(vm || exitTells(command) ? {} : { loose: true }),
+    ...(vm || exitTells(command, root) ? {} : { loose: true }),
     vm: kind.vm || known.vm,
     size: known.ms !== null && known.ms <= SMALL_MS ? 'small' : 'big',
     what: what.length > 80 ? `${what.slice(0, 79)}…` : what,
@@ -443,6 +434,15 @@ function describe({ command, root, label, session, name, expectMs, vm }, options
     ...(session ? { session } : {}),
     ...(name ? { name } : {}),
   };
+}
+
+// 終わらずに動き続けるものか。見分けられなければ、終わるものとして扱う。
+function isResident(command, cwd, options = {}) {
+  try {
+    return classify(command, cwd, configOf(options).light).resident;
+  } catch {
+    return false;
+  }
 }
 
 // 今並んだら待つか。待つならその理由、すぐ始まるなら null。

@@ -296,18 +296,14 @@ function plainText(command, quoted, bodies) {
     .replace(/(?:\d+|\*)?[<>]&(?:\d+|-)/g, ' ')
     .replace(/&>/g, '>')
     .replace(/\[\[ .*? \]\]/g, (test) => test.replace(/[;&|()]/g, ' '))
-    .replace(/\$\(\((.*?)\)\)/g, (_, inner) => placeholders(inner))
-    // $ の無い (( の後に語が並ぶものは、計算でなく、入れ子のサブシェル。
-    .replace(/\(\((.*?)\)\)/g, (all, inner) => (/[a-z][\w-]*\s+[a-z-]/i.test(inner) ? all : placeholders(inner)));
+    // (( の後に語が並ぶものは、計算（now - start など）でなく、入れ子のサブシェル。
+    .replace(/\$?\(\((.*?)\)\)/g, (all, inner) => (/[a-z][\w-]*\s+-{0,2}[a-z]/i.test(inner) ? all : placeholders(inner)));
 }
-
-// 終了コードが 0 なら、中の処理がどれもうまく終わったと言えるか。&& のほかでつなぐと、途中の失敗が終了コードに出ない。
-const exitTells = (command) => !/[;|\n]|(?<!&)&(?!&)/.test(plainText(command.trim()));
 
 const MAX_DEPTH = 4;
 
 // コマンドの位置ごとに { words, via, cwd, moved, wrapper } を返す。cwd はそのコマンドが流れるフォルダー（分からなければ null）、
-// moved は cd などで場所が変わったか、wrapper は中身を続けて返したもの（bash x.sh など）か、outer は自分を中身に持つもの。
+// moved は cd などで場所が変わったか、wrapper は中身（content）を続けて返したもの（bash x.sh など）か、outer は自分を中身に持つもの。
 function commandSegments(command, { cwd = null, via, depth = 0, moved = false, outer = null } = {}) {
   const quoted = [];
   const bodies = [];
@@ -338,11 +334,19 @@ function commandSegments(command, { cwd = null, via, depth = 0, moved = false, o
     if (!content) continue;
     found.wrapper = true;
     found.script = inner.script !== undefined;
+    found.content = content;
     // 列に並ぶ側が受け取るコマンドの全体（hook が、並んだら待つかを同じ読み方で見る）。
     if (inner.via === 'tab' || inner.via === 'queue') found.sent = { command: content, cwd: inner.cwd };
     segments.push(...commandSegments(content, { cwd: inner.cwd, via: inner.via ?? via, depth: depth + 1, moved: moved || inner.via === 'pane', outer: found }));
   }
   return segments;
+}
+
+// 終了コードが 0 なら、中の処理がどれもうまく終わったと言えるか。&& のほかでつなぐ・! で反転すると、失敗が終了コードに出ない。
+// bash -c やスクリプトの中身も見る。
+function exitTells(command, cwd = null) {
+  const tells = (text) => !/[;|\n]|(?<!&)&(?!&)|(?:^|\s)!\s/.test(plainText(text.trim()));
+  return tells(command) && commandSegments(command, { cwd }).every(({ content }) => content === undefined || tells(content));
 }
 
 // --- 設定 ---
@@ -484,7 +488,7 @@ function heavyInRecipe(recipe, config) {
 // CPU もメモリもほとんど使わない道具。run-in-tab.mjs で流しても、これだけなら列に並ばない。
 // claude・codex は、待つのがほとんどで、中で流す重い処理は、その中の hook と列が見る。
 const LIGHT_TOOLS = new Set(
-  ('sleep echo printf true false : source . lsof cd pushd popd export set unset test [ [[ exit return read wait trap local cat tail head grep rg sed awk sort uniq wc ls cp mv rm mkdir touch ln chmod date tee jq cmp diff ' +
+  ('sleep echo printf true false : lsof cd pushd popd export set unset test [ [[ exit return read wait trap local cat tail head grep rg sed awk sort uniq wc ls cp mv rm mkdir touch ln chmod date tee jq cmp diff ' +
     'for while until if elif fi done esac case in break continue shift function kill pgrep ps which basename dirname mktemp pwd id whoami hostname uname df du stat git gh curl ssh scp hc herdr codex claude Start-Sleep Write-Output').split(' '),
 );
 

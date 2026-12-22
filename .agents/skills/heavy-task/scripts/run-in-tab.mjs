@@ -143,9 +143,11 @@ async function runner(dir) {
   let finished = false;
   let place = null;
   let unwatch = () => {};
+  let settling = null;
   const finish = async (code, signal, error) => {
     if (finished) return;
     finished = true;
+    clearTimeout(settling);
     if (killAt !== null && child) await queue.drainGroup(child.pid, killAt);
     if (code === STATUS_CONTROL_C_EXIT) interruptedBy ??= 'SIGHUP';
     const endedAt = new Date();
@@ -188,7 +190,7 @@ async function runner(dir) {
   }
   // 並んだ処理の中から作ったタブや、列を使えないときも、待つ側は返す。
   if (queue.isResident(job.command, job.cwd)) {
-    setTimeout(() => {
+    settling = setTimeout(() => {
       unwatch();
       leaveQueue(place);
       place = null;

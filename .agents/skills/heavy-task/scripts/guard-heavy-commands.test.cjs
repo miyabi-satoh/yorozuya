@@ -413,6 +413,7 @@ test('bash -c・スクリプトのファイル・heredoc で書いたスクリ�
   assert.deepEqual(found("pwsh -c 'cargo build' *>&1"), ['cargo build']);
   assert.deepEqual(found("powershell -Command 'just ci' *> log.txt"), ['just ci']);
   assert.deepEqual(found('((cd web && cargo build) && (cd api && just ci))'), ['cargo build', 'just ci']);
+  assert.deepEqual(found('out=$((cd web && cargo build) && (cd api && just ci))'), ['cargo build', 'just ci']);
   assert.deepEqual(found('grep -q x <<<yes\njust ci'), ['just ci'], 'here-string の後ろの行も見る');
   assert.deepEqual(found('until just ci; do sleep 5; done'), ['just ci']);
   assert.deepEqual(found('if ! cargo build; then echo x; fi'), ['cargo build']);
@@ -438,6 +439,7 @@ test('列に並ぶか・種類の名前・動き続けるものを見分ける',
     assert.equal(classify(command, dir).queue, false, command);
   }
   assert.equal(classify('until cargo test; do sleep 5; done', dir).queue, true);
+  assert.equal(classify('source ci.sh', dir).queue, true, '中身を見ない source は、軽いとみなさない');
   assert.equal(classify('pnpm dev:build', dir).resident, false);
   assert.equal(classify('pnpm dev & sleep 10; node scripts/e2e.mjs', dir).resident, false);
   for (const command of ['pnpm dev', 'source .env && pnpm dev', 'node wait.mjs && pnpm dev 2>&1 | tee dev.log', 'pnpm dev & wait', 'just dev']) assert.equal(classify(command, dir).resident, true, command);
@@ -446,7 +448,7 @@ test('列に並ぶか・種類の名前・動き続けるものを見分ける',
   fs.writeFileSync(path.join(served, 'server.sh'), 'node server.mjs\n');
   assert.equal(classify('bash server.sh', served).resident, true, 'resident に書いたスクリプトの中のサーバーも同じ');
   for (const command of ['cargo test', 'cd web && cargo test 2>&1', "echo 'a; b' && cargo test"]) assert.equal(exitTells(command), true, command);
-  for (const command of ['cargo test | tail', 'cargo test; echo x', 'cargo test || true', 'cargo test &', 'cargo test\necho x']) assert.equal(exitTells(command), false, command);
+  for (const command of ['cargo test | tail', 'cargo test; echo x', 'cargo test || true', 'cargo test &', 'cargo test\necho x', '! cargo test', "bash -c 'cargo test 2>&1 | tail'"]) assert.equal(exitTells(command), false, command);
   assert.equal(classify('node wait.mjs', dir).queue, false);
   assert.equal(classify('node other.mjs', dir, ['node other.mjs']).queue, false);
   assert.equal(classify('node other.mjs', dir, [{ regex: '(' }]).queue, true, '読めない light は無いものとする');
