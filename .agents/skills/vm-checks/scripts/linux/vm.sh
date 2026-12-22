@@ -78,7 +78,7 @@ trap 'exit 129' HUP
 export_host_env() {
   export VM_NAME="$VM" VM_OS VM_SSH_HOST=127.0.0.1 VM_SSH_PORT VM_SSH_USER=e2e VM_SSH_OPTS="$SSH_OPTS" VM_QMP_SOCKET="$STATE/qmp.sock" VM_OUT_DIR="$1" VM_SH
 }
-free_port() { node -e "const s=require('net').createServer(); s.listen(0,'127.0.0.1',()=>{console.log(s.address().port);s.close()});"; }
+free_port() { node -e "const s=require('net').createServer(); s.listen(0,'127.0.0.1',()=>{console.log(String(s.address().port));s.close()});"; }
 # shellcheck disable=SC2206 # SSH_OPTS は空白で区切った -o の並び
 set_ssh() { SSH=(ssh -q $SSH_OPTS -p "$VM_SSH_PORT" e2e@127.0.0.1); }
 write_env() { printf 'VM_SSH_PORT=%q\nVM_OS=%q\nVM_EGL=%q\n' "$VM_SSH_PORT" "$VM_OS" "$VM_EGL" > "$STATE/env"; }

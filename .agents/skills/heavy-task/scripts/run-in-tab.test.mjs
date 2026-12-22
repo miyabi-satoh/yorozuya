@@ -43,9 +43,11 @@ const usesPowerShell = windows && shellFor('', process.platform, process.env, fs
 const shellCommand = (posix, pwsh) => (usesPowerShell ? pwsh : posix);
 
 // 偽物の hc・herdr を置いた bin と、偽物が書き残す state。中身は run-in-tab.fake-tools.cjs。
-function fakeBin(tool) {
+// bin は道具ごとに1つを使い回す（node を写すと1つ 100MB を超え、テストごとに作ると /tmp の割り当てを使い切る）。
+const bins = new Map();
+function binOf(tool) {
+  if (bins.has(tool)) return bins.get(tool);
   const bin = tmp();
-  const state = tmp();
   const link = path.join(bin, windows ? `${tool}.exe` : tool);
   try {
     fs.linkSync(process.execPath, link);
@@ -54,6 +56,13 @@ function fakeBin(tool) {
     fs.copyFileSync(process.execPath, link);
     fs.chmodSync(link, 0o755);
   }
+  bins.set(tool, bin);
+  return bin;
+}
+
+function fakeBin(tool) {
+  const bin = binOf(tool);
+  const state = tmp();
   const preload = `--require ${JSON.stringify(fakeTools)}`;
   const env = {
     ...process.env,
