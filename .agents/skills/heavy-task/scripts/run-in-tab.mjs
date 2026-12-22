@@ -2,7 +2,7 @@
 // コマンドを hc・Herdr の別の端末（タブ）で流し、出力・終了コード・止まった理由をファイルに残す。
 // hc の端末（HC_TERMINAL_ID がある）なら hc の新しい端末、Herdr の中（HERDR_ENV=1）なら Herdr のタブ。
 //
-//   node run-in-tab.mjs [--label <用途>] [--cwd <場所>] [--dir <置き場>] [--tail <行数>] [--expect <分>] [--resident] -- '<コマンド>'
+//   node run-in-tab.mjs [--label <用途>] [--cwd <場所>] [--dir <置き場>] [--tail <行数>] [--expect <分>] -- '<コマンド>'
 //   node run-in-tab.mjs --attach <置き場> [--expect <分>]    待つ側だけが終わったときに、待ち直す
 //
 // タブの側は、マシンの重い処理の列（heavy-queue.cjs）に並び、番が来たら流す。軽いと分かるコマンド（sleep・gh など）だけなら並ばない。
@@ -11,7 +11,7 @@
 // バックグラウンドで待つエージェントは、待つ側が終わったときにしか起きないので、処理が詰まったまま眠り続けないための目覚まし。
 // 順番を待っている長さは数えない。
 //
-// --resident は、終わらずに動き続けるもの（開発サーバー）。始めの重い間（RESIDENT_HOLD_MS）だけ列の枠を使い、過ぎたら枠を空け、
+// 終わらずに動き続けるもの（開発サーバー。commands.cjs の resident）は、始めの重い間だけ列の枠を使い、過ぎたら枠を空け、
 // 待つ側はタブを残して 0 で返る。
 //
 // 待つ側はタブの中の処理と別のプロセスなので、待つ側が打ち切られてもタブの処理は続く。
@@ -27,7 +27,6 @@ import { parseArgs } from 'node:util';
 
 const require = createRequire(import.meta.url);
 const queue = require('./heavy-queue.cjs');
-const { classify } = require('./commands.cjs');
 
 const POLL_MS = 1000;
 // シェルの起動が遅い場合より長く、起動に失敗したのに気づくのが遅れすぎない長さ。
@@ -47,8 +46,6 @@ const CLOSED_TAB_GRACE_MS = 10_000;
 const EXIT_NO_RECORD = 125;
 // 見込みを過ぎても終わらないとき。timeout(1) と同じ値で、処理の失敗でなく待つのをやめたことを表す。
 const EXIT_OVERRUN = 124;
-// 開発サーバーの始めのビルドと起動に足りる長さ。
-const RESIDENT_HOLD_MS = Number(process.env.RUN_IN_TAB_RESIDENT_HOLD_MS) || 3 * 60_000;
 
 const herdr = (...args) => execFileSync('herdr', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 // hc の失敗は stderr に {"error":{"kind"}} で出る。kind を載せて投げる（restart-sessions の scripts/lib/hc.mjs と同じ読み方。変えるときは両方を直す）。
@@ -186,13 +183,13 @@ async function runner(dir) {
     queue.yieldToUser();
     unwatch = queue.watchOverrun(place);
   }
-  if (job.resident) {
+  if (place?.resident) {
     setTimeout(() => {
       unwatch();
       leaveQueue(place);
       place = null;
       writeAtomic(settledFile(dir), '{}');
-    }, RESIDENT_HOLD_MS);
+    }, queue.RESIDENT_HOLD_MS);
   }
   // Windows では、呼び出し元の環境で見つけた Git Bash（job.bash）を先に使う。runner はタブ（hc の core・Herdr のペイン）の環境で動き、
   // 呼び出し元の CLAUDE_CODE_GIT_BASH_PATH や PATH を継がないため。
@@ -386,7 +383,7 @@ function readArgs(argv) {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
-    options: { ...Object.fromEntries(['label', 'cwd', 'dir', 'tail', 'attach', 'runner', 'expect'].map((name) => [name, { type: 'string' }])), resident: { type: 'boolean' } },
+    options: Object.fromEntries(['label', 'cwd', 'dir', 'tail', 'attach', 'runner', 'expect'].map((name) => [name, { type: 'string' }])),
   });
   const tail = Number(values.tail ?? DEFAULT_TAIL_LINES);
   if (!Number.isInteger(tail) || tail < 1) throw new Error(`--tail は1以上の整数で書く: ${values.tail}`);
@@ -449,19 +446,17 @@ function parentTicket() {
   }
 }
 
-function start({ command, label, cwd, dir, expect, resident }) {
+function start({ command, label, cwd, dir, expect }) {
   const name = label ?? command.trim().split(/\s+/).slice(0, 2).join(' ');
   const jobDir = dir ? path.resolve(fromGitBashPath(dir)) : defaultDir(name);
   fs.mkdirSync(jobDir, { recursive: true });
   // 前の回の exit.json を、今の回の結果として読まないため。
   if (fs.existsSync(jobFile(jobDir))) throw new Error(`前の回の結果がある置き場です: ${jobDir}`);
   const jobCwd = path.resolve(fromGitBashPath(cwd) ?? process.cwd());
-  // 終わる処理に付けると、終わる前に枠が空くので断る。
-  if (resident && !classify(command, jobCwd).resident) throw new Error("--resident は、終わらずに動き続けるもの（開発サーバー）にだけ付ける。既定に無いものは、リポジトリの .claude/heavy-commands.json の resident に書く");
   const owner = ownerName(jobCwd);
   const tabName = `${owner}: ${name}`;
   const bash = callerBash();
-  const queueFields = { queued: true, session: process.env.CLAUDE_CODE_SESSION_ID, owner, purpose: name, expect, resident, ticket: parentTicket() };
+  const queueFields = { queued: true, session: process.env.CLAUDE_CODE_SESSION_ID, owner, purpose: name, expect, ticket: parentTicket() };
   const runCommand = `node "${fileURLToPath(import.meta.url)}" --runner "${jobDir}"`;
   if (inHc()) return startInHc(jobDir, { command, cwd: jobCwd, label: tabName, bash, ...queueFields });
   const workspace = process.env.HERDR_WORKSPACE_ID ? ['--workspace', process.env.HERDR_WORKSPACE_ID] : [];

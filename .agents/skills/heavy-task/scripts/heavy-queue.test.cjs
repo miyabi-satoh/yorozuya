@@ -100,6 +100,7 @@ test('ふだんの長さを覚え、短いと分かった処理を短い処理�
   assert.equal(size(), 'small');
   once(5 * MINUTE, 0);
   assert.equal(size(), 'big', '直近のうち一番長い回で決める');
+  assert.equal(queue.describe({ command: 'cargo test one_case', root }, dir).usualMs, undefined, '引数が違えば別の処理');
   assert.equal(queue.describe({ command: 'cargo test && cargo build', root }, dir).usualMs, undefined, '片方でも分からなければ分からない');
 });
 
@@ -193,6 +194,28 @@ test('並ばなくてよい処理と、もう並んだ処理の中は、並ば�
   }
 });
 
+test('測っている間に止められたら、始めない', async () => {
+  const dir = { home: home() };
+  const abort = new AbortController();
+  const measuring = process.env.HEAVY_QUEUE_MEASURE;
+  const turn = queue.takeTurn({ command: 'cargo build', root: dir.home }, { options: dir, signal: abort.signal });
+  abort.abort(new Error('止めた'));
+  await assert.rejects(turn, /止めた/);
+  assert.deepEqual(queue.read(dir), []);
+  assert.equal(process.env.HEAVY_QUEUE_MEASURE, measuring);
+});
+
+test('同じ空きを見た2つの処理が、同時に始めない', async () => {
+  const dir = { home: home({ big: 2, small: 0, memoryFloorMB: 2048 }) };
+  process.env.HEAVY_QUEUE_MEASURE = JSON.stringify({ ...ROOMY, availableMB: 3000 });
+  try {
+    const both = ['cargo build', 'cargo test'].map((command) => queue.takeTurn({ command, root: dir.home }, { options: dir, deadline: Date.now() + 300 }));
+    assert.equal((await Promise.all(both)).filter(Boolean).length, 1);
+  } finally {
+    process.env.HEAVY_QUEUE_MEASURE = JSON.stringify(ROOMY);
+  }
+});
+
 test('列のファイルが消されても、並び直して始まる', async () => {
   const dir = { home: home() };
   await queue.takeTurn({ command: 'cargo build', root: dir.home }, { options: dir });
@@ -215,6 +238,30 @@ test('コマンド: run は終了コードを返し、中のコマンドに列�
   assert.deepEqual(queue.read({ home: dir }), []);
   assert.equal(cli(dir, 'run', '--', 'exit 4').status, 4, '1つにまとめたコマンドはシェルで流す');
   assert.equal(cli(dir, 'run').status, 2);
+});
+
+test('コマンド: run は、動き続けるものの枠を始めの間だけ使い、止めれば子孫まで止める', { skip: process.platform === 'win32' && 'Windows には POSIX のシグナルが無い' }, async () => {
+  const dir = home();
+  fs.writeFileSync(path.join(dir, '.claude', 'heavy-commands.json'), JSON.stringify({ resident: ['sh serve.sh'] }));
+  fs.writeFileSync(path.join(dir, 'serve.sh'), 'sleep 60 & echo $! > pid; wait\n');
+  const child = spawn(process.execPath, [CLI, 'run', '--', 'sh serve.sh; true'], { cwd: dir, stdio: 'ignore', env: { ...process.env, HOME: dir, HEAVY_QUEUE_ID: '', HEAVY_QUEUE_RESIDENT_MS: '1500' } });
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 50));
+  while (!fs.existsSync(path.join(dir, 'pid')) || !fs.readFileSync(path.join(dir, 'pid'), 'utf8').trim()) await pause();
+  assert.equal(queue.read({ home: dir }).length, 1);
+  while (queue.read({ home: dir }).length > 0) await pause();
+  assert.equal(child.exitCode, null, '枠を空けても動き続ける');
+  child.kill('SIGTERM');
+  await new Promise((resolve) => child.on('exit', resolve));
+  const grandchild = Number(fs.readFileSync(path.join(dir, 'pid'), 'utf8'));
+  const alive = () => {
+    try {
+      return process.kill(grandchild, 0);
+    } catch {
+      return false;
+    }
+  };
+  for (let i = 0; i < 60 && alive(); i += 1) await pause();
+  assert.equal(alive(), false);
 });
 
 test('コマンド: status は動いている処理と待っている処理を順に出し、top は順番を変える', () => {

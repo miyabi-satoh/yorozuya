@@ -2,7 +2,7 @@
 
 Claude Code に持たせる skill の置き場。
 
-skill は、決まったコマンドを順に叩くスクリプトではなく、Claude がその場で判断して進める手順として書いている（restart-sessions・weekly-pace・heavy-task・machine-locks・desk-inspection・cleanup はスクリプトも持つが、後戻りできない連鎖と、読むだけの処理（見張り・会話ログの抜き出し・使用量の読み取りなど）にとどめている）。実際に打つコマンドは、Claude Code のバージョン・権限の設定・CLAUDE.md などで変わる。うまくいかないときは、その場で指示を足すか調べさせる。
+skill は、決まったコマンドを順に叩くスクリプトではなく、Claude がその場で判断して進める手順として書いている（restart-sessions・weekly-pace・heavy-task・machine-locks・desk-inspection・cleanup はスクリプトも持つが、後戻りできない連鎖と、読むだけの処理（見張り・会話ログの抜き出し・使用量の読み取りなど）にとどめている。重い処理を始める順番だけは、heavy-task のスクリプトが決める）。実際に打つコマンドは、Claude Code のバージョン・権限の設定・CLAUDE.md などで変わる。うまくいかないときは、その場で指示を足すか調べさせる。
 
 使うには、`.agents/skills/<skill>/` を使う側のプロジェクトの skill ディレクトリ（Claude Code なら `.claude/skills/`）に置く。clone した先への symlink にすると、pull した更新がそのまま届く。写したなら、restart-sessions と cleanup の `config.local.json` を使う側の `.gitignore` に足す（このリポジトリの `.gitignore` は効かない）。heavy-task の hook も `settings.json` に置く（[heavy-task の README](.agents/skills/heavy-task/README.md#使い方)）。heavy-task・input-takeover・vm-checks は、隣の machine-locks を読むので、同じ clone から置く。cleanup の空きの見張りは、隣の restart-sessions のセッションの一覧に知らせを残すので、2つを同じ clone から置く。
 

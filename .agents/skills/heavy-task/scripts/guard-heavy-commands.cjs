@@ -43,8 +43,8 @@ const scriptPath = (name, dir = __dirname) => path.join(dir, name).replace(/\\/g
 // 止めた理由の書き出し「重い処理は、」は、止めた数を数える側が見分けるので変えない。
 function outsideReason(segments, tool = tabTool(), dir) {
   const remote = segments.find(({ via }) => via === 'remote');
-  const resident = segments.some((segment) => segment.resident);
-  const names = `見つけた重い処理: ${[...new Set(segments.map(({ key }) => key))].join('・')}`;
+  const scripts = [...new Set(segments.filter(({ outer }) => outer?.script).map(({ outer }) => outer.words.join(' ')))];
+  const names = `見つけた重い処理: ${[...new Set(segments.map(({ key }) => key))].join('・')}${scripts.length > 0 ? `（${scripts.join('・')} の中。この使い方では流れないなら、${CONFIG_PATH} の light に書く）` : ''}`;
   if (remote) {
     return [
       '重い処理は、ほかのマシンへ直に送らず、そのマシンの列に並ばせてください。直に送ると、向こうで実行中の処理に重なります。',
@@ -59,7 +59,7 @@ function outsideReason(segments, tool = tabTool(), dir) {
   return [
     `重い処理は、${tool} の別の${tool === 'hc' ? '端末' : 'タブ'}で、マシンの列に並ばせて流してください。番が来たら始まり、ログと終了コードが残ります。`,
     names,
-    `node ${scriptPath('run-in-tab.mjs', dir)} --label <用途> --expect <見込みの分>${resident ? ' --resident' : ''} -- '<コマンド>'`,
+    `node ${scriptPath('run-in-tab.mjs', dir)} --label <用途> --expect <見込みの分> -- '<コマンド>'`,
     ...(process.platform === 'win32' ? ['タブのコマンドは Windows でも Git Bash で動くので、PowerShell の書き方（Set-Location・$env: など）でなく bash の書き方で渡します。'] : []),
     '待つ間は run_in_background で流し、ほかの作業を進めてください。',
   ].join('\n');
@@ -77,7 +77,7 @@ function movesQueue(command, cwd) {
 }
 
 // 決めたこと（hook の出力）を返す。止めないなら null。
-function decide(input, projectDir) {
+async function decide(input, projectDir) {
   const command = input.tool_input?.command;
   if (typeof command !== 'string') return null;
   let config;
@@ -94,16 +94,17 @@ function decide(input, projectDir) {
   const outside = heavy.filter(({ via }) => !QUEUED.has(via));
   if (outside.length > 0) return { permissionDecision: 'deny', permissionDecisionReason: outsideReason(outside) };
   if (!input.tool_input.run_in_background) {
-    for (const { sent } of commandSegments(command, { cwd })) {
-      const fields = sent && queue.describe({ command: sent.command, root: sent.cwd ?? cwd });
-      const why = fields && queue.wouldWait(fields);
+    for (const { sent, via } of commandSegments(command, { cwd })) {
+      // 別の端末やほかのマシンの中で並ぶものは、ここでは待たない。
+      const fields = sent && !via && queue.describe({ command: sent.command, root: sent.cwd ?? cwd });
+      const why = fields && (await queue.wouldWait(fields));
       if (why) return { permissionDecision: 'deny', permissionDecisionReason: waitReason(why) };
     }
   }
   return null;
 }
 
-function main() {
+async function main() {
   let input;
   try {
     input = JSON.parse(fs.readFileSync(0, 'utf8'));
@@ -112,16 +113,13 @@ function main() {
   }
   const projectDir = process.env.CLAUDE_PROJECT_DIR || input.cwd;
   if (!projectDir) return;
-  const result = decide(input, projectDir);
+  const result = await decide(input, projectDir);
   if (result) output(result);
 }
 
 if (require.main === module) {
-  try {
-    main();
-  } catch {
-    // hook の不具合で作業を止めない。
-  }
+  // hook の不具合で作業を止めない。
+  main().catch(() => {});
 } else {
   module.exports = { decide, hasPrePushHookAt, isHeavy, loadConfig, outsideReason };
 }

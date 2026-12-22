@@ -348,7 +348,6 @@ test('止める理由は、流す先に合わせて案内する', () => {
   assert.match(hookIn(home, project, 'just ci').permissionDecisionReason, /^重い処理は、hc の別の端末[\s\S]*見つけた重い処理: just ci[\s\S]*run-in-tab\.mjs/);
   assert.match(hookIn(home, project, 'just ci', { env: { HC_TERMINAL_ID: '' } }).permissionDecisionReason, /^重い処理は、[\s\S]*heavy-queue\.cjs run --/);
   assert.match(hookIn(home, project, 'hc run --on my-mac -- just ci').permissionDecisionReason, /^重い処理は、ほかのマシンへ直に送らず/);
-  assert.match(hookIn(home, project, 'just serve').permissionDecisionReason, /--resident/);
 });
 
 test('並ぶ形は通す。すぐ始まらないときだけ、前景を止めて run_in_background を求める', () => {
@@ -364,6 +363,7 @@ test('並ぶ形は通す。すぐ始まらないときだけ、前景を止め�
   assert.equal(waits.permissionDecision, 'deny');
   assert.match(waits.permissionDecisionReason, /^重い処理は、[\s\S]*run_in_background: true/);
   assert.equal(hookIn(home, project, command, { background: true }).permissionDecision, undefined);
+  assert.equal(hookIn(home, project, "hc run --on my-mac -- node heavy-queue.cjs run -- 'just ci'").permissionDecision, undefined, 'ほかのマシンの列に並ぶものは、ここの列では待たない');
   assert.equal(hookIn(home, project, "node run-in-tab.mjs -- 'sleep 5'").permissionDecision, undefined, '軽いものは並ばない');
   assert.equal(hookIn(home, project, "node run-in-tab.mjs -- 'node unknown.mjs'").permissionDecision, 'deny', '軽いと言い切れないものは並ぶので、同じに扱う');
 });
@@ -388,12 +388,21 @@ test('bash -c・スクリプトのファイル・heredoc で書いたスクリ�
   fs.writeFileSync(path.join(dir, 'light.sh'), 'echo cargo build\n');
   const project = loadConfig(dir);
   const found = (command) => heavySegments(command, project, () => true, segmentContext(dir, project)).map(({ key }) => key);
+  const allowed = loadConfig(projectWith(JSON.stringify({ light: ['bash x.sh'] })));
+  assert.deepEqual(heavySegments('bash x.sh', allowed, () => true, segmentContext(dir, allowed)), [], 'light に書いたスクリプトの中身は見ない');
   assert.deepEqual(found("bash -c 'cd x; cargo build'"), ['cargo build']);
   assert.deepEqual(found('zsh -lc "just ci"'), ['just ci']);
   assert.deepEqual(found('bash x.sh'), ['cargo build']);
   assert.deepEqual(found('./x.sh a'), ['cargo build']);
   assert.deepEqual(found("cat > y.sh <<'E'\njust ci\nE\nbash y.sh"), ['just ci']);
   assert.deepEqual(found('bash light.sh'), []);
+  assert.deepEqual(found('source x.sh'), [], '関数を読み込むだけのことが多いので見ない');
+  assert.deepEqual(found("bash -lc 'just ci' 2>&1 | tail -20"), ['just ci']);
+  assert.deepEqual(found("ssh my-mac 'just ci' > log"), ['just ci']);
+  assert.deepEqual(found("bash -c 'echo $1' x 'just ci'"), []);
+  assert.deepEqual(found('grep -q x <<<yes\njust ci'), ['just ci'], 'here-string の後ろの行も見る');
+  assert.deepEqual(found('until just ci; do sleep 5; done'), ['just ci']);
+  assert.deepEqual(found('if ! cargo build; then echo x; fi'), ['cargo build']);
   assert.deepEqual(found('bash missing.sh'), []);
   assert.deepEqual(found("cat > y.md <<'E'\njust ci\nE\nbash light.sh"), [], '流さないファイルの中身は見ない');
   assert.deepEqual(found("node -e 'it'\\''s' && just ci"), ['just ci']);
@@ -411,7 +420,13 @@ test('設定に無い just のレシピは、流れるコマンドで見る', { 
 test('列に並ぶか・種類の名前・動き続けるものを見分ける', () => {
   const dir = projectWith(JSON.stringify({ heavy: ['just ci'], light: ['node wait.mjs'], resident: ['just serve'] }));
   assert.equal(spawnSync('git', ['init', '-q', dir]).status, 0);
-  assert.deepEqual(classify('sleep 5; gh run watch 1', dir), { queue: false, resident: false, vm: false, keys: [] });
+  assert.deepEqual(classify('sleep 5; gh run watch 1', dir), { queue: false, resident: false, vm: false, keys: [], runs: [] });
+  for (const command of ['gh run watch 1 2>&1 | tail', 'echo x >&2', 'gh pr view &> log', 'if [[ a == b && -n "$x" ]]; then sleep 1; fi', 'for ((i = 0; i < 3; i++)); do sleep $((i * 2)); done', '{ sleep 1; }']) {
+    assert.equal(classify(command, dir).queue, false, command);
+  }
+  assert.equal(classify('until cargo test; do sleep 5; done', dir).queue, true);
+  assert.deepEqual(classify('cargo test one_case', dir).runs, ['cargo test one_case'], '長さは、引数まで含めて覚える');
+  assert.equal(classify('pnpm dev & just ci', dir).resident, false, '終わる処理が混ざれば、動き続けるものとみなさない');
   assert.equal(classify('node wait.mjs', dir).queue, false);
   assert.equal(classify('node other.mjs', dir, ['node other.mjs']).queue, false);
   assert.equal(classify('node other.mjs', dir, [{ regex: '(' }]).queue, true, '読めない light は無いものとする');

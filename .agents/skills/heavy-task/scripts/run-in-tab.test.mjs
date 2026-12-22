@@ -425,7 +425,7 @@ test('順番を待っている間に止められたら、流さずに理由を�
   assert.equal(queue.read(options).length, 1);
 });
 
-test('--resident は、始めの間だけ枠を使い、タブを残して返る。終わる処理には付けられない', async () => {
+test('動き続けるものは、始めの間だけ枠を使い、タブを残して返る', async () => {
   const { env, state } = fakeHc();
   const cwd = tmp();
   fs.mkdirSync(path.join(cwd, '.claude'));
@@ -433,14 +433,11 @@ test('--resident は、始めの間だけ枠を使い、タブを残して返る
   fs.writeFileSync(path.join(cwd, 'serve.cjs'), "console.log('ready'); setTimeout(() => {}, 6000);");
   spawnSync('git', ['init', '-q'], { cwd });
   const dir = tmp();
-  const result = run({ ...env, RUN_IN_TAB_RESIDENT_HOLD_MS: '1500' }, '--dir', dir, '--cwd', cwd, '--resident', '--', 'node serve.cjs');
+  const result = run({ ...env, HEAVY_QUEUE_RESIDENT_MS: '1500' }, '--dir', dir, '--cwd', cwd, '--', 'node serve.cjs');
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /動き続けています/);
   assert.deepEqual(queue.read({ home: state }), []);
   assert.equal(fs.existsSync(path.join(state, 'closed')), false);
   assert.equal(fs.existsSync(path.join(dir, 'exit.json')), false);
-  const refused = run(env, '--cwd', cwd, '--resident', '--', 'node build.cjs');
-  assert.notEqual(refused.status, 0);
-  assert.match(refused.stderr, /--resident は/);
   while (!fs.existsSync(path.join(dir, 'exit.json'))) await new Promise((resolve) => setTimeout(resolve, 200));
 });

@@ -252,3 +252,20 @@ test('コマンド: 鍵を取る前に重い処理の列に並び、外すと列
   run({}, 'release', '--pid', String(process.pid));
   assert.equal(queue.read({ home: dir }).length, 1, '外の処理は残す');
 });
+
+test('コマンド: 見込みを過ぎて止めた VM の流し手は、列の枠も空ける', () => {
+  const dir = home();
+  const past = Date.now() - 10 * 60 * 1000;
+  const direct = queue.join({ process: process.pid, size: 'big', vm: true, what: 'vm a' }, { home: dir });
+  queue.start(direct.id, { home: dir });
+  vmLock.acquire(opts(dir, { vm: 'a', kind: 'qemu', pidfile: path.join(dir, 'none.pid'), pid: process.pid, minutes: 1, clock: () => past }));
+  const reap = () => JSON.parse(spawnSync(process.execPath, [CLI, 'reap', '--home', dir], { encoding: 'utf8' }).stdout).reaped.length;
+  assert.equal(reap(), 1);
+  assert.deepEqual(queue.read({ home: dir }), []);
+  // もう並んだ処理の中で起動した VM なら、その処理の枠は残し、VM の数からだけ外す。
+  const outer = queue.join({ process: process.ppid, size: 'big', vm: true, what: 'check' }, { home: dir });
+  queue.start(outer.id, { home: dir });
+  vmLock.acquire(opts(dir, { vm: 'a', kind: 'qemu', pidfile: path.join(dir, 'none.pid'), pid: process.pid, ticket: outer.id, minutes: 1, clock: () => past }));
+  assert.equal(reap(), 1);
+  assert.equal(queue.read({ home: dir })[0].vm, false);
+});

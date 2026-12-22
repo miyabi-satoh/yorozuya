@@ -54,6 +54,12 @@ const VM_MB = 4096;
 const VM_EXTRA_MB = 2500;
 // 枠が空いているのに始められないまま、これだけたったら知らせる。
 const STUCK_MS = 15 * MINUTE;
+// 見込みを過ぎた VM・流し手の落ちた VM を、待つ側が止めに行く間隔（vm-checks skill）。
+const REAP_MS = MINUTE;
+// 終わらずに動き続けるもの（開発サーバー）が枠を使う長さ。始めのビルドと起動に足りる長さにする。HEAVY_QUEUE_RESIDENT_MS はテスト専用。
+const RESIDENT_HOLD_MS = Number(process.env.HEAVY_QUEUE_RESIDENT_MS) || 3 * MINUTE;
+// 止める知らせを無視する処理は、この後で強制終了する。
+const INTERRUPT_GRACE_MS = 5000;
 // 落ちた処理の pid がほかのプロセスに使い回されていないかを、待つ側が見る間隔。
 const PRUNE_MS = 10 * MINUTE;
 const RUNS_KEPT = 5;
@@ -70,6 +76,16 @@ const locksOf = (options) => options.locks ?? loadLocks();
 const queueFile = (options) => locksOf(options).lockPath(RESOURCE, options);
 const historyFile = (options) => locksOf(options).lockPath(`${RESOURCE}-history`, options);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// 列のファイルを読む。無い・壊れているなら空とし、読めなかっただけ（Windows で置き換えの途中など）なら投げる（自分の処理が消えたと取り違えないため）。
+function readQueue(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (error) {
+    if (error.code === 'ENOENT' || error instanceof SyntaxError) return null;
+    throw error;
+  }
+}
 
 function readJson(file) {
   try {
@@ -102,12 +118,12 @@ function configOf(options = {}) {
 }
 
 // --- 列 ---
-// 1件: { id, seq, rank?, state: waiting|running, process, size, vm, keys, repo, what, label, root, session, name, since, started?, expectEnd?, note? }
+// 1件: { id, seq, rank?, state: waiting|running, process, size, vm, keys, runs, repo, what, label, root, session, name, since, started?, expectEnd?, note? }
 
 const isJob = (job) => job && typeof job.id === 'string' && Number.isInteger(job.process) && typeof job.seq === 'number';
 
 function read(options = {}) {
-  const jobs = readJson(queueFile(options))?.jobs;
+  const jobs = readQueue(queueFile(options))?.jobs;
   const locks = locksOf(options);
   return (Array.isArray(jobs) ? jobs : []).filter((job) => isJob(job) && locks.pidAlive(job.process)).sort(byOrder);
 }
@@ -169,13 +185,21 @@ function join(fields, options = {}) {
   });
 }
 
-// 自分の番なら始める。見てから始めるまでの間に番が変わっていたら始めない。
-function start(id, options = {}) {
+// 列のファイルが消されたときに、同じ番号と順番で並び直す。
+function rejoin(job, options = {}) {
+  change(options, (jobs) => {
+    if (!jobs.some((other) => other.id === job.id)) jobs.push(job);
+  });
+}
+
+// 自分の番なら始める。見てから始めるまでの間に番が変わっていたら始めない。hold は、始めるのを遅らせる理由を返す関数
+// （2つの処理が同じ空きを見て、同時に始めないよう、ほかの処理が始めた後の列で見直す）。
+function start(id, options = {}, hold = () => null) {
   const now = nowOf(options);
   return change(options, (jobs) => {
     const job = jobs.find((other) => other.id === id);
     if (!job || job.state === 'running') return job ?? null;
-    if (!turns(jobs, configOf(options), now).get(id).ok) return null;
+    if (!turns(jobs, configOf(options), now).get(id).ok || hold(job, jobs)) return null;
     job.state = 'running';
     job.started = now;
     delete job.note;
@@ -257,30 +281,30 @@ function currentTicket(options = {}) {
 }
 
 // --- ふだんの長さ ---
-// { "<リポジトリ> <種類>": { runs: [ミリ秒, …（新しい順に RUNS_KEPT 個）], at, vm? } }。失敗した回は、途中で終わって短いので覚えない。
+// { "<リポジトリ> <流すコマンド>": { runs: [ミリ秒, …（新しい順に RUNS_KEPT 個）], at, vm? } }。失敗した回は、途中で終わって短いので覚えない。
 
-const historyKey = (repo, keys) => `${repo} ${keys.join(' + ')}`;
+const historyKey = (repo, runs) => `${repo} ${runs.join(' + ')}`;
 
-function usual(repo, keys, options = {}) {
+function usual(repo, commands, options = {}) {
   const history = readJson(historyFile(options)) ?? {};
   const longest = (list) => {
     const runs = history[historyKey(repo, list)]?.runs;
     return Array.isArray(runs) && runs.length > 0 ? Math.max(...runs) : null;
   };
-  const vm = keys.some((key) => history[historyKey(repo, [key])]?.vm) || Boolean(history[historyKey(repo, keys)]?.vm);
-  const whole = longest(keys);
+  const vm = commands.some((one) => history[historyKey(repo, [one])]?.vm) || Boolean(history[historyKey(repo, commands)]?.vm);
+  const whole = longest(commands);
   if (whole !== null) return { ms: whole, vm };
   // つないだコマンドを初めて流すときは、それぞれのふだんの長さを足す。1つでも分からなければ、分からないとする。
-  const parts = keys.map((key) => longest([key]));
+  const parts = commands.map((one) => longest([one]));
   return { ms: parts.length > 0 && parts.every((ms) => ms !== null) ? parts.reduce((a, b) => a + b, 0) : null, vm };
 }
 
 function remember(job, ms, options = {}) {
-  if (!job.keys?.length) return;
+  if (!job.runs?.length) return;
   const locks = locksOf(options);
   locks.withMutex(RESOURCE, options, () => {
     const history = readJson(historyFile(options)) ?? {};
-    const key = historyKey(job.repo, job.keys);
+    const key = historyKey(job.repo, job.runs);
     history[key] = { runs: [...(ms === null ? [] : [ms]), ...(history[key]?.runs ?? [])].slice(0, RUNS_KEPT), at: nowOf(options), ...(job.vm ? { vm: true } : {}) };
     const kept = Object.entries(history).sort(([, a], [, b]) => (b.at ?? 0) - (a.at ?? 0)).slice(0, KEYS_KEPT);
     locks.writeAtomic(historyFile(options), JSON.stringify(Object.fromEntries(kept)));
@@ -373,6 +397,12 @@ function holdReason(job, jobs, measured, config, now, waited) {
 
 // --- 並んで待つ ---
 
+// 固まった流し手の VM が枠を使い続けないよう、止めて枠を空ける。空けるかは vm-checks の側が、鍵の見込みの時刻で決める。
+function reapVms(options) {
+  const file = path.join(__dirname, '..', '..', 'vm-checks', 'scripts', 'vm-lock.cjs');
+  if (fs.existsSync(file)) spawnSync(process.execPath, [file, 'reap', '--home', homeOf(options)], { stdio: 'ignore', timeout: 5 * MINUTE, windowsHide: true });
+}
+
 const repoName = (root) => {
   const worktree = /[\\/]([^\\/]+)[\\/]\.claude[\\/]worktrees[\\/][^\\/]+/.exec(root ?? '');
   return worktree ? worktree[1] : path.basename(repoRoot(root) ?? root ?? '') || '(場所不明)';
@@ -380,14 +410,16 @@ const repoName = (root) => {
 
 // コマンドから、列に載せる中身を作る。並ばなくてよいものは null。vm は VM の名前で、command の代わりに渡す（vm-checks の流し手）。
 function describe({ command, root, label, session, name, expectMs, vm }, options = {}) {
-  const kind = vm ? { queue: true, vm: true, keys: [`vm ${vm}`] } : classify(command, root, configOf(options).light);
+  const kind = vm ? { queue: true, vm: true, keys: [`vm ${vm}`], runs: [`vm ${vm}`] } : classify(command, root, configOf(options).light);
   if (!kind.queue) return null;
   const repo = repoName(root);
-  const known = usual(repo, kind.keys, options);
+  const known = usual(repo, kind.runs, options);
   const what = kind.keys.join(' + ') || command;
   return {
     repo,
     keys: kind.keys,
+    runs: kind.runs,
+    ...(kind.resident ? { resident: true } : {}),
     vm: kind.vm || known.vm,
     size: known.ms !== null && known.ms <= SMALL_MS ? 'small' : 'big',
     what: what.length > 80 ? `${what.slice(0, 79)}…` : what,
@@ -400,13 +432,14 @@ function describe({ command, root, label, session, name, expectMs, vm }, options
   };
 }
 
-// 今並んだら待つか。待つなら前にある処理の説明、すぐ始まるなら null。
-function wouldWait(fields, options = {}) {
+// 今並んだら待つか。待つならその理由、すぐ始まるなら null。
+async function wouldWait(fields, options = {}) {
   const now = nowOf(options);
   const jobs = read(options);
   const mine = { ...fields, id: '', seq: Infinity, state: 'waiting', process: process.pid };
-  const turn = turns([...jobs, mine], configOf(options), now).get('');
-  return turn.ok ? null : turn.why;
+  const config = configOf(options);
+  const turn = turns([...jobs, mine], config, now).get('');
+  return turn.ok ? holdReason(mine, jobs, await measure(fields.root), config, now, 0) : turn.why;
 }
 
 // 列に並び、自分の番が来て始めたら、その処理を返す。並ばなくてよいもの・もう並んだ処理の中では null。
@@ -429,6 +462,7 @@ async function takeTurn(input, { say = () => {}, signal, deadline = Infinity, op
   let clearSince = null;
   let failures = 0;
   let prunedAt = Date.now();
+  let reapedAt = 0;
   const show = (text) => {
     if (text !== shown) say(text);
     shown = text;
@@ -449,18 +483,24 @@ async function takeTurn(input, { say = () => {}, signal, deadline = Infinity, op
       const mine = jobs.find((other) => other.id === job.id);
       if (!mine) {
         // 列のファイルが消された・壊れたときは、並び直す。
-        job = join({ ...describe(input, options), process: input.process ?? process.pid }, options);
+        rejoin(job, options);
         continue;
       }
       const config = configOf(options);
       const turn = turns(jobs, config, now).get(job.id);
       if (!turn.ok) {
         [openSince, clearSince, held] = [null, null, false];
+        if (now - reapedAt >= REAP_MS && jobs.some((other) => other.vm && other.state === 'running')) {
+          reapedAt = now;
+          reapVms(options);
+        }
         const ahead = jobs.filter((other) => other.state !== 'running' && byOrder(other, mine) < 0).length;
         show(`${turn.why}（実行中 ${jobs.filter((other) => other.state === 'running').length}・自分の前に ${ahead}。列の id: ${job.id}）`);
       } else {
         openSince ??= now;
-        const reason = holdReason(mine, jobs, await measure(input.root), config, now, now - openSince);
+        const measured = await measure(input.root);
+        const hold = (self, others) => holdReason(self, others, measured, config, Date.now(), now - openSince);
+        const reason = hold(mine, jobs);
         if (reason) {
           [held, clearSince] = [true, null];
           show(`枠は空いているが、${reason}ので待っている（列の id: ${job.id}）`);
@@ -468,8 +508,9 @@ async function takeTurn(input, { say = () => {}, signal, deadline = Infinity, op
           if (now - openSince >= STUCK_MS) await notifyOnce('blocked', `重い処理を ${Math.round((now - openSince) / MINUTE)} 分始められない。${reason}。待っているのは「${mine.label ?? mine.what}」（${mine.repo}）`, options);
         } else {
           clearSince ??= now;
-          if (!held || now - clearSince >= SETTLE_MS) {
-            const started = start(job.id, options);
+          // 測っている間に止められていたら、始めずに先頭の確かめに戻る。
+          if (!signal?.aborted && (!held || now - clearSince >= SETTLE_MS)) {
+            const started = start(job.id, options, hold);
             if (started) return started;
           }
         }
@@ -480,6 +521,11 @@ async function takeTurn(input, { say = () => {}, signal, deadline = Infinity, op
       failures += 1;
       if (failures >= 10) {
         say(`列を扱えないので、並ばずに始める（${error.message}）`);
+        try {
+          leave(job.id, { options });
+        } catch {
+          // 外せなくても、受け持ちのプロセスが終われば外れる。
+        }
         return null;
       }
     }
@@ -596,10 +642,23 @@ async function runCommand(argv) {
   const say = (text) => process.stderr.write(`[heavy-queue] ${text}\n`);
   const abort = new AbortController();
   let child = null;
+  // 止めるときにシェルの子孫まで届くよう、プロセスグループを分ける（Windows には無い）。残った子孫が、空いた枠の外で動き続けないように。
+  const ownGroup = process.platform !== 'win32';
+  const signalChild = (name) => {
+    try {
+      if (ownGroup) process.kill(-child.pid, name);
+      else child.kill(name);
+    } catch {
+      // 既に終わっていてもよい。
+    }
+  };
+  let killing = null;
   for (const name of ['SIGHUP', 'SIGINT', 'SIGTERM']) {
     process.on(name, () => {
-      if (child) child.kill(name);
-      else abort.abort(Object.assign(new Error(`${name} を受けた`), { exitCode: 128 + os.constants.signals[name] }));
+      if (child) {
+        signalChild(name);
+        killing ??= setTimeout(() => signalChild('SIGKILL'), INTERRUPT_GRACE_MS);
+      } else abort.abort(Object.assign(new Error(`${name} を受けた`), { exitCode: 128 + os.constants.signals[name] }));
     });
   }
   // 引数に空白があるもの（bash -c の後など）は、引用して1つのコマンドの文に戻す。
@@ -615,17 +674,28 @@ async function runCommand(argv) {
     return error.exitCode ?? 1;
   }
   const unwatch = job ? watchOverrun(job) : () => {};
+  // 列を扱えなくても、コマンドの終了コードを返す（受け持ちのプロセスが終われば、列からも外れる）。
+  const free = (code) => {
+    unwatch();
+    try {
+      if (job) leave(job.id, { code });
+    } catch {
+      // 上のとおり。
+    }
+    job = null;
+  };
   if (job) yieldToUser();
+  if (job?.resident) setTimeout(() => free(), RESIDENT_HOLD_MS).unref();
   const code = await new Promise((resolve) => {
-    child = spawn(file, args, { stdio: 'inherit', env: job ? { ...process.env, [TICKET]: job.id } : process.env });
+    // グループを分けた処理は端末を読めないので、標準入力が端末のときは渡さない。
+    child = spawn(file, args, { stdio: [process.stdin.isTTY ? 'ignore' : 'inherit', 'inherit', 'inherit'], detached: ownGroup, env: job ? { ...process.env, [TICKET]: job.id } : process.env });
     child.on('error', (error) => {
       say(`起動できない: ${error.message}`);
       resolve(127);
     });
     child.on('exit', (exit, name) => resolve(exit ?? 128 + (os.constants.signals[name] ?? 0)));
   });
-  unwatch();
-  if (job) leave(job.id, { code });
+  free(code);
   return code;
 }
 
@@ -648,4 +718,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { MINUTE, SMALL_MS, TICKET, configOf, currentTicket, describe, holdReason, join, leave, leaveOf, prune, read, remember, start, statusText, takeTurn, top, turns, update, usual, watchOverrun, wouldWait, yieldToUser };
+module.exports = { MINUTE, RESIDENT_HOLD_MS, SMALL_MS, TICKET, configOf, currentTicket, describe, holdReason, join, leave, leaveOf, prune, read, remember, start, statusText, takeTurn, top, turns, update, usual, watchOverrun, wouldWait, yieldToUser };

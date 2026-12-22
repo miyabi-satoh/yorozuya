@@ -194,6 +194,7 @@ function acquire(options) {
   const deadline = clock() + (options.wait ?? 60) * 60 * 1000;
   const meta = { vm, kind };
   if (options.pidfile !== undefined) meta.pidfile = path.resolve(options.pidfile);
+  if (options.ticket !== undefined) meta.ticket = options.ticket;
   if (process.env.CLAUDE_CODE_SESSION_ID) meta.claudeSession = process.env.CLAUDE_CODE_SESSION_ID;
   const reaped = [];
   let noticed = -Infinity;
@@ -247,6 +248,14 @@ function loadQueue() {
   return fs.existsSync(file) ? require(file) : null;
 }
 
+// 止めた VM の流し手に、列の枠を空けさせる。もう並んだ処理の中で起動した VM なら、その処理は続いているので、VM の数からだけ外す。
+function freeTurns(queue, reaped, at) {
+  for (const { lock } of reaped) {
+    const own = queue.leaveOf(lock.process, at);
+    if (!own && lock.meta?.ticket) queue.update(lock.meta.ticket, { vm: false }, at);
+  }
+}
+
 // 列に並んでから鍵を取る。流し手（bash・PowerShell）が落ちれば、列からも外れる。
 async function acquireInTurn(options) {
   const queue = loadQueue();
@@ -266,11 +275,19 @@ async function acquireInTurn(options) {
   }
   let result;
   try {
-    result = acquire({ ...options, wait: Math.max(0, (deadline - Date.now()) / 60000) });
+    result = acquire({ ...options, ticket, wait: Math.max(0, (deadline - Date.now()) / 60000) });
+    freeTurns(queue, result.reaped, at);
   } finally {
     if (!result?.ok && !outer) queue.leaveOf(options.pid, at);
   }
   return { ...result, ...(ticket ? { ticket } : {}) };
+}
+
+function reapInTurn(options) {
+  const reaped = reap(options);
+  const queue = loadQueue();
+  if (queue) freeTurns(queue, reaped, { home: options.home });
+  return { reaped };
 }
 
 function releaseInTurn(options) {
@@ -340,7 +357,7 @@ async function main(argv) {
   }
   const { command, options } = parsed;
   try {
-    const result = command === 'reap' ? { reaped: reap(options) } : await { acquire: acquireInTurn, release: releaseInTurn, status, holds }[command](options);
+    const result = await { reap: reapInTurn, acquire: acquireInTurn, release: releaseInTurn, status, holds }[command](options);
     process.stdout.write(`${JSON.stringify(result)}\n`);
     return command === 'acquire' && !result.ok ? 3 : 0;
   } catch (error) {

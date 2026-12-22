@@ -53,7 +53,7 @@ function stripLiterals(command, quoted = [], bodies = []) {
     const line = lines[i];
     kept.push(line);
     // 開始の行は残し、次の行から終わりの語の行までを飛ばす。
-    for (const match of line.matchAll(/<<-?\s*(['"]?)(\w+)\1/g)) {
+    for (const match of line.matchAll(/(?<!<)<<-?\s*(['"]?)(\w+)\1/g)) {
       const body = [];
       while (i + 1 < lines.length && lines[i + 1].trim() !== match[2]) body.push(lines[++i]);
       i++;
@@ -96,7 +96,7 @@ function stripLiterals(command, quoted = [], bodies = []) {
 }
 
 // コマンドの頭に来ても、それ自体はコマンドの名前ではない語。
-const WRAPPERS = new Set(['time', 'env', 'nohup', 'exec', 'command', 'then', 'do', 'else', '{', '!']);
+const WRAPPERS = new Set(['time', 'env', 'nohup', 'exec', 'command', 'if', 'elif', 'while', 'until', 'then', 'do', 'else', '{', '!']);
 
 // 環境変数の前置や time・timeout などを除いた語の並びにする。
 function commandWords(segment) {
@@ -190,6 +190,8 @@ const PLACEHOLDER = /''|""/g;
 
 // 引用を空にした文の一部を、中身に戻す。引用1つだけならその中身（シェルの行）、ほかの語と並ぶなら引用したまま戻す。
 function restore(text, quotes) {
+  // 後ろに付いたファイルへの出力（'…' > log）は、送る文ではない。
+  text = text.replace(/\d*(?:>>?|<)\s*\S+/g, ' ');
   if (/^(?:''|"")$/.test(text.trim())) return quotes[0] ?? '';
   let next = 0;
   return text.replace(PLACEHOLDER, () => `"${(quotes[next++] ?? '').replace(/(["\\$`])/g, '\\$1')}"`);
@@ -259,11 +261,12 @@ function innerOf(words, segment, quotes, cwd) {
   }
   if (SHELLS.has(tool)) {
     const at = words.findIndex((word, i) => i > 0 && (/^-[a-z]*c$/.test(word) || /^-Command$/i.test(word)));
-    if (at > 0) return { text: tail(segment, quotes, offset + at + 1, /^$/).text, cwd };
+    // 流れるのは -c の次の語だけ。その後ろは、中の $0・$1 に入る。
+    if (at > 0 && /^(?:''|"")$/.test(words[at + 1] ?? '')) return { text: quotes[words.slice(0, at + 1).join(' ').match(PLACEHOLDER)?.length ?? 0] ?? '', cwd };
+    if (at > 0) return { text: words[at + 1] ?? '', cwd };
     const fileAt = words.findIndex((word, i) => i > 0 && !word.startsWith('-'));
     return fileAt > 0 ? { script: words[fileAt], quotes, cwd } : null;
   }
-  if (words[0] === 'source' || words[0] === '.') return { script: words[1], quotes, cwd };
   if (/[\\/]/.test(words[0]) && /\.(?:sh|bash|zsh)$/.test(words[0])) return { script: words[0], quotes, cwd };
   return null;
 }
@@ -287,12 +290,17 @@ function scriptText({ script, quotes, cwd }, bodies) {
 const MAX_DEPTH = 4;
 
 // コマンドの位置ごとに { words, via, cwd, moved, wrapper } を返す。cwd はそのコマンドが流れるフォルダー（分からなければ null）、
-// moved は cd などで場所が変わったか、wrapper は中身を続けて返したもの（bash x.sh など）か。
-function commandSegments(command, { cwd = null, via, depth = 0, moved = false } = {}) {
+// moved は cd などで場所が変わったか、wrapper は中身を続けて返したもの（bash x.sh など）か、outer は自分を中身に持つもの。
+function commandSegments(command, { cwd = null, via, depth = 0, moved = false, outer = null } = {}) {
   const quoted = [];
   const bodies = [];
   const segments = [];
-  const text = stripLiterals(command, quoted, bodies);
+  const text = stripLiterals(command, quoted, bodies)
+    // 2>&1・&> の & と、[[ … ]]・(( … )) の中の && や括弧は、コマンドの区切りではない。
+    .replace(/\d*[<>]&(?:\d+|-)/g, ' ')
+    .replace(/&>/g, '>')
+    .replace(/\[\[ .*? \]\]/g, (test) => test.replace(/[;&|()]/g, ' '))
+    .replace(/\$?\(\((.*?)\)\)/g, (_, inner) => (inner.match(PLACEHOLDER) ?? []).join(' '));
   // 区切りに分けると、サブシェル（`( … )`）の中か外かが分からなくなる。中の cd は外に効かないので、括弧がある
   // コマンドでは cd の先をたどらず、分からないものにする（cd の後の push は重いとみなす）。popd も戻り先を追わない。
   let plain = text;
@@ -302,14 +310,14 @@ function commandSegments(command, { cwd = null, via, depth = 0, moved = false } 
   for (const segment of text.split(/[;&|()\n]/)) {
     const quotes = quoted.slice(seen, (seen += (segment.match(PLACEHOLDER) ?? []).length));
     const words = commandWords(segment);
-    if (words.length === 0) continue;
+    if (words.length === 0 || words[0] === '}') continue;
     if (['cd', 'pushd', 'popd', 'Set-Location'].includes(words[0])) {
       moved = true;
       const args = words.slice(1).filter((word) => !['-P', '-L', '--'].includes(word));
       const dir = /^(?:''|"")$/.test(args[0] ?? '') ? quotes[0] : args[0];
       cwd = cwd && scoped && words[0] !== 'popd' ? (args.length === 0 ? os.homedir() : args.length === 1 ? resolveDir(cwd, dir) : null) : null;
     }
-    const found = { words, via, cwd, moved, wrapper: false };
+    const found = { words, via, cwd, moved, outer, wrapper: false };
     segments.push(found);
     if (depth >= MAX_DEPTH) continue;
     const inner = innerOf(words, segment, quotes, cwd);
@@ -317,9 +325,10 @@ function commandSegments(command, { cwd = null, via, depth = 0, moved = false } 
     const content = inner.script === undefined ? inner.text : scriptText(inner, bodies);
     if (!content) continue;
     found.wrapper = true;
+    found.script = inner.script !== undefined;
     // 列に並ぶ側が受け取るコマンドの全体（hook が、並んだら待つかを同じ読み方で見る）。
     if (inner.via === 'tab' || inner.via === 'queue') found.sent = { command: content, cwd: inner.cwd };
-    segments.push(...commandSegments(content, { cwd: inner.cwd, via: inner.via ?? via, depth: depth + 1, moved: moved || inner.via === 'pane' }));
+    segments.push(...commandSegments(content, { cwd: inner.cwd, via: inner.via ?? via, depth: depth + 1, moved: moved || inner.via === 'pane', outer: found }));
   }
   return segments;
 }
@@ -342,7 +351,7 @@ function toMatcher(spec) {
   throw new Error(`読めない指定: ${JSON.stringify(spec)}`);
 }
 
-// 終わらずに動き続けるもの（開発サーバー）。列では、始めの重い間だけ枠を使う（run-in-tab.mjs の --resident）。
+// 終わらずに動き続けるもの（開発サーバー）。列では、始めの重い間だけ枠を使う（heavy-queue.cjs の RESIDENT_HOLD_MS）。
 const DEFAULT_RESIDENT = [{ regex: `^${PM_PREFIX}(?: run(?:-script)?${PM_OPTIONS})? dev(?:[:._-][\\w:.-]*)?(?=\\s|$)` }, { regex: '^just dev(?:[:._-][\\w:.-]*)?(?=\\s|$)' }];
 
 function specList(raw, key) {
@@ -414,6 +423,16 @@ function justCommands(words, cwd) {
 
 const isVm = (words) => /(?:^|[\\/])vm\.(?:sh|ps1)(?:\s|$)|^just \S*-vm(?:\s|$)/.test(words.join(' '));
 
+// 自分か、自分を中身に持つもの（bash x.sh など）が、light に書いてあるか。
+function isLight(segment, context, config) {
+  for (let at = segment; at; at = at.outer) {
+    const git = gitCommand(at.words, at.cwd);
+    const { light } = context ? context.configAt(git.cwd) : config;
+    if (light.some((match) => match(git.words) !== null)) return true;
+  }
+  return false;
+}
+
 // コマンドの中の重い処理を { key, words, via, cwd, resident, vm } で返す。key は、設定か既定に当てはまった所（処理の種類の名前）。
 // context が無い呼び出しは、相対パスのまま prePush に渡す。
 function heavySegments(command, config, prePush, context) {
@@ -422,7 +441,7 @@ function heavySegments(command, config, prePush, context) {
     const git = gitCommand(segment.words, segment.cwd);
     const current = context ? context.configAt(git.cwd) : config;
     const first = (matchers) => matchers.reduce((key, match) => key ?? match(git.words), null);
-    if (first(current.light) !== null) continue;
+    if (isLight(segment, context, config)) continue;
     const resident = first(current.resident);
     let key = resident ?? first(current.heavy);
     if (key === null && current.defaults) {
@@ -459,7 +478,9 @@ const LIGHT_TOOLS = new Set(
 
 // 列に並ぶ側が使う。cwd で流すコマンドを { queue, resident, vm, keys } にする。
 //   queue: 列に並ぶか。重いと分かるものと、軽いと言い切れないもの（run-in-tab.mjs へ渡した、設定にも既定にも無いスクリプトなど）は並ぶ。
-//   keys: 処理の種類の名前（ふだんの長さを覚える単位）。
+//   resident: 重いものがどれも、終わらずに動き続けるものか。
+//   keys: 処理の種類の名前。
+//   runs: ふだんの長さを覚える単位。絞ったテストの長さで全体のテストを短いとみなさないよう、引数まで含める。
 function classify(command, cwd, extraLight = []) {
   let config;
   try {
@@ -477,11 +498,11 @@ function classify(command, cwd, extraLight = []) {
   const context = segmentContext(cwd, config);
   const heavy = heavySegments(command, config, undefined, context).filter(({ words }) => !light.some((match) => match(words) !== null));
   const unknown = commandSegments(command, { cwd }).filter(
-    ({ words, wrapper, cwd: at }) => !wrapper && !LIGHT_TOOLS.has(baseName(words[0])) && ![...light, ...context.configAt(at).light].some((match) => match(words) !== null),
+    (segment) => !segment.wrapper && !LIGHT_TOOLS.has(baseName(segment.words[0])) && !light.some((match) => match(segment.words) !== null) && !isLight(segment, context, config),
   );
   const named = heavy.length > 0 ? heavy.map(({ key }) => key) : unknown.map(({ words }) => words.filter((word) => !word.startsWith('-')).slice(0, 2).map(baseName).join(' '));
   const short = (key) => key.split(' ').map((word) => (/[\\/]/.test(word) ? baseName(word) : word)).join(' ');
-  return { queue: heavy.length > 0 || unknown.length > 0, resident: heavy.some((segment) => segment.resident), vm: [...heavy, ...unknown].some(({ words, vm }) => vm || isVm(words)), keys: [...new Set(named.map(short))] };
+  return { queue: heavy.length > 0 || unknown.length > 0, resident: heavy.length > 0 && heavy.every((segment) => segment.resident), vm: [...heavy, ...unknown].some(({ words, vm }) => vm || isVm(words)), keys: [...new Set(named.map(short))], runs: [...new Set((heavy.length > 0 ? heavy : unknown).map(({ words }) => words.join(' ').slice(0, 300)))] };
 }
 
 module.exports = { CONFIG_PATH, baseName, classify, commandSegments, hasPrePushHookAt, heavySegments, loadConfig, repoRoot, segmentContext, toMatcher };
