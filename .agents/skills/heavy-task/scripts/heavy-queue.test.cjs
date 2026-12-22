@@ -208,7 +208,7 @@ function cli(dir, ...args) {
 
 test('コマンド: run は終了コードを返し、中のコマンドに列の番号を渡して、終われば外れる', () => {
   const dir = home();
-  const print = 'console.log(process.env.HEAVY_QUEUE_ID, require("node:os").getPriority()); process.exit(3)';
+  const print = 'console.log(process.env.HEAVY_QUEUE_ID + " " + require("node:os").getPriority()); process.exit(3)';
   const result = cli(dir, 'run', '--label', '試し', '--', process.execPath, '-e', print);
   assert.equal(result.status, 3, result.stderr);
   assert.match(result.stdout, /^[0-9a-f]{4} [1-9]\d*$/m, '優先度を下げて流す');

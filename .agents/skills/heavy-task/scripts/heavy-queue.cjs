@@ -577,6 +577,12 @@ function topCommand([id]) {
   return job ? 0 : 1;
 }
 
+// シェルを挟まずに起動できるか。Windows で起動できるのは .exe だけで、pnpm などの .cmd はシェルが要る。
+function startsDirectly(name) {
+  if (process.platform !== 'win32' || /\.exe$/i.test(name)) return true;
+  return (process.env.PATH ?? '').split(path.delimiter).some((dir) => dir && fs.existsSync(path.join(dir, `${name}.exe`)));
+}
+
 async function runCommand(argv) {
   const at = argv.indexOf('--');
   const own = at < 0 ? argv : argv.slice(0, at);
@@ -600,7 +606,7 @@ async function runCommand(argv) {
   const line = command.length === 1 ? command[0] : command.map((word) => (/^[\w@%+=:,./~-]+$/.test(word) ? word : `'${word.replace(/'/g, "'\\''")}'`)).join(' ');
   // 1つにまとめたコマンドの文と、Windows の .cmd（pnpm など。直には起動できない）は、シェルに渡す。
   const { shellFor } = await import(pathToFileURL(path.join(__dirname, 'shell-choice.mjs')).href);
-  const [file, args] = command.length === 1 || process.platform === 'win32' ? shellFor(line, process.platform, process.env, fs.existsSync) : [command[0], command.slice(1)];
+  const [file, args] = command.length === 1 || !startsDirectly(command[0]) ? shellFor(line, process.platform, process.env, fs.existsSync) : [command[0], command.slice(1)];
   let job;
   try {
     job = await takeTurn({ command: line, root: process.cwd(), label: value('--label'), session: process.env.CLAUDE_CODE_SESSION_ID, expectMs: expect && expect * MINUTE }, { say, signal: abort.signal });
