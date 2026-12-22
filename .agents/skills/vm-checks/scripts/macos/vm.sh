@@ -105,43 +105,16 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 
 exists() { "$TART" get "$1" >/dev/null 2>&1; }
-# ホストの空きメモリ (MB)。launch.mjs --on auto と同じ測り方 (memory_pressure の free percentage × 総メモリ)
-free_mb() {
-  local percent total
-  percent=$(memory_pressure 2>/dev/null | awk -F': ' '/free percentage/ {gsub(/%/, "", $2); print $2}')
-  total=$(sysctl -n hw.memsize)
-  [[ "$percent" =~ ^[0-9]+$ ]] || { echo 0; return; }
-  echo $(( total / 1048576 * percent / 100 ))
-}
-# VM を起動してよい空きの下限 (MB)。VM_CHECKS_MIN_FREE_MB、~/.claude/vm-checks.json の tart.minFreeMB、0 の順
-min_free_mb() {
-  if [[ -n "${VM_CHECKS_MIN_FREE_MB:-}" ]]; then echo "$VM_CHECKS_MIN_FREE_MB"; return; fi
-  node -e 'try { const c = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); const v = c?.tart?.minFreeMB; console.log(Number.isInteger(v) && v >= 0 ? v : 0) } catch { console.log(0) }' "$HOME/.claude/vm-checks.json"
-}
-# 空きが下限に戻るまで、--wait の分まで待つ。VM はホストのメモリから 4GB を取るので、ほかの重い処理と並べると詰まる
-wait_memory() {
-  local floor free deadline noticed=-60
-  floor=$(min_free_mb)
-  [[ "$floor" =~ ^[0-9]+$ ]] || { echo "空きメモリの下限は MB の整数で書いてください: $floor" >&2; exit 2; }
-  (( floor > 0 )) || return 0
-  deadline=$((SECONDS + ${wait_minutes%.*} * 60))
-  while :; do
-    free=$(free_mb)
-    (( free >= floor )) && return 0
-    if (( SECONDS >= deadline )); then echo "ホストの空きメモリが ${free}MB のまま、下限の ${floor}MB に戻りませんでした" >&2; exit 3; fi
-    if (( SECONDS - noticed >= 60 )); then noticed=$SECONDS; echo "ホストの空きメモリが ${free}MB で、下限の ${floor}MB に戻るのを待っています" >&2; fi
-    sleep 15
-  done
-}
 acquire() {
-  local rc=0 what="$action $VM: ${1:-起動}"
+  local rc=0 out what="$action $VM: ${1:-起動}"
   mkdir -p "$STATE"
-  node "$LOCK" acquire --vm "$VM" --pid "$$" --kind tart --pidfile "$STATE/tart.pid" --minutes "$minutes" --wait "$wait_minutes" --what "${what:0:200}" >/dev/null || rc=$?
+  out=$(node "$LOCK" acquire --vm "$VM" --pid "$$" --kind tart --pidfile "$STATE/tart.pid" --minutes "$minutes" --wait "$wait_minutes" --what "${what:0:200}") || rc=$?
   if (( rc != 0 )); then
-    if (( rc == 3 )); then echo '待っても VM の枠が空きませんでした' >&2; exit 3; fi
+    if (( rc == 3 )); then echo '待っても番が来ませんでした' >&2; exit 3; fi
     exit 1
   fi
   locked=1
+  export_ticket "$out"
   rm -f "$STATE/tart.pid" "$STATE/env"
 }
 # 前の回が落ちて残した、この VM の複製を消す。鍵を持っているので、この VM の複製はどれも動いていない
@@ -448,7 +421,6 @@ create)
   TART_NO_AUTO_PRUNE= "$TART" clone "$image" "$VM"
   "$TART" set "$VM" --cpu "${VM_CHECKS_CPUS:-4}" --memory "${VM_CHECKS_MEM_MB:-4096}"
   TART_NAME=$VM
-  wait_memory
   boot "$STATE/create.log" --no-graphics
   rc=0; bootstrap || rc=$?
   shutdown_vm || rc=1
@@ -456,7 +428,6 @@ create)
   exit "$rc";;
 setup)
   TART_NAME=$VM
-  wait_memory
   # まず窓を出さずに起動し、許可がそろっていれば窓を出さずに終える
   boot "$STATE/setup-check.log" --no-graphics
   wait_agent 300 || { echo 'ゲストエージェントが答えません' >&2; exit 1; }
@@ -490,7 +461,6 @@ stage)
   TART_NAME="$VM-staging-part"; clone=$TART_NAME
   "$TART" clone "$VM" "$TART_NAME"
   "$TART" set "$TART_NAME" --display "${display}px@144" --no-display-refit
-  wait_memory
   boot "$STATE/stage.log" --no-graphics
   wait_agent 300 || { echo 'ゲストエージェントが答えません' >&2; exit 1; }
   guest -i bash -s "$display" < "$HERE/stage-macos.sh"
@@ -510,7 +480,6 @@ stage)
 run)
   TART_NAME="$VM-run-$$"; clone=$TART_NAME
   "$TART" clone "$source_vm" "$TART_NAME"
-  wait_memory
   boot "$out/tart.log" --no-graphics --no-audio --no-clipboard
   write_env
   if ! wait_agent "$((boot_minutes * 60))"; then

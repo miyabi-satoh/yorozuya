@@ -2,17 +2,20 @@
 // コマンドを hc・Herdr の別の端末（タブ）で流し、出力・終了コード・止まった理由をファイルに残す。
 // hc の端末（HC_TERMINAL_ID がある）なら hc の新しい端末、Herdr の中（HERDR_ENV=1）なら Herdr のタブ。
 //
-//   node run-in-tab.mjs [--label <用途>] [--cwd <場所>] [--dir <置き場>] [--tail <行数>] [--expect <分>] [--heavy <id>] -- '<コマンド>'
-//
-// 重い処理は、hook（guard-heavy-commands.cjs）が始めると決めたときに一覧（heavy-jobs.cjs）へ予約を載せる。
-// 待つ側がこのセッションの予約（--heavy で渡した id、--admit の id）を見つけ、タブの側が引き取って、処理の終わるまで載せておく。
+//   node run-in-tab.mjs [--label <用途>] [--cwd <場所>] [--dir <置き場>] [--tail <行数>] [--expect <分>] [--resident] -- '<コマンド>'
 //   node run-in-tab.mjs --attach <置き場> [--expect <分>]    待つ側だけが終わったときに、待ち直す
 //
-// --expect を過ぎても終わらなければ、タブの処理は止めずに、待つ側だけが EXIT_OVERRUN で返る。
+// タブの側は、マシンの重い処理の列（heavy-queue.cjs）に並び、番が来たら流す。軽いと分かるコマンド（sleep・gh など）だけなら並ばない。
+//
+// --expect は、番が来て始まってから終わるまでの見込み。過ぎても終わらなければ、タブの処理は止めずに、待つ側だけが EXIT_OVERRUN で返る。
 // バックグラウンドで待つエージェントは、待つ側が終わったときにしか起きないので、処理が詰まったまま眠り続けないための目覚まし。
+// 順番を待っている長さは数えない。
+//
+// --resident は、終わらずに動き続けるもの（開発サーバー）。始めの重い間（RESIDENT_HOLD_MS）だけ列の枠を使い、過ぎたら枠を空け、
+// 待つ側はタブを残して 0 で返る。
 //
 // 待つ側はタブの中の処理と別のプロセスなので、待つ側が打ち切られてもタブの処理は続く。
-// 置き場には job.json・output.log・exit.json ができる。
+// 置き場には job.json・output.log・started.json（始まった時刻）・exit.json ができる。
 import { execFileSync, spawn } from 'node:child_process';
 import { shellFor } from './shell-choice.mjs';
 import fs from 'node:fs';
@@ -22,8 +25,9 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { parseArgs } from 'node:util';
 
-// 重い処理の一覧（heavy-jobs.cjs）。hook が始めると決めて載せた予約を、タブの側が引き取り、処理の終わるまで載せておく。
-const heavyJobs = createRequire(import.meta.url)('./heavy-jobs.cjs');
+const require = createRequire(import.meta.url);
+const queue = require('./heavy-queue.cjs');
+const { classify } = require('./commands.cjs');
 
 const POLL_MS = 1000;
 // シェルの起動が遅い場合より長く、起動に失敗したのに気づくのが遅れすぎない長さ。
@@ -43,6 +47,8 @@ const CLOSED_TAB_GRACE_MS = 10_000;
 const EXIT_NO_RECORD = 125;
 // 見込みを過ぎても終わらないとき。timeout(1) と同じ値で、処理の失敗でなく待つのをやめたことを表す。
 const EXIT_OVERRUN = 124;
+// 開発サーバーの始めのビルドと起動に足りる長さ。
+const RESIDENT_HOLD_MS = Number(process.env.RUN_IN_TAB_RESIDENT_HOLD_MS) || 3 * 60_000;
 
 const herdr = (...args) => execFileSync('herdr', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 // hc の失敗は stderr に {"error":{"kind"}} で出る。kind を載せて投げる（restart-sessions の scripts/lib/hc.mjs と同じ読み方。変えるときは両方を直す）。
@@ -78,6 +84,8 @@ const inHerdr = () => !inHc() && process.env.HERDR_ENV === '1';
 const jobFile = (dir) => path.join(dir, 'job.json');
 const logFile = (dir) => path.join(dir, 'output.log');
 const exitFile = (dir) => path.join(dir, 'exit.json');
+const startedFile = (dir) => path.join(dir, 'started.json');
+const settledFile = (dir) => path.join(dir, 'settled.json');
 
 function readJson(file) {
   try {
@@ -88,14 +96,15 @@ function readJson(file) {
 }
 
 // タブの中で動く側。出力はタブの画面とログの両方へ出す。
-function runner(dir) {
+async function runner(dir) {
   const job = readJson(jobFile(dir));
   if (!job) {
     console.error(`job.json を読めません: ${dir}`);
     process.exit(2);
   }
   const log = fs.openSync(logFile(dir), 'a');
-  const startedAt = new Date();
+  const queuedAt = new Date();
+  let startedAt = queuedAt;
   // タブが閉じると画面へ書けなくなる。そこで落ちると止まった理由を残せない。
   process.stdout.on('error', () => {});
   process.stderr.on('error', () => {});
@@ -107,28 +116,12 @@ function runner(dir) {
       // ログを書けなくても、処理と exit.json は止めない。
     }
   };
-  write(process.stdout, `[run-in-tab] ${startedAt.toISOString()} 開始\n[run-in-tab] cwd: ${job.cwd}\n`);
-  // 一覧を扱えなくても、処理は流す。
-  const heavy = (fn) => {
-    if (!job.heavy) return;
-    try {
-      fn();
-    } catch {
-      // 一覧に載らないだけ。
-    }
-  };
-  heavy(() =>
-    heavyJobs.adopt(job.heavy, { process: process.pid, label: job.purpose, expectMs: job.expect ? job.expect * 60_000 : undefined, session: job.session, root: job.cwd, what: job.command.slice(0, 80) }),
-  );
-  // Windows では、呼び出し元の環境で見つけた Git Bash（job.bash）を先に使う。runner はタブ（hc の core・Herdr のペイン）の環境で動き、
-  // 呼び出し元の CLAUDE_CODE_GIT_BASH_PATH や PATH を継がないため。
-  const env = job.bash ? { ...process.env, CLAUDE_CODE_GIT_BASH_PATH: job.bash } : process.env;
-  const [shell, args] = shellFor(job.command, process.platform, env, fs.existsSync);
-  write(process.stdout, `[run-in-tab] shell: ${shell}\n[run-in-tab] $ ${job.command}\n`);
-  // 入力を待つコマンドが誰にも気づかれず止まり続けないよう、標準入力は渡さない。
+  write(process.stdout, `[run-in-tab] ${queuedAt.toISOString()} 受け付け\n[run-in-tab] cwd: ${job.cwd}\n`);
+  let child = null;
+  let interruptedBy = null;
+  const turn = new AbortController();
   // 止めるときにシェルの子孫まで届くよう、プロセスグループを分ける（Windows には無い）。
   const ownGroup = process.platform !== 'win32';
-  const child = spawn(shell, args, { cwd: job.cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: ownGroup });
   const signalChild = (name) => {
     try {
       if (ownGroup) process.kill(-child.pid, name);
@@ -137,11 +130,20 @@ function runner(dir) {
       // 既に終わっていてもよい。
     }
   };
-  child.stdout.on('data', (chunk) => write(process.stdout, chunk));
-  child.stderr.on('data', (chunk) => write(process.stderr, chunk));
+  for (const name of ['SIGHUP', 'SIGINT', 'SIGTERM']) {
+    process.on(name, () => {
+      if (child) signalChild(name);
+      // 続けて届いても、最初の理由を残し、強制終了の時刻を延ばさない。
+      if (interruptedBy) return;
+      interruptedBy = name;
+      if (child) setTimeout(() => signalChild('SIGKILL'), INTERRUPT_GRACE_MS);
+      else turn.abort(new Error('順番を待っている間に止められた'));
+    });
+  }
 
   let finished = false;
-  let interruptedBy = null;
+  let place = null;
+  let unwatch = () => {};
   const finish = (code, signal, error) => {
     if (finished) return;
     finished = true;
@@ -155,32 +157,73 @@ function runner(dir) {
       startedAt: startedAt.toISOString(),
       endedAt: endedAt.toISOString(),
       seconds: Math.round((endedAt - startedAt) / 1000),
+      waitedSeconds: Math.round((startedAt - queuedAt) / 1000),
     };
     write(process.stdout, `[run-in-tab] ${endedAt.toISOString()} 終了 ${describe(result)}\n`);
-    heavy(() => heavyJobs.end(job.heavy));
+    unwatch();
+    leaveQueue(place, code);
     // 途中まで書いた exit.json を待つ側が読まないよう、rename で置く。
     writeAtomic(exitFile(dir), JSON.stringify(result));
     process.exit(exitCode(result));
   };
-  for (const name of ['SIGHUP', 'SIGINT', 'SIGTERM']) {
-    process.on(name, () => {
-      signalChild(name);
-      // 続けて届いても、最初の理由を残し、強制終了の時刻を延ばさない。
-      if (interruptedBy) return;
-      interruptedBy = name;
-      setTimeout(() => signalChild('SIGKILL'), INTERRUPT_GRACE_MS);
-    });
+
+  // 列に並ぶ。もう並んだ処理の中から作られたタブ（job.ticket）は、その処理の枠で流す。
+  if (job.ticket) process.env[queue.TICKET] = job.ticket;
+  try {
+    place = await queue.takeTurn(
+      { command: job.command, root: job.cwd, label: job.purpose, session: job.session, name: job.owner, expectMs: job.expect ? job.expect * 60_000 : undefined },
+      { say: (text) => write(process.stdout, `[run-in-tab] ${text}\n`), signal: turn.signal },
+    );
+  } catch (error) {
+    finish(128 + (os.constants.signals[interruptedBy] ?? 0), null, error.message);
+    return;
   }
+  startedAt = new Date();
+  writeAtomic(startedFile(dir), JSON.stringify({ startedAt: startedAt.toISOString() }));
+  write(process.stdout, `[run-in-tab] ${startedAt.toISOString()} 開始\n`);
+  if (place) {
+    process.env[queue.TICKET] = place.id;
+    queue.yieldToUser();
+    unwatch = queue.watchOverrun(place);
+  }
+  if (job.resident) {
+    setTimeout(() => {
+      unwatch();
+      leaveQueue(place);
+      place = null;
+      writeAtomic(settledFile(dir), '{}');
+    }, RESIDENT_HOLD_MS);
+  }
+  // Windows では、呼び出し元の環境で見つけた Git Bash（job.bash）を先に使う。runner はタブ（hc の core・Herdr のペイン）の環境で動き、
+  // 呼び出し元の CLAUDE_CODE_GIT_BASH_PATH や PATH を継がないため。
+  const env = job.bash ? { ...process.env, CLAUDE_CODE_GIT_BASH_PATH: job.bash } : process.env;
+  const [shell, args] = shellFor(job.command, process.platform, env, fs.existsSync);
+  write(process.stdout, `[run-in-tab] shell: ${shell}\n[run-in-tab] $ ${job.command}\n`);
+  // 入力を待つコマンドが誰にも気づかれず止まり続けないよう、標準入力は渡さない。
+  child = spawn(shell, args, { cwd: job.cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: ownGroup });
+  child.stdout.on('data', (chunk) => write(process.stdout, chunk));
+  child.stderr.on('data', (chunk) => write(process.stderr, chunk));
+
   child.on('error', (error) => finish(127, null, error.message));
   child.on('exit', (code, signal) => setTimeout(() => finish(code, signal), OUTPUT_DRAIN_MS));
   child.on('close', (code, signal) => finish(code, signal));
 }
 
-function describe({ code, signal, interruptedBy, error, seconds }) {
+// 枠を空ける。列を扱えなくても、処理の結果は残す（受け持ちのプロセスが終われば、列からも外れる）。
+function leaveQueue(place, code) {
+  try {
+    if (place) queue.leave(place.id, { code });
+  } catch {
+    // 上のとおり。
+  }
+}
+
+function describe({ code, signal, interruptedBy, error, seconds, waitedSeconds }) {
   const parts = [signal ? `signal=${signal}` : `exit=${code}`];
   if (interruptedBy) parts.push(`タブの側が ${interruptedBy} を受けた`);
-  if (error) parts.push(`起動できなかった: ${error}`);
+  if (error) parts.push(`始まらなかった: ${error}`);
   parts.push(`${seconds}秒`);
+  if (waitedSeconds >= 5) parts.push(`その前に ${waitedSeconds}秒 順番を待った`);
   return parts.join(' ');
 }
 
@@ -257,7 +300,7 @@ function readTabScreen(job) {
 
 const screenCommand = (job) => (job.hc ? `hc read ${job.hc}` : `herdr pane read ${job.pane} --lines 20`);
 
-// FIX: Git Bash の `/c/...` は、Windows の node では `C:\c\...` と解決されるので、ドライブの形に直す（guard-heavy-commands.cjs の hasPrePushHookAt と同じ）。
+// FIX: Git Bash の `/c/...` は、Windows の node では `C:\c\...` と解決されるので、ドライブの形に直す（commands.cjs の resolveDir と同じ）。
 function fromGitBashPath(value) {
   return process.platform === 'win32' && typeof value === 'string' ? value.replace(/^\/([a-zA-Z])(\/|$)/, '$1:/') : value;
 }
@@ -291,18 +334,29 @@ async function waitFor(dir, tailLines, expectMinutes) {
     return 2;
   }
   const waitStarted = Date.now();
-  const deadline = expectMinutes === undefined ? Infinity : waitStarted + expectMinutes * 60_000;
+  // 見込みは始まってから数える。列に並ぶ前の版が作った置き場には started.json が無いので、待ち始めから数える。
+  const deadline = () => {
+    if (expectMinutes === undefined) return Infinity;
+    const startedAt = Date.parse(readJson(startedFile(dir))?.startedAt);
+    if (!Number.isFinite(startedAt)) return job.queued ? Infinity : waitStarted + expectMinutes * 60_000;
+    return Math.max(waitStarted, startedAt) + expectMinutes * 60_000;
+  };
   let paneCheckedAt = 0;
   let paneGoneAt = null;
   for (;;) {
     // 終わりの記録を読む前に時刻を見る。読んだ後に見ると、その間に終わった処理まで見込み超えにしてしまう。
-    const overdue = Date.now() >= deadline;
+    const overdue = Date.now() >= deadline();
     const result = readJson(exitFile(dir));
     if (result) {
       console.log(`--- ログの末尾 ${tailLines} 行 ---\n${tailOf(logFile(dir), tailLines)}\n---`);
       console.log(`${describe(result)}\nログ: ${logFile(dir)}`);
       closeTab(job);
       return exitCode(result);
+    }
+    if (fs.existsSync(settledFile(dir))) {
+      console.log(`--- ログの末尾 ${tailLines} 行 ---\n${tailOf(logFile(dir), tailLines)}\n---`);
+      console.log(`動き続けています。タブは残しています（${job.label}、${job.hc ?? job.tab}）。使い終わったら閉じてください。\nログ: ${logFile(dir)}`);
+      return 0;
     }
     if (paneGoneAt === null && Date.now() - paneCheckedAt >= PANE_CHECK_MS) {
       paneCheckedAt = Date.now();
@@ -332,7 +386,7 @@ function readArgs(argv) {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
-    options: Object.fromEntries(['label', 'cwd', 'dir', 'tail', 'attach', 'runner', 'expect', 'heavy'].map((name) => [name, { type: 'string' }])),
+    options: { ...Object.fromEntries(['label', 'cwd', 'dir', 'tail', 'attach', 'runner', 'expect'].map((name) => [name, { type: 'string' }])), resident: { type: 'boolean' } },
   });
   const tail = Number(values.tail ?? DEFAULT_TAIL_LINES);
   if (!Number.isInteger(tail) || tail < 1) throw new Error(`--tail は1以上の整数で書く: ${values.tail}`);
@@ -386,30 +440,33 @@ function callerBash() {
   return shell === 'pwsh' ? undefined : shell;
 }
 
-// hook が始めると決めて載せた、このセッションの予約を探して延ばす（--heavy で id を渡されたらその予約）。見つからなければ一覧に載せない。
-function heavyReservation(command, id) {
+// 列に並んで始まった処理の中から呼ばれたら、その処理の id。
+function parentTicket() {
   try {
-    return heavyJobs.claimTab({ session: process.env.CLAUDE_CODE_SESSION_ID, command, id }) ?? undefined;
+    return queue.currentTicket()?.id;
   } catch {
     return undefined;
   }
 }
 
-function start({ command, label, cwd, dir, expect, heavy }) {
+function start({ command, label, cwd, dir, expect, resident }) {
   const name = label ?? command.trim().split(/\s+/).slice(0, 2).join(' ');
   const jobDir = dir ? path.resolve(fromGitBashPath(dir)) : defaultDir(name);
   fs.mkdirSync(jobDir, { recursive: true });
   // 前の回の exit.json を、今の回の結果として読まないため。
   if (fs.existsSync(jobFile(jobDir))) throw new Error(`前の回の結果がある置き場です: ${jobDir}`);
   const jobCwd = path.resolve(fromGitBashPath(cwd) ?? process.cwd());
-  const tabName = `${ownerName(jobCwd)}: ${name}`;
+  // 終わる処理に付けると、終わる前に枠が空くので断る。
+  if (resident && !classify(command, jobCwd).resident) throw new Error("--resident は、終わらずに動き続けるもの（開発サーバー）にだけ付ける。既定に無いものは、リポジトリの .claude/heavy-commands.json の resident に書く");
+  const owner = ownerName(jobCwd);
+  const tabName = `${owner}: ${name}`;
   const bash = callerBash();
-  const heavyFields = { heavy: heavyReservation(command, heavy), session: process.env.CLAUDE_CODE_SESSION_ID, purpose: name, expect };
+  const queueFields = { queued: true, session: process.env.CLAUDE_CODE_SESSION_ID, owner, purpose: name, expect, resident, ticket: parentTicket() };
   const runCommand = `node "${fileURLToPath(import.meta.url)}" --runner "${jobDir}"`;
-  if (inHc()) return startInHc(jobDir, { command, cwd: jobCwd, label: tabName, bash, ...heavyFields });
+  if (inHc()) return startInHc(jobDir, { command, cwd: jobCwd, label: tabName, bash, ...queueFields });
   const workspace = process.env.HERDR_WORKSPACE_ID ? ['--workspace', process.env.HERDR_WORKSPACE_ID] : [];
   const created = JSON.parse(herdr('tab', 'create', ...workspace, '--cwd', jobCwd, '--label', tabName, '--no-focus')).result;
-  const job = { command, cwd: jobCwd, label: tabName, bash, ...heavyFields, pane: created.root_pane.pane_id, tab: created.tab.tab_id };
+  const job = { command, cwd: jobCwd, label: tabName, bash, ...queueFields, pane: created.root_pane.pane_id, tab: created.tab.tab_id };
   fs.writeFileSync(jobFile(jobDir), JSON.stringify(job, null, 2));
   // 待つ側が打ち切られても待ち直せるよう、始めにここへ出す。
   console.log(`タブ: ${tabName}（${job.tab}）\n置き場: ${jobDir}`);
@@ -492,7 +549,7 @@ async function main() {
     return 2;
   }
   if (options.runner) {
-    runner(options.runner);
+    await runner(options.runner);
     return null;
   }
   if (!inHc() && !inHerdr()) {

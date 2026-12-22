@@ -89,13 +89,14 @@ load_env() {
   set_ssh
 }
 acquire() {
-  local rc=0 what="$action $VM: ${1:-起動}"
-  node "$LOCK" acquire --vm "$VM" --pid "$$" --kind qemu --pidfile "$STATE/qemu.pid" --minutes "$minutes" --wait "$wait_minutes" --what "${what:0:200}" >/dev/null || rc=$?
+  local rc=0 out what="$action $VM: ${1:-起動}"
+  out=$(node "$LOCK" acquire --vm "$VM" --pid "$$" --kind qemu --pidfile "$STATE/qemu.pid" --minutes "$minutes" --wait "$wait_minutes" --what "${what:0:200}") || rc=$?
   if (( rc != 0 )); then
-    if (( rc == 3 )); then echo '待っても VM の枠が空きませんでした' >&2; exit 3; fi
+    if (( rc == 3 )); then echo '待っても番が来ませんでした' >&2; exit 3; fi
     exit 1
   fi
   locked=1
+  export_ticket "$out"
   rm -rf "$STATE"
   mkdir -p "$STATE"
 }
