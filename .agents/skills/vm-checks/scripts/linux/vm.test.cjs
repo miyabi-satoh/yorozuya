@@ -50,7 +50,7 @@ function start(env, args) {
     child.on('error', reject);
     child.on('close', (code, signal) => resolve({ code, signal, stdout, stderr }));
   });
-  return { child, done };
+  return { child, done, stderr: () => stderr };
 }
 async function until(fn, timeout = 10000) {
   const end = Date.now() + timeout;
@@ -76,11 +76,12 @@ test('終了コードを返し、VM と鍵を片付ける', { skip }, async (t) 
 });
 
 test('別の VM は枠が空くまで待つ', { skip, timeout: 60000 }, async (t) => {
-  const f = fixture(t), firstEnd = path.join(f.root, 'end'), secondStart = path.join(f.root, 'start');
-  const one = start(f.env, ['run', 't1', '--wait', '2', '--boot', '1', '--', 'sh', '-c', 'date +%s%N > "$1.start"; sleep 3; date +%s%N > "$1"', 'sh', firstEnd]);
+  const f = fixture(t), firstEnd = path.join(f.root, 'end'), go = path.join(f.root, 'go'), secondStart = path.join(f.root, 'start');
+  const one = start(f.env, ['run', 't1', '--wait', '2', '--boot', '1', '--', 'sh', '-c', 'date +%s%N > "$1.start"; i=0; while [ ! -e "$2" ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done; date +%s%N > "$1"', 'sh', firstEnd, go]);
   await until(() => fs.existsSync(`${firstEnd}.start`));
-  await delay(500);
   const two = start(f.env, ['run', 't2', '--wait', '2', '--boot', '1', '--', 'sh', '-c', 'date +%s%N > "$1"', 'sh', secondStart]);
+  await until(() => two.stderr().includes('大きい処理の枠が空くのを待っている'));
+  fs.writeFileSync(go, '');
   const [a, b] = await Promise.all([one.done, two.done]);
   assert.equal(a.code, 0, a.stderr); assert.equal(b.code, 0, b.stderr);
   assert.ok(BigInt(fs.readFileSync(secondStart, 'utf8').trim()) >= BigInt(fs.readFileSync(firstEnd, 'utf8').trim()));

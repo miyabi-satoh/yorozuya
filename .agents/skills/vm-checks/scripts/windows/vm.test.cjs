@@ -1,4 +1,4 @@
-const { test } = require('node:test');
+const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -58,13 +58,14 @@ function Invoke-GuestRun($s, $n, $u, $g, $a, $f, $ga, $i, $d, $b, $h) {
   Add-Content $env:TEST_LOG "start $n $([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
   # 見込みを過ぎて鍵を刈られ、次の流し手 (生きているテストのプロセス) が同じ VM の鍵を取った形にする
   if ($env:TEST_LOSE_LOCK) { & node $VmLock release --pid $PID | Out-Null; & node $VmLock acquire --vm $n --pid $env:TEST_OTHER_PID --kind hyperv --wait 0 | Out-Null }
-  Microsoft.PowerShell.Utility\\Start-Sleep -Seconds ([int]$env:TEST_SLEEP)
+  # TEST_HOLD のファイルが置かれるまで続ける。置かれなくても、20秒ほどで終わる
+  if ($env:TEST_HOLD) { for ($i = 0; $i -lt 400 -and -not (Test-Path $env:TEST_HOLD); $i++) { Microsoft.PowerShell.Utility\\Start-Sleep -Milliseconds 50 } }
   Add-Content $env:TEST_LOG "end $n $([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
   return [int]$env:TEST_CODE
 }
 `);
   // 重い処理の列は、資源を測らずに試し、並んだ処理の中で試しても、外の枠を引き継がない。
-  const env = { ...process.env, HEAVY_QUEUE_ID: '', HEAVY_QUEUE_DISK_GB: '100', HEAVY_QUEUE_POLL_MS: '50', USERPROFILE: root, VM_CHECKS_CONFIG: config, VM_CHECKS_HYPERV_SHIM: shim, TEST_LOG: log, TEST_SLEEP: '0', TEST_CODE: '0' };
+  const env = { ...process.env, HEAVY_QUEUE_ID: '', HEAVY_QUEUE_DISK_GB: '100', HEAVY_QUEUE_POLL_MS: '50', USERPROFILE: root, VM_CHECKS_CONFIG: config, VM_CHECKS_HYPERV_SHIM: shim, TEST_LOG: log, TEST_CODE: '0' };
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   return { root, guest, log, env };
 }
@@ -72,121 +73,125 @@ function start(env, args) {
   const p = spawn('pwsh', ['-NoProfile', '-File', runner, ...args], { env });
   let stdout = '', stderr = ''; p.stdout.on('data', x => stdout += x); p.stderr.on('data', x => stderr += x);
   const done = new Promise((resolve, reject) => { p.on('error', reject); p.on('close', code => resolve({ code, stdout, stderr })); });
-  return { p, done };
+  return { p, done, stderr: () => stderr };
 }
 function status(env) { return JSON.parse(spawnSync('node', [lock, 'status'], { env, encoding: 'utf8' }).stdout); }
 async function until(fn) { for (let i = 0; i < 300; i++) { if (fn()) return; await delay(50); } throw Error('待ち時間を過ぎました'); }
 
-test('終了コードと出力、停止と鍵の解放', { skip }, async t => {
-  const f = fixture(t), out = path.join(f.root, 'out');
-  const r = await start({ ...f.env, TEST_CODE: '7' }, ['run', 't1', '-Out', out, '-GuestScript', f.guest]).done;
-  assert.equal(r.code, 7, r.stderr); assert.match(fs.readFileSync(path.join(out, 'output.txt'), 'utf8'), /copied/);
-  assert.match(fs.readFileSync(f.log, 'utf8'), /stop t1/); assert.equal(status(f.env).slots[0].state, 'free');
-});
-test('別の VM は鍵が空くまで待つ', { skip, timeout: 60000 }, async t => {
-  const f = fixture(t);
-  const one = start({ ...f.env, TEST_SLEEP: '3' }, ['run', 't1', '-Out', path.join(f.root, 'a'), '-GuestScript', f.guest, '-Wait', '1']);
-  await until(() => fs.existsSync(f.log) && fs.readFileSync(f.log, 'utf8').includes('start t1'));
-  const two = start(f.env, ['run', 't2', '-Out', path.join(f.root, 'b'), '-GuestScript', f.guest, '-Wait', '1']);
-  const [a, b] = await Promise.all([one.done, two.done]); assert.equal(a.code, 0, a.stderr); assert.equal(b.code, 0, b.stderr);
-  const log = fs.readFileSync(f.log, 'utf8'); assert.ok(Number(log.match(/start t2 (\d+)/)[1]) >= Number(log.match(/end t1 (\d+)/)[1]));
-});
-test('引数と設定の誤りは鍵を取らない', { skip }, async t => {
-  const f = fixture(t); assert.equal((await start(f.env, ['run']).done).code, 2);
-  assert.equal((await start(f.env, ['run', 'missing', '-GuestScript', f.guest]).done).code, 1);
-  assert.equal(status(f.env).slots[0].state, 'free');
-});
-test('引数の誤りは使い方を標準エラーに出して 2 で終わる', { skip }, async t => {
-  const f = fixture(t);
-  for (const args of [['run'], ['status', 'x'], ['run', 't1', '-Unknown', 'x'], ['nope']]) {
-    const r = await start(f.env, args).done;
-    assert.equal(r.code, 2, args.join(' ')); assert.match(r.stderr, /vm\.ps1 run <VM> -GuestScript/, args.join(' ')); assert.equal(r.stdout, '', args.join(' '));
-  }
-});
-test('VM の中の処理が成功でも、出力を持ち帰れなければ失敗で終わる', { skip }, async t => {
-  const f = fixture(t), r = await start({ ...f.env, TEST_FAIL_COPY_BACK: '1' }, ['run', 't1', '-Out', path.join(f.root, 'out'), '-GuestScript', f.guest]).done;
-  assert.equal(r.code, 1, r.stderr); assert.match(fs.readFileSync(f.log, 'utf8'), /stop t1/); assert.equal(status(f.env).slots[0].state, 'free');
-});
-test('鍵を刈られていたら、次の流し手の VM を止めず、その鍵も外さない', { skip }, async t => {
-  const f = fixture(t), r = await start({ ...f.env, TEST_LOSE_LOCK: '1', TEST_OTHER_PID: String(process.pid) }, ['run', 't1', '-Out', path.join(f.root, 'out'), '-GuestScript', f.guest]).done;
-  assert.equal(r.code, 0, r.stderr); assert.doesNotMatch(fs.readFileSync(f.log, 'utf8').split(/end t1/)[1], /stop t1/); assert.match(r.stderr + r.stdout, /VM は止めません/);
-  const slot = status(f.env).slots[0]; assert.equal(slot.state, 'held'); assert.match(JSON.stringify(slot), new RegExp(String(process.pid)));
-});
-test('停止に失敗したら鍵を残す', { skip }, async t => {
-  const f = fixture(t), run = start({ ...f.env, TEST_FAIL_STOP: '1' }, ['run', 't1', '-Out', path.join(f.root, 'out'), '-GuestScript', f.guest]);
-  await run.done; const slot = status(f.env).slots[0]; assert.notEqual(slot.state, 'free');
-  assert.match(JSON.stringify(slot), new RegExp(String(run.p.pid)));
-});
-test('setup は ISO を外してからチェックポイントを取る', { skip }, async t => {
-  const f = fixture(t); const r = await start(f.env, ['setup', 't1']).done; assert.equal(r.code, 0, r.stderr);
-  const log = fs.readFileSync(f.log, 'utf8').split(/\r?\n/).filter(Boolean);
-  assert.deepEqual(log.filter(x => /^(firmware-disk|eject|update|base|winget|ime|window|checkpoint)/.test(x)), ['firmware-disk', 'eject', 'update', 'base', 'winget', 'ime', 'firmware-disk', 'checkpoint clean (new)']);
-  assert.equal(status(f.env).slots[0].state, 'free');
-});
-test('setup はきれいな状態を作り直したら、撮影用のチェックポイントを消す', { skip }, async t => {
-  const f = fixture(t); const r = await start({ ...f.env, TEST_STAGING_EXISTS: '1' }, ['setup', 't1']).done; assert.equal(r.code, 0, r.stderr);
-  assert.match(fs.readFileSync(f.log, 'utf8'), /checkpoint clean \(new\)\r?\nremove staging/); assert.match(r.stdout, /stage t1/);
-});
-test('setup は ISO を外せなければチェックポイントを取らない', { skip }, async t => {
-  const f = fixture(t); const r = await start({ ...f.env, TEST_STUCK_DVD: '1', TEST_STAGING_EXISTS: '1' }, ['setup', 't1']).done;
-  assert.equal(r.code, 1); assert.match(r.stderr, /ISO を外せませんでした/); assert.doesNotMatch(fs.readFileSync(f.log, 'utf8'), /checkpoint|update|remove/);
-});
-test('setup は manualStep の手順を待ってからチェックポイントを取る', { skip }, async t => {
-  const f = fixture(t); const r = await start(f.env, ['setup', 't3']).done; assert.equal(r.code, 0, r.stderr);
-  assert.match(r.stdout, /SAC をオンにする/); assert.match(fs.readFileSync(f.log, 'utf8'), /ime\r?\nwindow\r?\nfirmware-disk\r?\ncheckpoint/);
-});
-test('stage はきれいな状態から解像度と見た目を変え、確かめてから撮影用のチェックポイントを取る', { skip }, async t => {
-  const f = fixture(t); const r = await start(f.env, ['stage', 't1']).done; assert.equal(r.code, 0, r.stderr);
-  const log = fs.readFileSync(f.log, 'utf8').split(/\r?\n/).filter(x => /^(restore|shutdown|display|policy|guest|restart|checkpoint)/.test(x));
-  assert.deepEqual(log, ['restore clean', 'shutdown', 'display 3840 x 2160', 'policy', 'guest staging-look.ps1 interactive=True hidden=False args=200', 'restart',
-    'guest staging-check.ps1 interactive=True hidden=False args=3840,2160,200', 'checkpoint staging (new)']);
-  assert.equal(status(f.env).slots[0].state, 'free');
-});
-test('stage は確かめに失敗したらチェックポイントを取らない', { skip }, async t => {
-  const f = fixture(t); const r = await start({ ...f.env, TEST_CODE: '1' }, ['stage', 't1']).done;
-  assert.equal(r.code, 1); assert.doesNotMatch(fs.readFileSync(f.log, 'utf8'), /checkpoint/); assert.equal(status(f.env).slots[0].state, 'free');
-});
-test('run -Staging は撮影用のチェックポイントから、窓を出さずに Interactive で流す', { skip }, async t => {
-  const f = fixture(t); const r = await start(f.env, ['run', 't1', '-Staging', '-Out', path.join(f.root, 'out'), '-GuestScript', f.guest]).done;
-  assert.equal(r.code, 0, r.stderr); const log = fs.readFileSync(f.log, 'utf8');
-  assert.match(log, /restore staging/); assert.match(log, /guest guest\.ps1 interactive=True hidden=True/);
-});
-test('run -Staging は撮影用のチェックポイントが無ければ stage を案内して鍵を取らない', { skip }, async t => {
-  const f = fixture(t); const r = await start({ ...f.env, TEST_MISSING_CHECKPOINT: 'staging' }, ['run', 't1', '-Staging', '-GuestScript', f.guest]).done;
-  assert.equal(r.code, 1); assert.match(r.stderr, /vm\.ps1 stage t1/); assert.equal(status(f.env).slots[0].state, 'free');
-});
-test('variant はきれいな状態から起動し、manualStep の手順を待ってから別のチェックポイントを取る', { skip }, async t => {
-  const f = fixture(t); const r = await start(f.env, ['variant', 't4', 'sac']).done; assert.equal(r.code, 0, r.stderr);
-  const log = fs.readFileSync(f.log, 'utf8').split(/\r?\n/).filter(x => /^(restore|window|checkpoint)/.test(x));
-  assert.deepEqual(log, ['restore clean', 'window', 'checkpoint sac (new)']); assert.match(r.stdout, /SAC をオンにする/);
-  assert.equal(status(f.env).slots[0].state, 'free');
-});
-test('variant は設定の variants にない名前なら、綴りの大文字と小文字だけが違っても鍵を取らない', { skip }, async t => {
-  const f = fixture(t);
-  for (const args of [['variant', 't1', 'sac'], ['variant', 't4', 'SAC']]) {
-    const r = await start(f.env, args).done;
-    assert.equal(r.code, 1); assert.match(r.stderr, /variants にありません/); assert.ok(!fs.existsSync(f.log)); assert.equal(status(f.env).slots[0].state, 'free');
-  }
-});
-test('variants の名前は、きれいな状態のチェックポイントや、大文字と小文字だけが違うほかの名前と同じにできない', { skip }, async t => {
-  const f = fixture(t);
-  for (const [vm, name] of [['t5', 'clean'], ['t6', 'SAC']]) {
-    const r = await start(f.env, ['setup', vm]).done;
-    assert.equal(r.code, 1); assert.match(r.stderr, new RegExp(`variants の名前 ${name}`)); assert.ok(!fs.existsSync(f.log));
-  }
-});
-test('setup はきれいな状態を作り直したら、variants のチェックポイントも消す', { skip }, async t => {
-  const f = fixture(t); const r = await start({ ...f.env, TEST_STAGING_EXISTS: '1' }, ['setup', 't4']).done; assert.equal(r.code, 0, r.stderr);
-  assert.match(fs.readFileSync(f.log, 'utf8'), /checkpoint clean \(new\)\r?\nremove staging\r?\nremove sac/); assert.match(r.stdout, /vm\.ps1 variant t4 sac/);
-});
-test('run -Variant はそのチェックポイントから流し、無ければ variant を案内して鍵を取らない', { skip }, async t => {
-  const f = fixture(t); const r = await start(f.env, ['run', 't4', '-Variant', 'sac', '-Out', path.join(f.root, 'out'), '-GuestScript', f.guest]).done;
-  assert.equal(r.code, 0, r.stderr); assert.match(fs.readFileSync(f.log, 'utf8'), /restore sac/);
-  const g = fixture(t); const missing = await start({ ...g.env, TEST_MISSING_CHECKPOINT: 'sac' }, ['run', 't4', '-Variant', 'sac', '-GuestScript', g.guest]).done;
-  assert.equal(missing.code, 1); assert.match(missing.stderr, /vm\.ps1 variant t4 sac/); assert.equal(status(g.env).slots[0].state, 'free');
-});
-test('run は -Staging と -Variant を一緒に受けない', { skip }, async t => {
-  const f = fixture(t); const r = await start(f.env, ['run', 't4', '-Staging', '-Variant', 'sac', '-GuestScript', f.guest]).done; assert.equal(r.code, 2);
+// 1件ごとに pwsh の起動を待つので、並べて流す。鍵・列・ログはどれも fixture のフォルダーに分かれている
+describe('コマンド', { concurrency: 3 }, () => {
+  test('終了コードと出力、停止と鍵の解放', { skip }, async t => {
+    const f = fixture(t), out = path.join(f.root, 'out');
+    const r = await start({ ...f.env, TEST_CODE: '7' }, ['run', 't1', '-Out', out, '-GuestScript', f.guest]).done;
+    assert.equal(r.code, 7, r.stderr); assert.match(fs.readFileSync(path.join(out, 'output.txt'), 'utf8'), /copied/);
+    assert.match(fs.readFileSync(f.log, 'utf8'), /stop t1/); assert.equal(status(f.env).slots[0].state, 'free');
+  });
+  test('別の VM は鍵が空くまで待つ', { skip, timeout: 60000 }, async t => {
+    const f = fixture(t), hold = path.join(f.root, 'go');
+    const one = start({ ...f.env, TEST_HOLD: hold }, ['run', 't1', '-Out', path.join(f.root, 'a'), '-GuestScript', f.guest, '-Wait', '1']);
+    await until(() => fs.existsSync(f.log) && fs.readFileSync(f.log, 'utf8').includes('start t1'));
+    const two = start(f.env, ['run', 't2', '-Out', path.join(f.root, 'b'), '-GuestScript', f.guest, '-Wait', '1']);
+    await until(() => two.stderr().includes('大きい処理の枠が空くのを待っている')); fs.writeFileSync(hold, '');
+    const [a, b] = await Promise.all([one.done, two.done]); assert.equal(a.code, 0, a.stderr); assert.equal(b.code, 0, b.stderr);
+    const log = fs.readFileSync(f.log, 'utf8'); assert.ok(Number(log.match(/start t2 (\d+)/)[1]) >= Number(log.match(/end t1 (\d+)/)[1]));
+  });
+  test('引数と設定の誤りは鍵を取らない', { skip }, async t => {
+    const f = fixture(t); assert.equal((await start(f.env, ['run']).done).code, 2);
+    assert.equal((await start(f.env, ['run', 'missing', '-GuestScript', f.guest]).done).code, 1);
+    assert.equal(status(f.env).slots[0].state, 'free');
+  });
+  test('引数の誤りは使い方を標準エラーに出して 2 で終わる', { skip }, async t => {
+    const f = fixture(t);
+    for (const args of [['run'], ['status', 'x'], ['run', 't1', '-Unknown', 'x'], ['nope']]) {
+      const r = await start(f.env, args).done;
+      assert.equal(r.code, 2, args.join(' ')); assert.match(r.stderr, /vm\.ps1 run <VM> -GuestScript/, args.join(' ')); assert.equal(r.stdout, '', args.join(' '));
+    }
+  });
+  test('VM の中の処理が成功でも、出力を持ち帰れなければ失敗で終わる', { skip }, async t => {
+    const f = fixture(t), r = await start({ ...f.env, TEST_FAIL_COPY_BACK: '1' }, ['run', 't1', '-Out', path.join(f.root, 'out'), '-GuestScript', f.guest]).done;
+    assert.equal(r.code, 1, r.stderr); assert.match(fs.readFileSync(f.log, 'utf8'), /stop t1/); assert.equal(status(f.env).slots[0].state, 'free');
+  });
+  test('鍵を刈られていたら、次の流し手の VM を止めず、その鍵も外さない', { skip }, async t => {
+    const f = fixture(t), r = await start({ ...f.env, TEST_LOSE_LOCK: '1', TEST_OTHER_PID: String(process.pid) }, ['run', 't1', '-Out', path.join(f.root, 'out'), '-GuestScript', f.guest]).done;
+    assert.equal(r.code, 0, r.stderr); assert.doesNotMatch(fs.readFileSync(f.log, 'utf8').split(/end t1/)[1], /stop t1/); assert.match(r.stderr + r.stdout, /VM は止めません/);
+    const slot = status(f.env).slots[0]; assert.equal(slot.state, 'held'); assert.match(JSON.stringify(slot), new RegExp(String(process.pid)));
+  });
+  test('停止に失敗したら鍵を残す', { skip }, async t => {
+    const f = fixture(t), run = start({ ...f.env, TEST_FAIL_STOP: '1' }, ['run', 't1', '-Out', path.join(f.root, 'out'), '-GuestScript', f.guest]);
+    await run.done; const slot = status(f.env).slots[0]; assert.notEqual(slot.state, 'free');
+    assert.match(JSON.stringify(slot), new RegExp(String(run.p.pid)));
+  });
+  test('setup は ISO を外してからチェックポイントを取る', { skip }, async t => {
+    const f = fixture(t); const r = await start(f.env, ['setup', 't1']).done; assert.equal(r.code, 0, r.stderr);
+    const log = fs.readFileSync(f.log, 'utf8').split(/\r?\n/).filter(Boolean);
+    assert.deepEqual(log.filter(x => /^(firmware-disk|eject|update|base|winget|ime|window|checkpoint)/.test(x)), ['firmware-disk', 'eject', 'update', 'base', 'winget', 'ime', 'firmware-disk', 'checkpoint clean (new)']);
+    assert.equal(status(f.env).slots[0].state, 'free');
+  });
+  test('setup はきれいな状態を作り直したら、撮影用のチェックポイントを消す', { skip }, async t => {
+    const f = fixture(t); const r = await start({ ...f.env, TEST_STAGING_EXISTS: '1' }, ['setup', 't1']).done; assert.equal(r.code, 0, r.stderr);
+    assert.match(fs.readFileSync(f.log, 'utf8'), /checkpoint clean \(new\)\r?\nremove staging/); assert.match(r.stdout, /stage t1/);
+  });
+  test('setup は ISO を外せなければチェックポイントを取らない', { skip }, async t => {
+    const f = fixture(t); const r = await start({ ...f.env, TEST_STUCK_DVD: '1', TEST_STAGING_EXISTS: '1' }, ['setup', 't1']).done;
+    assert.equal(r.code, 1); assert.match(r.stderr, /ISO を外せませんでした/); assert.doesNotMatch(fs.readFileSync(f.log, 'utf8'), /checkpoint|update|remove/);
+  });
+  test('setup は manualStep の手順を待ってからチェックポイントを取る', { skip }, async t => {
+    const f = fixture(t); const r = await start(f.env, ['setup', 't3']).done; assert.equal(r.code, 0, r.stderr);
+    assert.match(r.stdout, /SAC をオンにする/); assert.match(fs.readFileSync(f.log, 'utf8'), /ime\r?\nwindow\r?\nfirmware-disk\r?\ncheckpoint/);
+  });
+  test('stage はきれいな状態から解像度と見た目を変え、確かめてから撮影用のチェックポイントを取る', { skip }, async t => {
+    const f = fixture(t); const r = await start(f.env, ['stage', 't1']).done; assert.equal(r.code, 0, r.stderr);
+    const log = fs.readFileSync(f.log, 'utf8').split(/\r?\n/).filter(x => /^(restore|shutdown|display|policy|guest|restart|checkpoint)/.test(x));
+    assert.deepEqual(log, ['restore clean', 'shutdown', 'display 3840 x 2160', 'policy', 'guest staging-look.ps1 interactive=True hidden=False args=200', 'restart',
+      'guest staging-check.ps1 interactive=True hidden=False args=3840,2160,200', 'checkpoint staging (new)']);
+    assert.equal(status(f.env).slots[0].state, 'free');
+  });
+  test('stage は確かめに失敗したらチェックポイントを取らない', { skip }, async t => {
+    const f = fixture(t); const r = await start({ ...f.env, TEST_CODE: '1' }, ['stage', 't1']).done;
+    assert.equal(r.code, 1); assert.doesNotMatch(fs.readFileSync(f.log, 'utf8'), /checkpoint/); assert.equal(status(f.env).slots[0].state, 'free');
+  });
+  test('run -Staging は撮影用のチェックポイントから、窓を出さずに Interactive で流す', { skip }, async t => {
+    const f = fixture(t); const r = await start(f.env, ['run', 't1', '-Staging', '-Out', path.join(f.root, 'out'), '-GuestScript', f.guest]).done;
+    assert.equal(r.code, 0, r.stderr); const log = fs.readFileSync(f.log, 'utf8');
+    assert.match(log, /restore staging/); assert.match(log, /guest guest\.ps1 interactive=True hidden=True/);
+  });
+  test('run -Staging は撮影用のチェックポイントが無ければ stage を案内して鍵を取らない', { skip }, async t => {
+    const f = fixture(t); const r = await start({ ...f.env, TEST_MISSING_CHECKPOINT: 'staging' }, ['run', 't1', '-Staging', '-GuestScript', f.guest]).done;
+    assert.equal(r.code, 1); assert.match(r.stderr, /vm\.ps1 stage t1/); assert.equal(status(f.env).slots[0].state, 'free');
+  });
+  test('variant はきれいな状態から起動し、manualStep の手順を待ってから別のチェックポイントを取る', { skip }, async t => {
+    const f = fixture(t); const r = await start(f.env, ['variant', 't4', 'sac']).done; assert.equal(r.code, 0, r.stderr);
+    const log = fs.readFileSync(f.log, 'utf8').split(/\r?\n/).filter(x => /^(restore|window|checkpoint)/.test(x));
+    assert.deepEqual(log, ['restore clean', 'window', 'checkpoint sac (new)']); assert.match(r.stdout, /SAC をオンにする/);
+    assert.equal(status(f.env).slots[0].state, 'free');
+  });
+  test('variant は設定の variants にない名前なら、綴りの大文字と小文字だけが違っても鍵を取らない', { skip }, async t => {
+    const f = fixture(t);
+    for (const args of [['variant', 't1', 'sac'], ['variant', 't4', 'SAC']]) {
+      const r = await start(f.env, args).done;
+      assert.equal(r.code, 1); assert.match(r.stderr, /variants にありません/); assert.ok(!fs.existsSync(f.log)); assert.equal(status(f.env).slots[0].state, 'free');
+    }
+  });
+  test('variants の名前は、きれいな状態のチェックポイントや、大文字と小文字だけが違うほかの名前と同じにできない', { skip }, async t => {
+    const f = fixture(t);
+    for (const [vm, name] of [['t5', 'clean'], ['t6', 'SAC']]) {
+      const r = await start(f.env, ['setup', vm]).done;
+      assert.equal(r.code, 1); assert.match(r.stderr, new RegExp(`variants の名前 ${name}`)); assert.ok(!fs.existsSync(f.log));
+    }
+  });
+  test('setup はきれいな状態を作り直したら、variants のチェックポイントも消す', { skip }, async t => {
+    const f = fixture(t); const r = await start({ ...f.env, TEST_STAGING_EXISTS: '1' }, ['setup', 't4']).done; assert.equal(r.code, 0, r.stderr);
+    assert.match(fs.readFileSync(f.log, 'utf8'), /checkpoint clean \(new\)\r?\nremove staging\r?\nremove sac/); assert.match(r.stdout, /vm\.ps1 variant t4 sac/);
+  });
+  test('run -Variant はそのチェックポイントから流し、無ければ variant を案内して鍵を取らない', { skip }, async t => {
+    const f = fixture(t); const r = await start(f.env, ['run', 't4', '-Variant', 'sac', '-Out', path.join(f.root, 'out'), '-GuestScript', f.guest]).done;
+    assert.equal(r.code, 0, r.stderr); assert.match(fs.readFileSync(f.log, 'utf8'), /restore sac/);
+    const g = fixture(t); const missing = await start({ ...g.env, TEST_MISSING_CHECKPOINT: 'sac' }, ['run', 't4', '-Variant', 'sac', '-GuestScript', g.guest]).done;
+    assert.equal(missing.code, 1); assert.match(missing.stderr, /vm\.ps1 variant t4 sac/); assert.equal(status(g.env).slots[0].state, 'free');
+  });
+  test('run は -Staging と -Variant を一緒に受けない', { skip }, async t => {
+    const f = fixture(t); const r = await start(f.env, ['run', 't4', '-Staging', '-Variant', 'sac', '-GuestScript', f.guest]).done; assert.equal(r.code, 2);
+  });
 });
 test('VM へのコピーは共有違反のときだけ送り直し、直らなければ止める', { skip }, t => {
   const f = fixture(t), script = path.join(f.root, 'copy.ps1');
