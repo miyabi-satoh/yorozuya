@@ -101,8 +101,10 @@ function readJson(file) {
 
 const atLeast = (value, min, fallback) => (Number.isFinite(value) && value >= min ? value : fallback);
 
-// ADR: 大きい処理の枠は、メモリが 12 GiB より少ないマシンで 1、ほかで 2 を既定にする。VM・e2e・全体のビルドはどれも 2〜4 GiB を使い、
-// 8 GiB のマシンでは2つ重ねるとスワップで詰まり、16 GiB のマシンでは2つまで重ねると待ちがほとんど出ない（2026-12-22 に、3台の記録で見積もった）。
+// ADR: 大きい処理の枠の既定は、メモリの量によらず 1。全体のビルドや e2e は1つで CPU をほぼ使い切るので、重ねても全部が
+// 終わる時刻はほとんど早まらず、どの結果も最後まで出ない。順に動かせば、先の結果から早く届く（1つ5分の処理が4つなら、20分後に4つでなく、
+// 5分ごとに1つ）。重ねると、時間切れでテストが落ちることもある（2026-12-23 に、16 GiB のマシンで、ほかのビルドと重なって CPU の空きが
+// 0% になり、e2e の4件が5秒の待ちの時間切れになった）。
 // 始める前に要るメモリの空きの既定は、総メモリの4分の1（2 GiB 以上）。16 GiB のマシンで、空きが 4 GiB ほどのときに VM と全体のビルドが
 // 重なり、空きが 0.6 GiB まで減った（2026-12-22 に実際に起きた）。VM には、起動すると減る分を足す。
 function configOf(options = {}) {
@@ -110,7 +112,7 @@ function configOf(options = {}) {
   const vm = readJson(path.join(homeOf(options), '.claude', 'vm-checks.json'))?.max;
   const memoryFloorMB = atLeast(raw.memoryFloorMB, 0, Math.max(2048, Math.round(os.totalmem() / MB / 4)));
   return {
-    big: atLeast(raw.big, 1, os.totalmem() < 12 * 1024 * MB ? 1 : 2),
+    big: atLeast(raw.big, 1, 1),
     small: atLeast(raw.small, 0, 1),
     vm: atLeast(vm, 1, 1),
     memoryFloorMB,

@@ -120,9 +120,10 @@ test('VM を使った処理は、失敗した回からも覚える', () => {
   assert.equal(describe().vm, true);
 });
 
-test('設定が無ければ、枠はメモリの量で決める。読めない値は既定にする', () => {
-  assert.equal(queue.configOf({ home: home({}) }).big, os.totalmem() < 12 * 1024 ** 3 ? 1 : 2);
+test('設定が無ければ、大きい処理の枠は1つ。読めない値は既定にする', () => {
+  assert.equal(queue.configOf({ home: home({}) }).big, 1);
   const config = queue.configOf({ home: home({ big: 0, small: 'x', diskFloorGB: 10, memoryFloorMB: 3000 }) });
+  assert.equal(config.big, 1);
   assert.equal(config.small, 1);
   assert.equal(config.diskFloorGB, 10);
   assert.equal(config.vmMemoryFloorMB, 5500);
