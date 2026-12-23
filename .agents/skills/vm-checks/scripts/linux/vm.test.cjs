@@ -89,8 +89,11 @@ test('別の VM は枠が空くまで待つ', { skip, timeout: 60000 }, async (t
 
 test('落ちた流し手の VM を次の流し手が止める', { skip, timeout: 60000 }, async (t) => {
   const f = fixture(t), marker = path.join(f.root, 'started');
-  const one = start(f.env, ['run', 't1', '--boot', '1', '--', 'sh', '-c', 'touch "$1"; sleep 30 >/dev/null 2>&1', 'sh', marker]);
-  await until(() => fs.existsSync(marker));
+  const one = start(f.env, ['run', 't1', '--boot', '1', '--', 'sh', '-c', 'echo $$ > "$1"; sleep 30 >/dev/null 2>&1', 'sh', marker]);
+  await until(() => pidAt(marker) > 0);
+  // 持ち主を失ったホストのコマンドはパイプを持ったまま残り、テストのプロセスが終わらないので、グループごと止める。
+  const host = pidAt(marker);
+  t.after(() => { try { process.kill(-host, 'SIGKILL'); } catch {} });
   const pid = pidAt(f.pidfile('t1'));
   one.child.kill('SIGKILL');
   // 子コマンドがパイプを持つため close を待たず、持ち主の終了を待つ。
