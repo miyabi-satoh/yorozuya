@@ -56,7 +56,7 @@ function fixture(t) {
   fs.mkdirSync(path.join(root, '.claude'));
   const env = { ...process.env, HOME: root, PATH: `${bin}:${process.env.PATH}`, FAKE_TART_HOME: root,
     XDG_STATE_HOME: path.join(root, 'state'), VM_CHECKS_SETTLE: '0', HEAVY_QUEUE_ID: '',
-    HEAVY_QUEUE_MEASURE: JSON.stringify({ idle: 100, totalMB: 8192, availableMB: 8000, critical: false, diskGB: 100 }) };
+    HEAVY_QUEUE_DISK_GB: '100' };
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   return { root, env, vms: () => fs.readdirSync(path.join(root, 'vms')).sort() };
 }
@@ -70,7 +70,7 @@ function start(env, args) {
     child.on('close', (code) => resolve({ code, stdout, stderr }));
   });
 }
-const NO_MEMORY = { HEAVY_QUEUE_MEASURE: JSON.stringify({ idle: 100, totalMB: 8192, availableMB: 100, critical: false, diskGB: 100 }) };
+const NO_DISK = { HEAVY_QUEUE_DISK_GB: '1' };
 const queued = (root) => JSON.parse(fs.readFileSync(path.join(root, '.claude', 'locks', 'heavy-queue.json'), 'utf8')).jobs;
 const lockState = (env) => JSON.parse(spawnSync(script, ['status'], { env, encoding: 'utf8' }).stdout).slots[0].state;
 
@@ -119,11 +119,11 @@ test('前の回が残した複製を消してから流す', { skip }, async (t) 
   assert.deepEqual(f.vms(), ['m27', 'm27-run-book', 'other-run-1']);
 });
 
-test('メモリが足りず番が来なければ 3 で終わり、複製と鍵を残さない', { skip }, async (t) => {
+test('ディスクの空きが足りず番が来なければ 3 で終わり、複製と鍵を残さない', { skip }, async (t) => {
   const f = fixture(t);
-  const result = await start({ ...f.env, ...NO_MEMORY }, ['run', 'm27', '--wait', '0', '--out', path.join(f.root, 'out'), '--', 'true']);
+  const result = await start({ ...f.env, ...NO_DISK }, ['run', 'm27', '--wait', '0', '--out', path.join(f.root, 'out'), '--', 'true']);
   assert.equal(result.code, 3, result.stderr);
-  assert.match(result.stderr, /メモリの空きが/);
+  assert.match(result.stderr, /ディスクの空きが/);
   assert.match(result.stderr, /番が来ませんでした/);
   assert.deepEqual(f.vms(), ['m27']);
   assert.equal(lockState(f.env), 'free');
@@ -162,7 +162,7 @@ test('ホストのコマンドを止めると、VM を止めて複製を消す',
 
 test('create が途中で終わると、作りかけの VM を消す', { skip }, async (t) => {
   const f = fixture(t);
-  const result = await start({ ...f.env, ...NO_MEMORY }, ['create', 'm26', '--image', 'example/image:1', '--wait', '0']);
+  const result = await start({ ...f.env, ...NO_DISK }, ['create', 'm26', '--image', 'example/image:1', '--wait', '0']);
   assert.equal(result.code, 3, result.stderr);
   assert.deepEqual(f.vms(), ['m27']);
   assert.equal(lockState(f.env), 'free');

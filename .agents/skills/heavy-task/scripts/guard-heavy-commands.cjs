@@ -97,7 +97,7 @@ async function decide(input, projectDir) {
     for (const { sent, via } of commandSegments(command, { cwd })) {
       // 別の端末やほかのマシンの中で並ぶものは、ここでは待たない。
       const fields = sent && !via && queue.describe({ command: sent.command, root: sent.cwd ?? cwd });
-      const why = fields && (await queue.wouldWait(fields));
+      const why = fields && queue.wouldWait(fields);
       if (why) return { permissionDecision: 'deny', permissionDecisionReason: waitReason(why) };
     }
   }
