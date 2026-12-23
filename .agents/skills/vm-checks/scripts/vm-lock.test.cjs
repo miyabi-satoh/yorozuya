@@ -262,7 +262,7 @@ test('コマンド: 見込みを過ぎて止めた VM の流し手は、列の�
   const reap = () => JSON.parse(spawnSync(process.execPath, [CLI, 'reap', '--home', dir], { encoding: 'utf8' }).stdout).reaped.length;
   assert.equal(reap(), 1);
   assert.deepEqual(queue.read({ home: dir }), []);
-  // もう並んだ処理の中で起動した VM なら、その処理の枠は残し、VM の数からだけ外す。
+  // もう並んだ処理の中で起動した VM なら、その処理の枠は残し、VM を使う印だけを外す。
   const outer = queue.join({ process: process.ppid, size: 'big', vm: true, what: 'check' }, { home: dir });
   queue.start(outer.id, { home: dir });
   vmLock.acquire(opts(dir, { vm: 'a', kind: 'qemu', pidfile: path.join(dir, 'none.pid'), pid: process.pid, ticket: outer.id, minutes: 1, clock: () => past }));
