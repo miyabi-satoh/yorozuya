@@ -10,7 +10,7 @@ const { hasPrePushHookAt, isHeavy, loadConfig, outsideReason } = require('./guar
 const queue = require('./heavy-queue.cjs');
 
 // 資源は測らずに固定する（マシンの忙しさで結果が変わらないように）。
-process.env.HEAVY_QUEUE_MEASURE = JSON.stringify({ idle: 100, totalMB: 16384, availableMB: 12000, critical: false, diskGB: 100 });
+process.env.HEAVY_QUEUE_DISK_GB = '100';
 
 // 列に並ばずに流れる重い処理があるか。
 const outsideOf = (command, config) => heavySegments(command, config, () => true).some(({ via }) => via !== 'tab' && via !== 'queue');
@@ -356,15 +356,15 @@ test('止める理由は、流す先に合わせて案内する', () => {
 test('並ぶ形は通す。すぐ始まらないときだけ、前景を止めて run_in_background を求める', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-home-'));
   fs.mkdirSync(path.join(home, '.claude'));
-  fs.writeFileSync(path.join(home, '.claude', 'heavy-queue.json'), JSON.stringify({ big: 1, small: 0 }));
+  fs.writeFileSync(path.join(home, '.claude', 'heavy-queue.json'), JSON.stringify({ small: 0 }));
   const project = projectWith(JSON.stringify({ heavy: ['just ci'] }));
   const command = "node run-in-tab.mjs --label ci -- 'just ci'";
   assert.equal(hookIn(home, project, command).permissionDecision, undefined);
   const job = queue.join({ process: process.pid, size: 'big', keys: ['x'], repo: 'r', what: 'x', root: project }, { home });
   queue.start(job.id, { home });
   queue.leave(job.id, { options: { home } });
-  const low = hookIn(home, project, command, { env: { HEAVY_QUEUE_MEASURE: JSON.stringify({ idle: 100, totalMB: 16384, availableMB: 100, critical: false, diskGB: 100 }) } });
-  assert.match(low.permissionDecisionReason, /メモリの空き/, '枠が空いていても、測った値で待つなら止める');
+  const low = hookIn(home, project, command, { env: { HEAVY_QUEUE_DISK_GB: '1' } });
+  assert.match(low.permissionDecisionReason, /ディスクの空き/, '枠が空いていても、ディスクの空きで待つなら止める');
   const again = queue.join({ process: process.pid, size: 'big', keys: ['x'], repo: 'r', what: 'x', root: project }, { home });
   queue.start(again.id, { home });
   const waits = hookIn(home, project, command);

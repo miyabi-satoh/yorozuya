@@ -258,7 +258,7 @@ function tryLeaving(leave) {
   }
 }
 
-// 止めた VM の流し手に、列の枠を空けさせる。もう並んだ処理の中で起動した VM なら、その処理は続いているので、VM の数からだけ外す。
+// 止めた VM の流し手に、列の枠を空けさせる。もう並んだ処理の中で起動した VM なら、その処理は続いているので、VM を使う印だけを外す。
 function freeTurns(queue, reaped, at) {
   for (const { lock } of reaped) {
     tryLeaving(() => {

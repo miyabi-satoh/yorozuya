@@ -7,7 +7,7 @@ const path = require('node:path');
 const test = require('node:test');
 
 // 重い処理の列は、資源を測らずに試し、並んだ処理の中で試しても、外の枠を引き継がない。
-process.env.HEAVY_QUEUE_MEASURE = JSON.stringify({ idle: 100, totalMB: 16384, availableMB: 12000, critical: false, diskGB: 100 });
+process.env.HEAVY_QUEUE_DISK_GB = '100';
 delete process.env.HEAVY_QUEUE_ID;
 
 const queue = require('../../heavy-task/scripts/heavy-queue.cjs');
@@ -238,7 +238,7 @@ test('コマンド: 鍵を取る前に重い処理の列に並び、外すと列
   run({}, 'release', '--pid', String(process.pid));
   assert.deepEqual(queue.read({ home: dir }), []);
   // 枠が埋まっていれば、鍵が空いていても始めない。
-  fs.writeFileSync(path.join(dir, '.claude', 'heavy-queue.json'), JSON.stringify({ big: 1, small: 0 }));
+  fs.writeFileSync(path.join(dir, '.claude', 'heavy-queue.json'), JSON.stringify({ small: 0 }));
   const build = queue.join({ process: process.ppid, size: 'big', what: 'build' }, { home: dir });
   queue.start(build.id, { home: dir });
   const busy = run({}, 'acquire', ...mine);
@@ -262,7 +262,7 @@ test('コマンド: 見込みを過ぎて止めた VM の流し手は、列の�
   const reap = () => JSON.parse(spawnSync(process.execPath, [CLI, 'reap', '--home', dir], { encoding: 'utf8' }).stdout).reaped.length;
   assert.equal(reap(), 1);
   assert.deepEqual(queue.read({ home: dir }), []);
-  // もう並んだ処理の中で起動した VM なら、その処理の枠は残し、VM の数からだけ外す。
+  // もう並んだ処理の中で起動した VM なら、その処理の枠は残し、VM を使う印だけを外す。
   const outer = queue.join({ process: process.ppid, size: 'big', vm: true, what: 'check' }, { home: dir });
   queue.start(outer.id, { home: dir });
   vmLock.acquire(opts(dir, { vm: 'a', kind: 'qemu', pidfile: path.join(dir, 'none.pid'), pid: process.pid, ticket: outer.id, minutes: 1, clock: () => past }));

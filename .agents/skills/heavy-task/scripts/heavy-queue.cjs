@@ -1,23 +1,27 @@
 #!/usr/bin/env node
-// マシンに1つの、重い処理の列。並んだ順に、空いた枠の数だけ始める。始めるかは、セッションでなくここの決まりが決める。
+// マシンに1つの、重い処理の列。並んだ順に、大きい処理を1つずつ始める。始めるかは、セッションでなくここの決まりが決める。
 //
 // 列は ~/.claude/locks/heavy-queue.json の1つのファイルで、常駐するプロセスは無い。並んだ処理を受け持つプロセス
 // （run-in-tab.mjs のタブの側・下の run・vm-checks の流し手）が、それぞれ列を見に来て、自分の番なら始める。
 // 読み書きの取り合いは machine-locks skill の withMutex で決める。受け持ちのプロセスが落ちたものは、列から外れたとみなす。
 //
 // 始める決まり:
-// - 枠。大きい処理は big 個まで、短い処理（ふだん SMALL_MS より短く終わると分かっているもの）は small 個まで。始めてから終わるまで
-//   枠を使うので、始めた直後でまだ負荷に出ていない処理も数える。VM は、そのうち ~/.claude/vm-checks.json の max 個まで。
-// - 測った値（メモリ・CPU・ディスク）は、枠が空いているときに、始めるのを遅らせるためだけに使う。値に余裕があっても枠は増えない。
+// - 枠。大きい処理は1つ、短い処理（ふだん SMALL_MS より短く終わると分かっているもの）は small 個まで。始めてから終わるまで枠を使う。
+// - ディスクの空きが下限を切っている間は、大きい処理を始めない。
+// ADR: 大きい処理は、どのマシンでも1つずつ動かす。全体のビルドや e2e は1つで CPU をほぼ使い切るので、重ねても全部が終わる時刻は
+// ほとんど早まらず、どの結果も最後まで出ない。順に動かせば、先の結果から早く届く（1つ5分の処理が4つなら、20分後に4つでなく、
+// 5分ごとに1つ）。重ねると、時間切れでテストが落ちることもある（2026-12-23 に、16 GiB のマシンで、ほかのビルドと重なって CPU の空きが
+// 0% になり、e2e の4件が5秒の待ちの時間切れになった）。
+// ADR: 始める前に、CPU とメモリの空きは見ない。1つずつ動かすので、待てば終わって空く処理がほかになく、始まるのが遅れるだけになる。
 //
 // 使い方:
-//   node heavy-queue.cjs status [--json]        実行中の処理・順番待ちの処理・マシンの様子
+//   node heavy-queue.cjs status [--json]        実行中の処理・順番待ちの処理・ディスクの空き
 //   node heavy-queue.cjs run [--label <用途>] [--expect <分>] -- <コマンド> [引数...]   （'<コマンドの文>' を1つ渡せばシェルで流す）
 //                                               列に並び、番が来たらその場で流す（終了コードはコマンドのもの）
 //   node heavy-queue.cjs top <id>               待っている処理を先頭へ移す（ユーザーが急ぐと言ったときだけ）
 //
 // 設定（無くてよい）: ~/.claude/heavy-queue.json
-//   { "big": 1, "small": 1, "memoryFloorMB": 2048, "vmMemoryFloorMB": 4548, "diskFloorGB": 5, "light": ["node x.mjs"], "topFrom": ["~/hub"] }
+//   { "small": 1, "diskFloorGB": 5, "light": ["node x.mjs"], "topFrom": ["~/hub"] }
 //   light は、待つのがほとんどで並ばなくてよいコマンド（書き方は commands.cjs の heavy と同じ）。topFrom は top を確かめずに使えるフォルダー。
 
 const { spawn, spawnSync } = require('node:child_process');
@@ -32,28 +36,12 @@ const { classify, exitTells, repoRoot } = require('./commands.cjs');
 const RESOURCE = 'heavy-queue';
 // 列に並んで始まった処理の id。中で流すコマンドが引き継ぎ、もう一度並ばない（枠を持ったまま自分の後ろに並ぶと、進まなくなるため）。
 const TICKET = 'HEAVY_QUEUE_ID';
-const MB = 1024 ** 2;
 const GB = 1000 ** 3;
 const MINUTE = 60 * 1000;
 
 const SMALL_MS = 3 * MINUTE;
-// HEAVY_QUEUE_POLL_MS・HEAVY_QUEUE_SETTLE_MS はテスト専用。
+// テスト専用。
 const POLL_MS = Number(process.env.HEAVY_QUEUE_POLL_MS) || 2000;
-// ADR: 測った値で待たせた後は、この間ずっと足りているときに始める（一瞬の値で始めないため）。一度も待たせていなければ、すぐ始める。
-const SETTLE_MS = Number(process.env.HEAVY_QUEUE_SETTLE_MS) || 30 * 1000;
-// CPU が埋まっていても遅くなるだけなので、列の外の処理が続くときは、この長さで待つのをやめる。
-const CPU_WAIT_MS = 10 * MINUTE;
-// メモリの下限に届かないまま待つ長さ。ふだんの使い方で下限に届かないマシンで、列が止まったままにならないように。尽きかけていれば、過ぎても始めない。
-const MEMORY_WAIT_MS = 30 * MINUTE;
-// 列でほかに実行中のものが無いときの、同じ長さ。足りないのは常駐するアプリの分なので、待っても空く見込みが小さい（2026-12-22 に、何も実行していないのに VM の下限に届かないマシンがあった）。
-const LONE_MEMORY_WAIT_MS = 5 * MINUTE;
-const CPU_IDLE_MIN = 10;
-// 始めたばかりの大きい処理は、使うメモリがまだ空きの値に出ていない。この間は、使う見込みを空きから引く。
-const SETTLING_JOB_MS = 2 * MINUTE;
-const JOB_MB = 2048;
-const VM_MB = 4096;
-// VM を起動すると減るホストの空き（4 GiB の macOS の VM で、約 2.4 GiB と測った）。
-const VM_EXTRA_MB = 2500;
 // 枠が空いているのに始められないまま、これだけたったら知らせる。
 const STUCK_MS = 15 * MINUTE;
 // 見込みを過ぎた VM・流し手の落ちた VM を、待つ側が止めに行く間隔（vm-checks skill）。
@@ -101,20 +89,10 @@ function readJson(file) {
 
 const atLeast = (value, min, fallback) => (Number.isFinite(value) && value >= min ? value : fallback);
 
-// ADR: 大きい処理の枠は、メモリが 12 GiB より少ないマシンで 1、ほかで 2 を既定にする。VM・e2e・全体のビルドはどれも 2〜4 GiB を使い、
-// 8 GiB のマシンでは2つ重ねるとスワップで詰まり、16 GiB のマシンでは2つまで重ねると待ちがほとんど出ない（2026-12-22 に、3台の記録で見積もった）。
-// 始める前に要るメモリの空きの既定は、総メモリの4分の1（2 GiB 以上）。16 GiB のマシンで、空きが 4 GiB ほどのときに VM と全体のビルドが
-// 重なり、空きが 0.6 GiB まで減った（2026-12-22 に実際に起きた）。VM には、起動すると減る分を足す。
 function configOf(options = {}) {
   const raw = readJson(path.join(homeOf(options), '.claude', 'heavy-queue.json')) ?? {};
-  const vm = readJson(path.join(homeOf(options), '.claude', 'vm-checks.json'))?.max;
-  const memoryFloorMB = atLeast(raw.memoryFloorMB, 0, Math.max(2048, Math.round(os.totalmem() / MB / 4)));
   return {
-    big: atLeast(raw.big, 1, os.totalmem() < 12 * 1024 * MB ? 1 : 2),
     small: atLeast(raw.small, 0, 1),
-    vm: atLeast(vm, 1, 1),
-    memoryFloorMB,
-    vmMemoryFloorMB: atLeast(raw.vmMemoryFloorMB, 0, memoryFloorMB + VM_EXTRA_MB),
     diskFloorGB: atLeast(raw.diskFloorGB, 0, 5),
     light: Array.isArray(raw.light) ? raw.light : [],
     topFrom: Array.isArray(raw.topFrom) ? raw.topFrom.filter((dir) => typeof dir === 'string') : [],
@@ -157,29 +135,23 @@ function take(jobs, match) {
 const isSmall = (job, now) => job.size === 'small' && !job.vm && !(isRunning(job) && now - job.started > SMALL_MS);
 
 // 待っている処理のうち、枠が空いていて始めてよいものを決める。返すのは id から { ok, why } への Map。
-// 前の処理が、枠はあるのに測った値で待っていても、その枠は後ろの処理に渡さない（追い越され続けて始まらなくなるため）。
-// VM の数だけで待っている処理は、枠を使わないので、後ろの処理が先に始まってよい。
+// 前の処理が、枠はあるのにディスクの空きで待っていても、その枠は後ろの処理に渡さない（追い越され続けて始まらなくなるため）。
 function turns(jobs, config, now) {
   const running = jobs.filter(isRunning);
   const waiting = jobs.filter((job) => !isRunning(job));
   let small = running.filter((job) => isSmall(job, now)).length;
   let big = running.length - small;
-  let vms = running.filter((job) => job.vm).length;
   const bigWaits = waiting.some((job) => !isSmall(job, now));
   const result = new Map();
   for (const job of waiting) {
-    const full = big + small >= config.big + config.small;
+    const full = big + small >= 1 + config.small;
     let why = null;
     if (isSmall(job, now)) {
       // 大きい処理が待っていなければ、短い処理は空いている枠をどれも使ってよい。
       if (full || (small >= config.small && bigWaits)) why = '短い処理の枠が空くのを待っている';
       else small += 1;
-    } else if (job.vm && vms >= config.vm) why = 'ほかの VM が終わるのを待っている';
-    else if (full || big >= config.big) why = '大きい処理の枠が空くのを待っている';
-    else {
-      big += 1;
-      if (job.vm) vms += 1;
-    }
+    } else if (full || big >= 1) why = '大きい処理の枠が空くのを待っている';
+    else big += 1;
     result.set(job.id, { ok: why === null, why });
   }
   return result;
@@ -204,14 +176,13 @@ function rejoin(job, options = {}) {
   });
 }
 
-// 自分の番なら始める。見てから始めるまでの間に番が変わっていたら始めない。hold は、始めるのを遅らせる理由を返す関数
-// （2つの処理が同じ空きを見て、同時に始めないよう、ほかの処理が始めた後の列で見直す）。
-function start(id, options = {}, hold = () => null) {
+// 自分の番なら始める。見てから始めるまでの間に番が変わっていたら始めない。
+function start(id, options = {}) {
   const now = nowOf(options);
   return change(options, (jobs) => {
     const job = jobs.find((other) => other.id === id);
     if (!job || isRunning(job)) return job ?? null;
-    if (!turns(jobs, configOf(options), now).get(id).ok || hold(job, jobs)) return null;
+    if (!turns(jobs, configOf(options), now).get(id).ok) return null;
     job.state = 'running';
     job.started = now;
     delete job.note;
@@ -226,7 +197,7 @@ function leave(id, { code, options = {} } = {}) {
   const now = nowOf(options);
   const job = change(options, (jobs) => take(jobs, (other) => other.id === id));
   if (job?.started !== undefined && code === 0) remember(job, now - job.started, options);
-  // VM を使うことは、失敗した回からも覚える。次から、始める前に VM の数とメモリを見られるように。
+  // VM を使うことは、失敗した回からも覚える。次から、大きい処理に数えられるように。
   else if (job?.started !== undefined && job.vm) remember(job, null, options);
   return job;
 }
@@ -319,53 +290,14 @@ function remember(job, ms, options = {}) {
 
 // --- 測る ---
 
-function cpuTotals() {
-  let idle = 0;
-  let total = 0;
-  for (const cpu of os.cpus()) {
-    idle += cpu.times.idle;
-    for (const time of Object.values(cpu.times)) total += time;
-  }
-  return { idle, total };
-}
-
-async function cpuIdlePercent() {
-  const before = cpuTotals();
-  await sleep(1000);
-  const after = cpuTotals();
-  const total = after.total - before.total;
-  return total > 0 ? ((after.idle - before.idle) / total) * 100 : null;
-}
-
 function run(file, args) {
   const result = spawnSync(file, args, { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] });
   return result.status === 0 ? result.stdout : null;
 }
 
-// メモリの空き。available は使える量の見積もり（macOS は memory_pressure の free percentage から、Linux は MemAvailable、Windows は使えるページ）。
-// critical は尽きかけているか。Claude Code がバックグラウンドの処理を打ち切り始める線に合わせる（macOS は OS の判定が危険（4）、
-// ほかは空きが 10% 未満かつ 4 GiB 未満）。
-function memory() {
-  const totalMB = os.totalmem() / MB;
-  if (process.platform === 'darwin') {
-    const percent = Number(/free percentage:\s*(\d+)%/.exec(run('/usr/bin/memory_pressure', ['-Q']) ?? '')?.[1]);
-    const level = Number(run('/usr/sbin/sysctl', ['-n', 'kern.memorystatus_vm_pressure_level']));
-    return { totalMB, availableMB: Number.isFinite(percent) ? (totalMB * percent) / 100 : null, critical: level === 4 };
-  }
-  let availableMB = os.freemem() / MB;
-  if (process.platform === 'linux') {
-    try {
-      const kb = Number(/^MemAvailable:\s+(\d+)/m.exec(fs.readFileSync('/proc/meminfo', 'utf8'))?.[1]);
-      if (Number.isFinite(kb)) availableMB = kb / 1024;
-    } catch {
-      // 読めなければ os.freemem に任せる。
-    }
-  }
-  return { totalMB, availableMB, critical: availableMB < totalMB * 0.1 && availableMB < 4096 };
-}
-
-// 処理の場所とホームのあるボリュームの、少ないほうの空き。
+// 処理の場所とホームのあるボリュームの、少ないほうの空き。測れなければ null。HEAVY_QUEUE_DISK_GB はテスト専用。
 function diskFreeGB(root) {
+  if (process.env.HEAVY_QUEUE_DISK_GB) return Number(process.env.HEAVY_QUEUE_DISK_GB);
   let free = null;
   for (const dir of new Set([os.homedir(), root].filter(Boolean))) {
     try {
@@ -379,27 +311,10 @@ function diskFreeGB(root) {
   return free;
 }
 
-// HEAVY_QUEUE_MEASURE (テスト専用。下の形の JSON) があれば、測らずにその値を使う。
-async function measure(root) {
-  if (process.env.HEAVY_QUEUE_MEASURE) return JSON.parse(process.env.HEAVY_QUEUE_MEASURE);
-  return { idle: await cpuIdlePercent(), ...memory(), diskGB: diskFreeGB(root) };
-}
-
-// 枠は空いているのに、測った値で始めるのを遅らせる理由。無ければ null。waited は枠が空いてから待った長さ。
-function holdReason(job, jobs, measured, config, now, waited) {
-  if (measured.critical) return 'メモリが尽きかけている';
-  if (isSmall(job, now)) return null;
-  if (measured.diskGB !== null && measured.diskGB < config.diskFloorGB) return `ディスクの空きが ${measured.diskGB.toFixed(1)}GB で、${config.diskFloorGB}GB を切っている`;
-  const settling = jobs.filter((other) => isRunning(other) && !isSmall(other, now) && now - other.started < SETTLING_JOB_MS);
-  const promisedMB = settling.reduce((sum, other) => sum + (other.vm ? VM_MB : JOB_MB), 0);
-  const floorMB = job.vm ? config.vmMemoryFloorMB : config.memoryFloorMB;
-  const memoryWaitMs = jobs.some(isRunning) ? MEMORY_WAIT_MS : LONE_MEMORY_WAIT_MS;
-  if (measured.availableMB !== null && measured.availableMB - promisedMB < floorMB && waited < memoryWaitMs) {
-    const promised = promisedMB > 0 ? `（始めたばかりの処理が使う見込みの ${gib(promisedMB)} を引く前）` : '';
-    return `メモリの空きが ${gib(measured.availableMB)}${promised} で、${gib(floorMB)} に足りない`;
-  }
-  if (measured.idle !== null && measured.idle < CPU_IDLE_MIN && waited < CPU_WAIT_MS) return `CPU の空きが ${measured.idle.toFixed(0)}% しかない`;
-  return null;
+// 枠は空いているのに、始めるのを遅らせる理由。無ければ null。
+function holdReason(job, diskGB, config, now) {
+  if (isSmall(job, now) || diskGB === null || diskGB >= config.diskFloorGB) return null;
+  return `ディスクの空きが ${diskGB.toFixed(1)}GB で、${config.diskFloorGB}GB を切っている`;
 }
 
 // --- 並んで待つ ---
@@ -450,13 +365,12 @@ function isResident(command, cwd, options = {}) {
 }
 
 // 今並んだら待つか。待つならその理由、すぐ始まるなら null。
-async function wouldWait(fields, options = {}) {
+function wouldWait(fields, options = {}) {
   const now = nowOf(options);
-  const jobs = read(options);
   const mine = { ...fields, id: '', seq: Infinity, state: 'waiting', process: process.pid };
   const config = configOf(options);
-  const turn = turns([...jobs, mine], config, now).get('');
-  return turn.ok ? holdReason(mine, jobs, await measure(fields.root), config, now, 0) : turn.why;
+  const turn = turns([...read(options), mine], config, now).get('');
+  return turn.ok ? holdReason(mine, diskFreeGB(fields.root), config, now) : turn.why;
 }
 
 // 列に並び、自分の番が来て始めたら、その処理を返す。並ばなくてよいもの・もう並んだ処理の中では null。
@@ -475,8 +389,6 @@ async function takeTurn(input, { say = () => {}, signal, deadline = Infinity, op
   }
   let shown = '';
   let openSince = null;
-  let held = false;
-  let clearSince = null;
   let failures = 0;
   let prunedAt = Date.now();
   let reapedAt = 0;
@@ -506,7 +418,7 @@ async function takeTurn(input, { say = () => {}, signal, deadline = Infinity, op
       const config = configOf(options);
       const turn = turns(jobs, config, now).get(job.id);
       if (!turn.ok) {
-        [openSince, clearSince, held] = [null, null, false];
+        openSince = null;
         if (now - reapedAt >= REAP_MS && jobs.some((other) => other.vm && isRunning(other))) {
           reapedAt = now;
           reapVms(options);
@@ -515,21 +427,14 @@ async function takeTurn(input, { say = () => {}, signal, deadline = Infinity, op
         show(`${turn.why}（実行中 ${jobs.filter(isRunning).length}・自分の前に ${ahead}。列の id: ${job.id}）`);
       } else {
         openSince ??= now;
-        const measured = await measure(input.root);
-        const hold = (self, others) => holdReason(self, others, measured, config, Date.now(), now - openSince);
-        const reason = hold(mine, jobs);
+        const reason = holdReason(mine, diskFreeGB(input.root), config, now);
         if (reason) {
-          [held, clearSince] = [true, null];
           show(`枠は空いているが、${reason}ので待っている（列の id: ${job.id}）`);
           if (mine.note !== reason) update(job.id, { note: reason }, options);
           if (now - openSince >= STUCK_MS) await notifyOnce('blocked', `重い処理を ${Math.round((now - openSince) / MINUTE)} 分始められない。${reason}。待っているのは「${mine.label ?? mine.what}」（${mine.repo}）`, options);
         } else {
-          clearSince ??= now;
-          // 測っている間に止められていたら、始めずに先頭の確かめに戻る。
-          if (!signal?.aborted && (!held || now - clearSince >= SETTLE_MS)) {
-            const started = start(job.id, options, hold);
-            if (started) return started;
-          }
+          const started = start(job.id, options);
+          if (started) return started;
         }
       }
       failures = 0;
@@ -592,7 +497,6 @@ function yieldToUser(pid = 0) {
 
 // --- 見せる ---
 
-const gib = (mb) => `${(mb / 1024).toFixed(1)} GiB`;
 const hhmm = (ms) => new Date(ms).toTimeString().slice(0, 5);
 const mins = (ms) => Math.max(0, Math.round(ms / MINUTE));
 
@@ -601,14 +505,12 @@ function jobText(job) {
   return `[${job.id}] ${job.name && job.name !== job.repo ? `${job.name}（${job.repo}）` : job.repo}: ${what}`;
 }
 
-function statusText(jobs, config, measured, now) {
+function statusText(jobs, config, diskGB, now) {
   const running = jobs.filter(isRunning);
   const waiting = jobs.filter((job) => !isRunning(job));
   const order = turns(jobs, config, now);
-  const memoryText = measured.availableMB === null ? '測れない' : `${gib(measured.availableMB)} / ${gib(measured.totalMB)}`;
   const lines = [
-    `${os.hostname()}: 実行中 ${running.length}・順番待ち ${waiting.length}（枠: 大きい処理 ${config.big}・短い処理 ${config.small}）`,
-    `CPU の空き ${measured.idle === null ? '測れない' : `${measured.idle.toFixed(0)}%`}・メモリの空き ${memoryText}${measured.critical ? '（尽きかけている）' : ''}・ディスクの空き ${measured.diskGB === null ? '測れない' : `${measured.diskGB.toFixed(0)}GB`}`,
+    `${os.hostname()}: 実行中 ${running.length}・順番待ち ${waiting.length}（枠: 大きい処理 1・短い処理 ${config.small}）・ディスクの空き ${diskGB === null ? '測れない' : `${diskGB.toFixed(0)}GB`}`,
   ];
   if (running.length > 0) lines.push('実行中:');
   for (const job of running) {
@@ -626,11 +528,11 @@ function statusText(jobs, config, measured, now) {
 
 // --- コマンド ---
 
-async function statusCommand(argv) {
-  const measured = await measure(process.cwd());
+function statusCommand(argv) {
+  const diskGB = diskFreeGB(process.cwd());
   prune(read());
   const jobs = read();
-  process.stdout.write(argv.includes('--json') ? `${JSON.stringify({ host: os.hostname(), config: configOf(), measured, jobs })}\n` : `${statusText(jobs, configOf(), measured, Date.now())}\n`);
+  process.stdout.write(argv.includes('--json') ? `${JSON.stringify({ host: os.hostname(), config: configOf(), diskGB, jobs })}\n` : `${statusText(jobs, configOf(), diskGB, Date.now())}\n`);
   return 0;
 }
 

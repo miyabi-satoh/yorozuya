@@ -13,7 +13,7 @@ import { shellFor } from './shell-choice.mjs';
 
 const queue = createRequire(import.meta.url)('./heavy-queue.cjs');
 // 資源は測らずに固定し、並んだ処理の中で試しても、外の枠を引き継がない。
-process.env.HEAVY_QUEUE_MEASURE = JSON.stringify({ idle: 100, totalMB: 16384, availableMB: 12000, critical: false, diskGB: 100 });
+process.env.HEAVY_QUEUE_DISK_GB = '100';
 delete process.env.HEAVY_QUEUE_ID;
 
 const script = fileURLToPath(new URL('./run-in-tab.mjs', import.meta.url));
@@ -372,7 +372,7 @@ test('列に並び、番が来たら始める。--expect は始まってから�
   const { env, state } = fakeHc();
   const options = { home: state };
   fs.mkdirSync(path.join(state, '.claude'), { recursive: true });
-  fs.writeFileSync(path.join(state, '.claude', 'heavy-queue.json'), JSON.stringify({ big: 1, small: 0 }));
+  fs.writeFileSync(path.join(state, '.claude', 'heavy-queue.json'), JSON.stringify({ small: 0 }));
   const ahead = queue.join({ process: process.pid, size: 'big', what: '先の処理' }, options);
   queue.start(ahead.id, options);
   const dir = tmp();
@@ -411,7 +411,7 @@ test('順番を待っている間に止められたら、流さずに理由を�
   const home = tmp();
   const options = { home };
   fs.mkdirSync(path.join(home, '.claude'));
-  fs.writeFileSync(path.join(home, '.claude', 'heavy-queue.json'), JSON.stringify({ big: 1, small: 0 }));
+  fs.writeFileSync(path.join(home, '.claude', 'heavy-queue.json'), JSON.stringify({ small: 0 }));
   queue.start(queue.join({ process: process.pid, size: 'big' }, options).id, options);
   const dir = tmp();
   fs.writeFileSync(path.join(dir, 'job.json'), JSON.stringify({ command: 'node -e 0', cwd: dir }));

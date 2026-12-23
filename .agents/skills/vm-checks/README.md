@@ -4,10 +4,10 @@
 
 ## 読む前に
 
-- **起動の順番と、ほかの重い処理との重なりは、[heavy-task](../heavy-task/README.md) の列が決める。** `vm-lock.cjs acquire` が、鍵を取る前に列に並ぶ。ホストのメモリの空きを見るのも列。heavy-task が隣のフォルダーになければ、鍵だけで決める
+- **起動の順番と、ほかの重い処理との重なりは、[heavy-task](../heavy-task/README.md) の列が決める。** `vm-lock.cjs acquire` が、鍵を取る前に列に並ぶ。`start` で開いた VM も、閉じるまで列の枠を使い、ほかの大きい処理を待たせるので、使い終わったらすぐ閉じる。heavy-task が隣のフォルダーになければ、鍵だけで決める
 - **[machine-locks](../machine-locks/README.md) が隣のフォルダーに必要。** 鍵は machine-locks の `scripts/locks.cjs` で扱う
 - **鍵を持つのは、VM を起動するスクリプトのプロセス。** セッションではない。スクリプトが止めずに落ちた VM と、見込みの時刻を過ぎた VM は、次に鍵を取るスクリプトが止めてから鍵を外す
-- **VM の数は、マシンごとに `~/.claude/vm-checks.json` の `max` で決める。** 書かなければ 1
+- **VM の数は、マシンごとに `~/.claude/vm-checks.json` の `max` で決める。** 書かなければ 1。heavy-task の列に別々に並ぶ VM は、大きい処理として1つずつ動くので、2 以上にしても増えない
 - **VM そのもの（イメージ・アカウント・チェックポイント）は持たない。** 名前と作り方は使う人の環境ごとに決める
 - **鍵のテストは macOS と Windows で通した。** VM を止める所は、テストでは偽物に置き換えている。Windows（Hyper-V）の止め方は、Windows 11 の実物で、実行中の VM を止めることと、Hyper-V Administrators を外した権限では止まったとみなさないことを確認した
 - **macOS の流し手（`scripts/macos/vm.sh`）は、Apple Silicon の Mac で [Tart](https://tart.run/) を使う。** `tart`（`brew install openai/tools/tart`）・`node`・`curl`・Homebrew の bash（4 以上）が必要。VM は Cirrus Labs の vanilla の画像から作る。macOS のライセンスは、1台の Mac につき VM を2つまで認めている（SLA 2B(iii)。開発・テスト・個人の非商用）。VM 1つにメモリを 4GB 割り当てる（macOS 27 の VM の下限）。Mac mini（M1・メモリ 8GB）の macOS 27.3 の上で、macOS 27.3 と 26.6.2 の VM で確認した
@@ -36,7 +36,7 @@
    - `--pid` は、Node から見えるその OS の pid にする（bash の `$$`、pwsh の `$PID`）。Windows の Git Bash の `$$` は Windows の pid と違い、生きていないものとして断られる
    - 止めずに落ちた VM を次のスクリプトが止める間は、そのスクリプトが片付け役として枠を持つ。止められなければ枠を空けず、後の回で止め直す
 
-3. 一度に2つ以上動かせるマシンでは、`~/.claude/vm-checks.json` に `{ "max": 2 }` のように書く
+3. heavy-task を置かず、一度に2つ以上動かせるマシンでは、`~/.claude/vm-checks.json` に `{ "max": 2 }` のように書く
 
 ### Linux の流し手
 
