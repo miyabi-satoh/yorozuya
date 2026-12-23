@@ -33,6 +33,8 @@ case "$cmd" in
   exec)
     [[ "$1" == -i ]] && shift
     name=$1; shift
+    # 起動を確かめる最初の true は、run の偽物が立ち上がるまで待って答える（答えないと、vm.sh が次に見るまで3秒空く）
+    if [[ "$*" == true ]]; then for ((i = 0; i < 100; i++)); do [[ -f "$vms/$name/running" ]] && break; sleep 0.02; done; fi
     [[ -f "$vms/$name/running" ]] || exit 1
     case "$*" in
       *shutdown*) kill "$(cat "$vms/$name/running")";;
@@ -180,13 +182,15 @@ test('stage をやり直すと、前の撮影の VM を新しいものに替え�
 
 test('prepare は、選んだ項目だけを VM の中で整える', { skip }, async (t) => {
   const f = fixture(t), out = path.join(f.root, 'out');
-  let result = await start(f.env, ['run', 'm27', '--out', out, '--', 'sh', '-c', '"$VM_SH" prepare "$VM_NAME" --japanese --no-notifications']);
+  // 1回の起動で、選んだ項目・項目なし・知らない項目を順に渡し、終了コードを1行ずつ残す。
+  const codes = path.join(f.root, 'codes');
+  const result = await start(f.env, ['run', 'm27', '--out', out, '--', 'sh', '-c',
+    'for args in "--japanese --no-notifications" "" --unknown; do "$VM_SH" prepare "$VM_NAME" $args; echo "$args=$?" >> "$1"; done', 'sh', codes]);
   assert.equal(result.code, 0, result.stderr);
-  assert.match(fs.readFileSync(path.join(f.root, 'calls'), 'utf8'), /^exec -i m27-run-\d+ bash -s -- japanese no-notifications$/m);
-  for (const args of ['', '--unknown']) {
-    result = await start(f.env, ['run', 'm27', '--out', out, '--', 'sh', '-c', `"$VM_SH" prepare "$VM_NAME" ${args}`]);
-    assert.equal(result.code, 2, result.stderr);
-  }
+  assert.equal(fs.readFileSync(codes, 'utf8'), '--japanese --no-notifications=0\n=2\n--unknown=2\n', result.stderr);
+  const prepared = fs.readFileSync(path.join(f.root, 'calls'), 'utf8').match(/^exec -i m27-run-\d+ bash -s.*$/gm);
+  assert.equal(prepared.length, 1, '断った分は VM に送らない');
+  assert.match(prepared[0], / bash -s -- japanese no-notifications$/);
 });
 
 test('無いフォルダへの画面写真は断る', { skip }, async (t) => {

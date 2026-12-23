@@ -27,7 +27,7 @@ const path = require('node:path');
 // 中で鍵のファイルを読み書きするのは数ミリ秒なので、遅いだけの持ち主を消すことは無い。
 // ADR: 持ち主がその数ミリ秒の間に落ち、2つの待ち手が札を読み直してから消すまでの間に入れ違うと、2つが同時に入りうる。
 // 通常の使い方では起きないので、それを閉じるための手順（二重の取り合いなど）は足さない。
-const MUTEX_WAIT_MS = 3000;
+const MUTEX_WAIT_MS = 3000; // options.mutexWaitMs はテスト専用。
 const MUTEX_RETRY_MS = 20;
 // pid が使い回されて生きて見えても、これより前に入ったものは残りとみなす。
 const STALE_MUTEX_MS = 60 * 1000;
@@ -173,7 +173,7 @@ function withMutex(resource, options, fn) {
   fs.mkdirSync(lockDir(options), { recursive: true });
   const mutex = `${lockPath(resource, options)}.mutex`;
   const token = `${process.pid}:${Date.now()}:${Math.random().toString(36).slice(2)}`;
-  const deadline = Date.now() + MUTEX_WAIT_MS;
+  const deadline = Date.now() + (options.mutexWaitMs ?? MUTEX_WAIT_MS);
   for (;;) {
     try {
       fs.writeFileSync(mutex, token, { flag: 'wx' });

@@ -30,7 +30,8 @@ const { fromGitBashPath } = require('./commands.cjs');
 const queue = require('./heavy-queue.cjs');
 const { INTERRUPT_GRACE_MS, readJson } = queue;
 
-const POLL_MS = 1000;
+// テスト専用。
+const POLL_MS = Number(process.env.RUN_IN_TAB_POLL_MS) || 1000;
 // シェルの起動が遅い場合より長く、起動に失敗したのに気づくのが遅れすぎない長さ。
 const START_TIMEOUT_MS = 30_000;
 // exit の後に残った子孫が標準出力を握っていても、待ち続けない。
@@ -39,7 +40,8 @@ const DEFAULT_TAIL_LINES = 40;
 const TAIL_BYTES = 256 * 1024;
 const PANE_CHECK_MS = 5000;
 // タブが閉じると、タブの側はこの間に exit.json を書く。INTERRUPT_GRACE_MS と OUTPUT_DRAIN_MS の和より長くする。
-const CLOSED_TAB_GRACE_MS = 10_000;
+// RUN_IN_TAB_CLOSED_GRACE_MS はテスト専用。
+const CLOSED_TAB_GRACE_MS = Number(process.env.RUN_IN_TAB_CLOSED_GRACE_MS) || 10_000;
 // 記録の無いまま終わったとき。コマンドの終了コードと区別できるよう、文でも伝える。
 const EXIT_NO_RECORD = 125;
 // 見込みを過ぎても終わらないとき。timeout(1) と同じ値で、処理の失敗でなく待つのをやめたことを表す。

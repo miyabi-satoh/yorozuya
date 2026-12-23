@@ -43,11 +43,12 @@ run_host() {
 }
 # グループに TERM を送り (裏の孫は INT を無視するので、Ctrl-C でも TERM)、10 秒で終わらなければ KILL する。鍵を外す前に、
 # VM を使う処理が残らないように。終わったかはゾンビを除いて見る (trap の中では wait で刈り取られないので残る)
+# VM_CHECKS_KILL_AFTER (秒) はテスト専用
 # ps の -g はセッションで選ぶので、グループは pgid の列で絞る
 host_alive() { ps -A -o pgid=,stat= | awk -v g="$host_pid" '$1 == g && $2 !~ /^Z/ {found=1} END {exit !found}'; }
 stop_host() {
   local i
   kill -TERM -- -"$host_pid" 2>/dev/null || return 0
-  for ((i = 0; i < 100; i++)); do host_alive || return 0; sleep 0.1; done
+  for ((i = 0; i < ${VM_CHECKS_KILL_AFTER:-10} * 10; i++)); do host_alive || return 0; sleep 0.1; done
   kill -KILL -- -"$host_pid" 2>/dev/null || true
 }

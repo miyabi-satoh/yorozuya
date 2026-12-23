@@ -29,7 +29,7 @@ case "$*" in *poweroff*) for f in "$XDG_RUNTIME_DIR"/vm-checks/*/qemu.pid; do ki
 exit 0
 `, { mode: 0o755 });
   // 重い処理の列は、資源を測らずに試し、並んだ処理の中で試しても、外の枠を引き継がない。
-  const env = { ...process.env, HEAVY_QUEUE_ID: '', HEAVY_QUEUE_DISK_GB: '100', HOME: root, PATH: `${bin}:${process.env.PATH}`, VM_CHECKS_QEMU: qemu,
+  const env = { ...process.env, HEAVY_QUEUE_ID: '', HEAVY_QUEUE_DISK_GB: '100', HEAVY_QUEUE_POLL_MS: '50', HOME: root, PATH: `${bin}:${process.env.PATH}`, VM_CHECKS_QEMU: qemu,
     VM_CHECKS_DIR: path.join(root, 'vms'), XDG_RUNTIME_DIR: path.join(root, 'runtime'),
     XDG_STATE_HOME: path.join(root, 'state'), VM_CHECKS_SETTLE: '0', FAKE_QEMU_ARGS: path.join(root, 'qemu-args') };
   for (const [name, os] of [['t1', 'ubuntu-2404'], ['t2', 'ubuntu-2404'], ['t3', 'arch-hyprland']]) {
@@ -50,7 +50,7 @@ function start(env, args) {
     child.on('error', reject);
     child.on('close', (code, signal) => resolve({ code, signal, stdout, stderr }));
   });
-  return { child, done };
+  return { child, done, stderr: () => stderr };
 }
 async function until(fn, timeout = 10000) {
   const end = Date.now() + timeout;
@@ -76,11 +76,12 @@ test('終了コードを返し、VM と鍵を片付ける', { skip }, async (t) 
 });
 
 test('別の VM は枠が空くまで待つ', { skip, timeout: 60000 }, async (t) => {
-  const f = fixture(t), firstEnd = path.join(f.root, 'end'), secondStart = path.join(f.root, 'start');
-  const one = start(f.env, ['run', 't1', '--wait', '2', '--boot', '1', '--', 'sh', '-c', 'date +%s%N > "$1.start"; sleep 3; date +%s%N > "$1"', 'sh', firstEnd]);
+  const f = fixture(t), firstEnd = path.join(f.root, 'end'), go = path.join(f.root, 'go'), secondStart = path.join(f.root, 'start');
+  const one = start(f.env, ['run', 't1', '--wait', '2', '--boot', '1', '--', 'sh', '-c', 'date +%s%N > "$1.start"; i=0; while [ ! -e "$2" ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done; date +%s%N > "$1"', 'sh', firstEnd, go]);
   await until(() => fs.existsSync(`${firstEnd}.start`));
-  await delay(500);
   const two = start(f.env, ['run', 't2', '--wait', '2', '--boot', '1', '--', 'sh', '-c', 'date +%s%N > "$1"', 'sh', secondStart]);
+  await until(() => two.stderr().includes('大きい処理の枠が空くのを待っている'));
+  fs.writeFileSync(go, '');
   const [a, b] = await Promise.all([one.done, two.done]);
   assert.equal(a.code, 0, a.stderr); assert.equal(b.code, 0, b.stderr);
   assert.ok(BigInt(fs.readFileSync(secondStart, 'utf8').trim()) >= BigInt(fs.readFileSync(firstEnd, 'utf8').trim()));
@@ -88,8 +89,11 @@ test('別の VM は枠が空くまで待つ', { skip, timeout: 60000 }, async (t
 
 test('落ちた流し手の VM を次の流し手が止める', { skip, timeout: 60000 }, async (t) => {
   const f = fixture(t), marker = path.join(f.root, 'started');
-  const one = start(f.env, ['run', 't1', '--boot', '1', '--', 'sh', '-c', 'touch "$1"; sleep 30 >/dev/null 2>&1', 'sh', marker]);
-  await until(() => fs.existsSync(marker));
+  const one = start(f.env, ['run', 't1', '--boot', '1', '--', 'sh', '-c', 'echo $$ > "$1"; sleep 30 >/dev/null 2>&1', 'sh', marker]);
+  await until(() => pidAt(marker) > 0);
+  // 持ち主を失ったホストのコマンドはパイプを持ったまま残り、テストのプロセスが終わらないので、グループごと止める。
+  const host = pidAt(marker);
+  t.after(() => { try { process.kill(-host, 'SIGKILL'); } catch {} });
   const pid = pidAt(f.pidfile('t1'));
   one.child.kill('SIGKILL');
   // 子コマンドがパイプを持つため close を待たず、持ち主の終了を待つ。
@@ -105,18 +109,20 @@ function running(pid) {
 }
 
 for (const [signal, code, ignore] of [['SIGTERM', 143, false], ['SIGINT', 130, false], ['SIGTERM', 143, true]]) {
-  const name = ignore ? `TERM を無視するホストのコマンドの途中の ${signal} で、10 秒後に KILL して` : `ホストのコマンドの途中の ${signal} で、`;
+  const name = ignore ? `TERM を無視するホストのコマンドの途中の ${signal} で、待っても終わらなければ KILL して` : `ホストのコマンドの途中の ${signal} で、`;
   test(`${name}孫まで止めてから VM を止めて鍵を外す`, { skip, timeout: 30000 }, async (t) => {
     const f = fixture(t), marker = path.join(f.root, 'started'), grandchild = path.join(f.root, 'grandchild');
     const body = `${ignore ? "trap '' TERM; " : ''}sleep 20 & echo $! > "$2"; touch "$1"; wait`;
-    const run = start(f.env, ['run', 't1', '--boot', '1', '--', 'sh', '-c', body, 'sh', marker, grandchild]);
+    // KILL までの長さを縮めるのは、KILL を見るときだけ。TERM で終わるほうまで縮めると、KILL で終わっても下の上限に収まってしまう。
+    const env = ignore ? { ...f.env, VM_CHECKS_KILL_AFTER: '2' } : f.env;
+    const run = start(env, ['run', 't1', '--boot', '1', '--', 'sh', '-c', body, 'sh', marker, grandchild]);
     await until(() => fs.existsSync(marker));
     const pid = pidAt(f.pidfile('t1'));
     const sent = Date.now();
     run.child.kill(signal);
     await until(() => run.child.exitCode !== null || run.child.signalCode !== null, 25000);
     const took = Date.now() - sent;
-    if (ignore) assert.ok(took >= 9000 && took < 20000, `KILL までの待ちが ${took} ms`);
+    if (ignore) assert.ok(took >= 1800 && took < 12000, `KILL までの待ちが ${took} ms`);
     else assert.ok(took < 5000, `TERM で終わるのに ${took} ms 待った`);
     assert.equal(run.child.exitCode, code);
     assert.equal(alive(pid), false);

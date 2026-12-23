@@ -11,10 +11,15 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { shellFor } from './shell-choice.mjs';
 
-const queue = createRequire(import.meta.url)('./heavy-queue.cjs');
 // 資源は測らずに固定し、並んだ処理の中で試しても、外の枠を引き継がない。
 process.env.HEAVY_QUEUE_DISK_GB = '100';
 delete process.env.HEAVY_QUEUE_ID;
+// 見に行く間隔と打ち切りまでの長さを縮める（読み込む前に決める。子にも渡る）。
+process.env.HEAVY_QUEUE_POLL_MS = '20';
+process.env.HEAVY_QUEUE_GRACE_MS = '500';
+process.env.RUN_IN_TAB_POLL_MS = '50';
+process.env.RUN_IN_TAB_CLOSED_GRACE_MS = '300';
+const queue = createRequire(import.meta.url)('./heavy-queue.cjs');
 
 const script = fileURLToPath(new URL('./run-in-tab.mjs', import.meta.url));
 const fakeTools = fileURLToPath(new URL('./run-in-tab.fake-tools.cjs', import.meta.url));
@@ -41,6 +46,20 @@ const posixSignals = { skip: windows && 'Windows には POSIX のシグナルが
 // Windows でも Git Bash があれば Bash の構文で試す。
 const usesPowerShell = windows && shellFor('', process.platform, process.env, fs.existsSync)[0] === 'pwsh';
 const shellCommand = (posix, pwsh) => (usesPowerShell ? pwsh : posix);
+// 「started」を出し、cwd に go が置かれるまで続くコマンド。待つのをやめる動きが壊れたときに止まり続けず失敗するよう、20秒ほどで終わる。
+const untilGo = shellCommand(
+  'echo started; i=0; while [ ! -e go ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done',
+  'echo started; for ($i = 0; $i -lt 400 -and -not (Test-Path go); $i++) { Start-Sleep -Milliseconds 50 }',
+);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function until(what, done) {
+  const end = Date.now() + 30_000;
+  while (!done()) {
+    assert.ok(Date.now() < end, `30秒待っても、${what}`);
+    await sleep(50);
+  }
+}
+const textOf = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '');
 
 // 偽物の hc・herdr を置いた bin と、偽物が書き残す state。中身は run-in-tab.fake-tools.cjs。
 // bin は道具ごとに1つを使い回す（node を写すと1つ 100MB を超え、テストごとに作ると /tmp の割り当てを使い切る）。
@@ -123,8 +142,8 @@ test('タブの側が止められたら、受けたシグナルを残す', posix
   const dir = tmp();
   fs.writeFileSync(path.join(dir, 'job.json'), JSON.stringify({ command: 'sleep 30', cwd: dir }));
   const child = spawn('node', [script, '--runner', dir], { stdio: 'ignore', env: { ...process.env, SHELL: '/bin/sh' } });
-  while (!fs.existsSync(path.join(dir, 'output.log'))) await new Promise((resolve) => setTimeout(resolve, 50));
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  // runner は、コマンドをログに書いてすぐ起動する。
+  await until('コマンドが始まらない', () => textOf(path.join(dir, 'output.log')).includes('$ sleep 30'));
   child.kill('SIGHUP');
   await new Promise((resolve) => child.on('exit', resolve));
   const result = JSON.parse(fs.readFileSync(path.join(dir, 'exit.json'), 'utf8'));
@@ -136,9 +155,7 @@ test('止める知らせを無視する処理でも、理由を残して終わ�
   const dir = tmp();
   fs.writeFileSync(path.join(dir, 'job.json'), JSON.stringify({ command: "trap '' HUP; sleep 30 & echo $! > pid; wait", cwd: dir }));
   const child = spawn('node', [script, '--runner', dir], { stdio: 'ignore', env: { ...process.env, SHELL: '/bin/sh' } });
-  while (!fs.existsSync(path.join(dir, 'pid')) || !fs.readFileSync(path.join(dir, 'pid'), 'utf8').trim()) {
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
+  await until('コマンドが始まらない', () => textOf(path.join(dir, 'pid')).trim());
   child.kill('SIGHUP');
   await new Promise((resolve) => child.on('exit', resolve));
   const result = JSON.parse(fs.readFileSync(path.join(dir, 'exit.json'), 'utf8'));
@@ -154,7 +171,7 @@ test('止める知らせを無視する処理でも、理由を残して終わ�
       return error.code === 'ESRCH';
     }
   };
-  for (let i = 0; i < 100 && !gone(); i += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+  for (let i = 0; i < 100 && !gone(); i += 1) await sleep(50);
   assert.ok(gone());
 });
 
@@ -172,7 +189,7 @@ test('待ち直すと、終わった処理の結果を読める', () => {
 test('見込みを過ぎたら、タブを閉じずに待つのをやめる', () => {
   const { env, state } = fakeHerdr();
   const dir = tmp();
-  const result = run(env, '--dir', dir, '--expect', '0.03', '--', 'echo started; sleep 4');
+  const result = run(env, '--dir', dir, '--cwd', dir, '--expect', '0.03', '--', untilGo);
   assert.equal(result.status, 124);
   assert.match(result.stdout, /見込みの 0.03 分を過ぎても終わっていません/);
   assert.match(result.stdout, /started/);
@@ -180,6 +197,7 @@ test('見込みを過ぎたら、タブを閉じずに待つのをやめる', ()
   assert.equal(fs.existsSync(path.join(state, 'closed')), false);
   assert.equal(fs.existsSync(path.join(dir, 'exit.json')), false);
   // 待ち直すと、終わった処理の結果を読める。
+  fs.writeFileSync(path.join(dir, 'go'), '');
   const again = run(env, '--attach', dir, '--expect', '1');
   assert.equal(again.status, 0);
   assert.equal(fs.existsSync(path.join(state, 'closed')), true);
@@ -347,11 +365,12 @@ test('hc の名前が使われていれば、-2 を付けて作り直す', () =>
 test('見込みを過ぎたら、hc の端末を閉じずに待つのをやめ、hc read を案内する', () => {
   const { env, state } = fakeHc();
   const dir = tmp();
-  const result = run(env, '--dir', dir, '--expect', '0.03', '--', 'echo started; sleep 4');
+  const result = run(env, '--dir', dir, '--cwd', dir, '--expect', '0.03', '--', untilGo);
   assert.equal(result.status, 124);
   assert.match(result.stdout, /hc read t9/);
   assert.equal(fs.existsSync(path.join(state, 'closed')), false);
   // 待ち直して処理の終わりまで見届ける（後ろの処理が、一時フォルダを消した後に書かないため）。
+  fs.writeFileSync(path.join(dir, 'go'), '');
   const again = run(env, '--attach', dir, '--expect', '1');
   assert.equal(again.status, 0);
 });
@@ -379,11 +398,11 @@ test('列に並び、番が来たら始める。--expect は始まってから�
   const file = path.join(state, '.claude', 'locks', 'heavy-queue.json');
   const waiter = spawn('node', [script, '--dir', dir, '--label', 'CI', '--expect', '0.05', '--', shellCommand(`cat '${file}'; echo; node -e 0; echo "id=$HEAVY_QUEUE_ID"`, `Get-Content '${file}'; node -e 0; echo "id=$env:HEAVY_QUEUE_ID"`)], { env, stdio: 'ignore' });
   const done = new Promise((resolve) => waiter.on('exit', resolve));
-  // 見込み（3秒）より長く待たせても、待つ側は返らない。
-  await new Promise((resolve) => setTimeout(resolve, 5000));
+  // 並んでから、見込み（3秒）より長く待たせても、待つ側は返らない。
+  await until('列に並ばない', () => textOf(path.join(dir, 'output.log')).includes('大きい処理の枠が空くのを待っている'));
+  await sleep(3500);
   assert.equal(waiter.exitCode, null);
   assert.equal(fs.existsSync(path.join(dir, 'started.json')), false);
-  assert.match(fs.readFileSync(path.join(dir, 'output.log'), 'utf8'), /大きい処理の枠が空くのを待っている/);
   queue.leave(ahead.id, { options });
   assert.equal(await done, 0);
   const log = fs.readFileSync(path.join(dir, 'output.log'), 'utf8');
@@ -391,7 +410,7 @@ test('列に並び、番が来たら始める。--expect は始まってから�
   assert.equal(job.label, 'CI');
   assert.equal(job.state, 'running');
   assert.match(log, new RegExp(`^id=${job.id}$`, 'm'));
-  assert.ok(JSON.parse(fs.readFileSync(path.join(dir, 'exit.json'), 'utf8')).waitedSeconds >= 4);
+  assert.ok(JSON.parse(fs.readFileSync(path.join(dir, 'exit.json'), 'utf8')).waitedSeconds >= 3);
   assert.deepEqual(queue.read(options), []);
 });
 
@@ -416,7 +435,7 @@ test('順番を待っている間に止められたら、流さずに理由を�
   const dir = tmp();
   fs.writeFileSync(path.join(dir, 'job.json'), JSON.stringify({ command: 'node -e 0', cwd: dir }));
   const child = spawn('node', [script, '--runner', dir], { stdio: 'ignore', env: { ...process.env, HOME: home, SHELL: '/bin/sh' } });
-  while (queue.read(options).length < 2) await new Promise((resolve) => setTimeout(resolve, 50));
+  await until('列に並ばない', () => queue.read(options).length === 2);
   child.kill('SIGHUP');
   await new Promise((resolve) => child.on('exit', resolve));
   const result = JSON.parse(fs.readFileSync(path.join(dir, 'exit.json'), 'utf8'));
@@ -430,14 +449,15 @@ test('動き続けるものは、始めの間だけ枠を使い、タブを残�
   const cwd = tmp();
   fs.mkdirSync(path.join(cwd, '.claude'));
   fs.writeFileSync(path.join(cwd, '.claude', 'heavy-commands.json'), JSON.stringify({ resident: ['node serve.cjs'] }));
-  fs.writeFileSync(path.join(cwd, 'serve.cjs'), "console.log('ready'); setTimeout(() => {}, 6000);");
+  fs.writeFileSync(path.join(cwd, 'serve.cjs'), "setInterval(() => require('node:fs').existsSync('go') && process.exit(), 50); setTimeout(() => process.exit(), 20000);");
   spawnSync('git', ['init', '-q'], { cwd });
   const dir = tmp();
-  const result = run({ ...env, HEAVY_QUEUE_RESIDENT_MS: '1500' }, '--dir', dir, '--cwd', cwd, '--', 'node serve.cjs');
+  const result = run({ ...env, HEAVY_QUEUE_RESIDENT_MS: '500' }, '--dir', dir, '--cwd', cwd, '--', 'node serve.cjs');
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /動き続けています/);
   assert.deepEqual(queue.read({ home: state }), []);
   assert.equal(fs.existsSync(path.join(state, 'closed')), false);
   assert.equal(fs.existsSync(path.join(dir, 'exit.json')), false);
-  while (!fs.existsSync(path.join(dir, 'exit.json'))) await new Promise((resolve) => setTimeout(resolve, 200));
+  fs.writeFileSync(path.join(cwd, 'go'), '');
+  await until('処理が終わらない', () => fs.existsSync(path.join(dir, 'exit.json')));
 });
