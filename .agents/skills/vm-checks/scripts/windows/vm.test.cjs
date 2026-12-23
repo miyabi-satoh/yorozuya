@@ -47,7 +47,8 @@ function Save-WingetRelease { [pscustomobject]@{ Tag = 'v0'; Dir = (Join-Path $e
 function Update-GuestWinget { Add-Content $env:TEST_LOG 'winget' }
 function Set-GuestJapanese { Add-Content $env:TEST_LOG 'ime' }
 function Wait-VmWindow { Add-Content $env:TEST_LOG 'window' }
-function Start-Sleep { param($Seconds) if ($Seconds -ne 30) { Microsoft.PowerShell.Utility\\Start-Sleep -Seconds $Seconds } }
+# 本物の VM を待つ間は要らない。時刻で待つループが空回りしない分だけ待つ
+function Start-Sleep { param($Seconds) Microsoft.PowerShell.Utility\\Start-Sleep -Milliseconds 10 }
 function Get-VMCheckpoint { param($VMName, $Name) if ($env:TEST_STAGING_EXISTS -and $Name -in 'staging','sac') { [pscustomobject]@{ Name = $Name } } }
 function Remove-VMCheckpoint { param([Parameter(ValueFromPipeline)]$VMCheckpoint) process { if ($VMCheckpoint) { Add-Content $env:TEST_LOG "remove $($VMCheckpoint.Name)" } } }
 function Rename-VMCheckpoint { }
@@ -57,13 +58,13 @@ function Invoke-GuestRun($s, $n, $u, $g, $a, $f, $ga, $i, $d, $b, $h) {
   Add-Content $env:TEST_LOG "start $n $([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
   # 見込みを過ぎて鍵を刈られ、次の流し手 (生きているテストのプロセス) が同じ VM の鍵を取った形にする
   if ($env:TEST_LOSE_LOCK) { & node $VmLock release --pid $PID | Out-Null; & node $VmLock acquire --vm $n --pid $env:TEST_OTHER_PID --kind hyperv --wait 0 | Out-Null }
-  Start-Sleep -Seconds ([int]$env:TEST_SLEEP)
+  Microsoft.PowerShell.Utility\\Start-Sleep -Seconds ([int]$env:TEST_SLEEP)
   Add-Content $env:TEST_LOG "end $n $([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
   return [int]$env:TEST_CODE
 }
 `);
   // 重い処理の列は、資源を測らずに試し、並んだ処理の中で試しても、外の枠を引き継がない。
-  const env = { ...process.env, HEAVY_QUEUE_ID: '', HEAVY_QUEUE_DISK_GB: '100', USERPROFILE: root, VM_CHECKS_CONFIG: config, VM_CHECKS_HYPERV_SHIM: shim, TEST_LOG: log, TEST_SLEEP: '0', TEST_CODE: '0' };
+  const env = { ...process.env, HEAVY_QUEUE_ID: '', HEAVY_QUEUE_DISK_GB: '100', HEAVY_QUEUE_POLL_MS: '50', USERPROFILE: root, VM_CHECKS_CONFIG: config, VM_CHECKS_HYPERV_SHIM: shim, TEST_LOG: log, TEST_SLEEP: '0', TEST_CODE: '0' };
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   return { root, guest, log, env };
 }

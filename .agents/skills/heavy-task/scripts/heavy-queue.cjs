@@ -48,8 +48,8 @@ const STUCK_MS = 15 * MINUTE;
 const REAP_MS = MINUTE;
 // 終わらずに動き続けるもの（開発サーバー）が枠を使う長さ。始めのビルドと起動に足りる長さにする。HEAVY_QUEUE_RESIDENT_MS はテスト専用。
 const RESIDENT_HOLD_MS = Number(process.env.HEAVY_QUEUE_RESIDENT_MS) || 3 * MINUTE;
-// 止める知らせを無視する処理は、この後で強制終了する。
-const INTERRUPT_GRACE_MS = 5000;
+// 止める知らせを無視する処理は、この後で強制終了する。HEAVY_QUEUE_GRACE_MS はテスト専用。
+const INTERRUPT_GRACE_MS = Number(process.env.HEAVY_QUEUE_GRACE_MS) || 5000;
 // Windows で、Ctrl+C かタブを閉じた知らせで終わった子の終了コード。そのまま返すと 58 に丸められ、普通の失敗に見える。
 const STATUS_CONTROL_C_EXIT = 0xc000013a;
 // 落ちた処理の pid がほかのプロセスに使い回されていないかを、待つ側が見る間隔。
@@ -456,7 +456,7 @@ async function takeTurn(input, { say = () => {}, signal, deadline = Infinity, op
       leave(job.id, { options });
       return undefined;
     }
-    await sleep(Math.min(POLL_MS + Math.random() * 500, Math.max(0, deadline - Date.now())));
+    await sleep(Math.min(POLL_MS + Math.random() * (POLL_MS / 4), Math.max(0, deadline - Date.now())));
   }
 }
 

@@ -156,7 +156,7 @@ test('生きている持ち主が入ったばかりの取り合いのファイ�
   fs.mkdirSync(path.dirname(mutex), { recursive: true });
   const token = `${process.pid}:${Date.now()}:x`;
   fs.writeFileSync(mutex, token);
-  assert.throws(() => locks.acquire('cpu', base(dir, { session: 'a' })), /cpu の鍵のファイルを扱えなかった/);
+  assert.throws(() => locks.acquire('cpu', base(dir, { session: 'a', mutexWaitMs: 200 })), /cpu の鍵のファイルを扱えなかった/);
   assert.equal(fs.readFileSync(mutex, 'utf8'), token);
 });
 
@@ -193,7 +193,7 @@ test('EPERM が続いて諦めたときは、ほかが持っているとは言�
   const dir = home();
   asWindows(t);
   failCreate(t, Infinity);
-  assert.throws(() => locks.acquire('cpu', base(dir, { session: 'a' })), /を作れないまま: EPERM/);
+  assert.throws(() => locks.acquire('cpu', base(dir, { session: 'a', mutexWaitMs: 200 })), /を作れないまま: EPERM/);
 });
 
 test('pid が使い回されて生きて見えても、1分より前に入ったままのものと、読めない札は消して進む', () => {

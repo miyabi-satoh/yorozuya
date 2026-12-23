@@ -8,6 +8,7 @@ const { after, test } = require('node:test');
 
 // 待つ間隔を縮める（読み込む前に決める）。並んだ処理の中で試しても、外の枠を引き継がない。
 process.env.HEAVY_QUEUE_POLL_MS = '20';
+process.env.HEAVY_QUEUE_GRACE_MS = '500';
 delete process.env.HEAVY_QUEUE_ID;
 process.env.HEAVY_QUEUE_DISK_GB = '100';
 const queue = require('./heavy-queue.cjs');
@@ -115,11 +116,10 @@ test('受け持ちのプロセスが落ちた処理は、枠を使わない', ()
   assert.deepEqual(queue.read(dir), []);
 });
 
-test('落ちた処理の pid をほかのプロセスが使っていれば、列から外す', async () => {
+test('落ちた処理の pid をほかのプロセスが使っていれば、列から外す', () => {
   const dir = { home: home() };
   const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' });
   try {
-    await new Promise((resolve) => setTimeout(resolve, 1200));
     queue.join({ process: child.pid, what: 'old' }, { ...dir, now: Date.now() - 60 * MINUTE });
     queue.join({ process: child.pid, what: 'mine' }, dir);
     assert.equal(queue.prune(queue.read(dir), dir), 1);

@@ -68,7 +68,7 @@ if ((tool === 'hc' || tool === 'herdr') && state) {
       process.exit(0);
     }
     if (fs.existsSync(mark('gone'))) fail('not_found', 'no terminal', 3);
-    console.log(JSON.stringify({ address: 't9', state: fs.existsSync(mark('finished')) ? 'finished' : 'live' }));
+    console.log(JSON.stringify({ address: 't9', state: ['finished', 'killed'].some((name) => fs.existsSync(mark(name))) ? 'finished' : 'live' }));
   } else if (sub === 'read') {
     console.log('{"text":"screen","complete":true,"how":"screen"}');
   } else if (sub === 'kill') {
