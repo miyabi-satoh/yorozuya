@@ -13,7 +13,7 @@
 // 1a. 依頼（program の最後の引数）の末尾に、どの依頼にも共通の決まり（途中経過を送らない・問いはそのペインで聞く・終わり方）を足す（lib/prompts.mjs の appendChildGuide）。
 //    終わり方は、起動先のマシンの形で exit-self.md などの絶対パスを書く。起動先のホームを引けなければ、終わり方だけを足さない。
 // 1b. placement の表の「同じマシンに並べてよいリポジトリ」に無いリポジトリは、同じマシンに2つめを起動しない（--alongside でも SKIP。--on auto はそのマシンを外す）。
-//    worktree ごとのビルドの成果物で、ディスクの空きがすぐ尽きるため。同じマシンにいるのが呼び出し元だけなら、--alongside で通す。
+//    worktree ごとのビルドの成果物で、ディスクの空きがすぐ尽きるため。同じマシンにいるのが呼び出し元だけなら、--alongside で通す（--on auto では通さない）。
 // 2. 起動は `hc run --bg --no-parent`。--no-parent は、呼び出し元の program が終わっても道連れにしないため（親が先に終わることもある）。
 //    hc は core が起動し直しても program を流し直さないので、同じ会話の claude が2つ動くことは無い。
 //    端末には作業の題を task のラベルで付ける（hc の画面で見分けるため。ラベルは hc rm で消えるので、記録には使わない）。
@@ -58,6 +58,7 @@ if (!opts.cwd) skip(`--cwd が要る。${USAGE}`);
 if (!/^(\/|[A-Za-z]:[\\/])/.test(opts.cwd)) skip(`--cwd は絶対パスにする: ${opts.cwd}`);
 if (!CLAUDE_NAME.test(program[0] ?? '')) skip(`-- の後は claude の起動にする（${program[0] ?? '空'}）`);
 
+const auto = opts.on === 'auto';
 const map = machineMap();
 if (!map) skip(`hc machine ls を読めない（${hcError()}）`);
 // 同じリポジトリで動いているセッション。一覧が読めなければ、題と親を添えずに並べる。
@@ -66,9 +67,15 @@ const fleet = liveClaudeTerminals(map);
 if (!fleet) skip(`hc の端末の一覧を読めない（${hcError()}）`);
 const me = selfWho(map);
 const repo = repoKey(opts.cwd);
-const running = fleet.terminals.filter((t) => repoKey(t.cwd) === repo && !(me && sameTerminal(t, me)));
+const others = (terminals) => terminals.filter((t) => repoKey(t.cwd) === repo && !(me && sameTerminal(t, me)));
+const running = others(fleet.terminals);
 const exclusive = exclusiveRepo(repo);
-const blockerOn = (host) => (exclusive ? sameMachineBlocker({ host, others: running, self: me && repoKey(me.cwd) === repo ? me : null, alongside: opts.alongside }) : '');
+// 中身を読めなかった端末（unsure）も、動いているものとして断る側に倒す。
+// --on auto では、呼び出し元のマシンも --alongside によらず外す。--alongside は、ほかのマシンのセッションと並べるつもりでも付けるため。
+const blockerOn = (host) =>
+  exclusive
+    ? sameMachineBlocker({ host, others: [...running, ...others(fleet.unsure)], self: me && repoKey(me.cwd) === repo ? me : null, alongside: opts.alongside && !auto })
+    : '';
 if (running.length && !opts.alongside) {
   const listed = callRegistry('list', { open: true });
   const rows = listed.result?.rows ?? [];
@@ -88,7 +95,7 @@ if (running.length && !opts.alongside) {
 let picked = null;
 // 起動先のホーム。引けなければ null のままにし、依頼に終わり方の置き場を足さない（上の 1a）。
 let targetHomeDir = null;
-if (opts.on === 'auto') {
+if (auto) {
   picked = pickMachine(map);
   opts.on = picked.name;
   opts.cwd = picked.cwd;
@@ -185,9 +192,9 @@ function exclusiveRepo(repo) {
 // 同じマシンに起動できないときの、ほかの進め方。
 function sameMachineAdvice() {
   const only = '表の「同じマシンに並べてよいリポジトリ」に無いリポジトリは、1つのマシンに1つのセッションにする';
-  return running.length
+  return running.length || others(fleet.unsure).length
     ? `${only}。動いているセッションに渡す・動いていないマシンに --on <マシン> で起動する・todo にする、のどれかを決める`
-    : `${only}。自分で進める・サブエージェントに任せる・--on <マシン> で別のマシンに起動する、のどれかを決める。自分はこの後、結果を待つか終わるだけなら、--alongside を付けて流し直す`;
+    : `${only}。自分で進める・サブエージェントに任せる・--on <マシン> で別のマシンに起動する、のどれかを決める。自分はこの後、結果を待つか終わるだけなら、--on を付けずに --alongside を付けて流し直す`;
 }
 
 // このマシンにそのフォルダーがあるか。
@@ -247,7 +254,7 @@ function pickMachine(map) {
   });
   const { chosen, lines } = choose(candidates);
   for (const line of lines) log(`--on auto: ${line}`);
-  if (!chosen) skip(`--on auto: どのマシンも混んでいるか使えない。待つか、--on <マシン> で渡す。何も変えていない${found.hosts.some(blockerOn) ? `。${sameMachineAdvice()}` : ''}`);
+  if (!chosen) skip(`--on auto: どのマシンも混んでいるか使えない。待つか、--on <マシン> で渡す。何も変えていない${found.hosts.some((host) => blockerOn(host)) ? `。${sameMachineAdvice()}` : ''}`);
   log(`--on auto: ${chosen} を選んだ`);
   const { name, cwd, home } = candidates.find((c) => c.host === chosen);
   if (cwd !== opts.cwd) log(`--cwd を ${name ?? 'このマシン'} のホームに合わせた: ${cwd}`);

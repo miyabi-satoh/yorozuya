@@ -94,7 +94,7 @@ export function liveClaudeTerminals(map) {
       if (isClaude(info)) infos.push(info);
     } else {
       const where = splitAddress(t.address, map);
-      if (where) unsure.push({ address: t.address, ...where });
+      if (where) unsure.push({ address: t.address, ...where, cwd: t.cwd ?? '' });
     }
   }
   const agentsBy = new Map();
