@@ -1,5 +1,6 @@
 // launch.mjs の `--on auto`: リポジトリを置くマシンから、混み具合で起動先を選ぶ。
-// 置き場所と既定の順は、config.local.json の placement が指す Markdown の2つの表から読む（形は sessions.md「起動する」の `--on auto`）。
+// 置き場所と既定の順は、config.local.json の placement が指す Markdown の表から読む（形は sessions.md「起動する」）。
+// 同じリポジトリのセッションを1つのマシンに並べてよいかも、同じ Markdown の表から決める（`--on` の渡し方によらない）。
 // 測るのは読むだけのシェルで、選び違えても、起動するマシンが変わるだけ。
 
 import { readFileSync } from 'node:fs';
@@ -52,12 +53,20 @@ export function gibOf(cell) {
 
 // リポジトリの表（見出しが「リポジトリ | 置くマシン」）と、マシンの表（見出しが「マシン | hostname」。行の順が既定の順）を読む。
 // マシンの表に「空きメモリの下限」の列があれば、その値を memoryMin（bytes。空なら null）にする。空でなく読めない値は badMemoryMin に残す。
-// 返すのは { repos: Map<小文字のリポジトリ名, ラベル[]>, machines: [{ label, host, memoryMin, badMemoryMin? }] }。表が無ければその分が空。
+// 同じマシンに並べてよいリポジトリの表（1列目の見出しが「同じマシンに並べてよいリポジトリ」）があれば、その名前（小文字）を alongside にする。
+// 返すのは { repos: Map<小文字のリポジトリ名, ラベル[]>, machines: [{ label, host, memoryMin, badMemoryMin? }], alongside: Set か null }。表が無ければその分が空（alongside は null）。
 export function parsePlacement(markdown) {
   const repos = new Map();
   const machines = [];
+  let alongside = null;
   for (const { header, rows } of tablesOf(markdown)) {
-    if (header[0] === 'リポジトリ' && header[1] === '置くマシン') {
+    if (header[0] === '同じマシンに並べてよいリポジトリ') {
+      alongside ??= new Set();
+      for (const row of rows) {
+        const repo = ticked(row[0] ?? '');
+        if (repo) alongside.add(repo.toLowerCase());
+      }
+    } else if (header[0] === 'リポジトリ' && header[1] === '置くマシン') {
       for (const row of rows) {
         const repo = ticked(row[0] ?? '');
         if (repo) repos.set(repo.toLowerCase(), (row[1] ?? '').split('・').map((s) => s.trim()).filter(Boolean));
@@ -73,7 +82,7 @@ export function parsePlacement(markdown) {
       }
     }
   }
-  return { repos, machines };
+  return { repos, machines, alongside };
 }
 
 // そのリポジトリの候補を、マシンの表の順で返す。返すのは { hosts, memoryMin: Map<host, bytes か null>, badMemoryMin: Map<host, 読めない値> } か { error }。
@@ -88,6 +97,21 @@ export function candidatesFor(placement, repo) {
     memoryMin: new Map(picked.map((m) => [m.host, m.memoryMin])),
     badMemoryMin: new Map(picked.filter((m) => m.badMemoryMin).map((m) => [m.host, m.badMemoryMin])),
   };
+}
+
+// 同じリポジトリのセッションを、1つのマシンに1つだけにするか。表に無いリポジトリが当たる。表そのものが無ければ、どのリポジトリも並べてよい。
+// ADR: 並べてよいほうを表に書く。worktree ごとに依存とビルドの成果物を持つリポジトリが並ぶとディスクの空きがすぐ尽きるので、書き忘れたリポジトリは並べない側に倒すため。
+export function oneSessionPerMachine(placement, repo) {
+  return Boolean(placement?.alongside) && !placement.alongside.has(String(repo).toLowerCase());
+}
+
+// 1つのマシンに1つだけのリポジトリを host で起動できない理由。起動できれば ''。others は同じリポジトリのほかのセッション、self は呼び出し元が同じリポジトリのセッションならその端末（どちらも { machine } を持つ）。
+// ADR: 呼び出し元だけがいるときは、--alongside で通す。呼び出し元が結果を待つか終わるだけなら、ビルドするセッションは1つのままのため。
+export function sameMachineBlocker({ host, others, self, alongside }) {
+  const there = others.filter((t) => t.machine === host);
+  if (there.length) return `同じリポジトリのセッションが動いている（${there.map((t) => t.title || t.address).join('・')}）`;
+  if (self?.machine === host && !alongside) return '呼び出し元が同じリポジトリのセッション';
+  return '';
 }
 
 // 読めない空きメモリの下限の、候補から外す理由。そのマシンだけを外し、ほかの候補からは選ぶ。

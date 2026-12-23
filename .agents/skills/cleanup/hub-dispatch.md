@@ -14,7 +14,7 @@
    node <restart-sessions>/scripts/launch.mjs --title "ディスクのクリーンアップ" --name disk-cleanup --alongside --cwd <yorozuya の clone> [--on <名前>] -- claude "空きがラインを切った（<通知の文。複数ならすべて>）。<yorozuya の clone>/.agents/skills/cleanup/machine-clean.md に従って通知のあった場所をクリーンアップし、結果を親へ返して終わる。"
    ```
 
-   `--alongside` は、同じリポジトリの判定を外すために付ける（どのマシンの yorozuya のセッションも同じリポジトリと数えられ、ほかのマシンのクリーンアップや yorozuya の作業で SKIP されるため）。
+   `--alongside` は、同じリポジトリの判定を外すために付ける（どのマシンの yorozuya のセッションも同じリポジトリと数えられ、ほかのマシンのクリーンアップや yorozuya の作業で SKIP されるため）。restart-sessions の `placement` の Markdown に「同じマシンに並べてよいリポジトリ」の表があれば、yorozuya もそこに書いておく（ないと、同じマシンで yorozuya のセッションが実行中のときに `--alongside` でも SKIP される）。
 4. そのマシンでクリーンアップのセッションがもう実行中なら、`--alongside` があっても端末の名前 `disk-cleanup` が使われているとして SKIP する。そのときは起動せず、その通知の場所が実行中のセッションの依頼になければ、そのセッションに SendMessage で通知の文を送り、その場所もクリーンアップするよう依頼する（通知は一度しか出ないので、送らないと1日後の通知し直しまでクリーンアップされない）。結果は実行中のセッションが返す。
 5. 起動したことは、次の返答で1行伝える。結果が届いたら、ほかの最終結果と同じく伝える。クリーンアップした後もラインを切っているなど、ユーザーが選んで消すもの（`/cleanup`）が残れば、結果にそう書かれているので、それも伝える。
 6. `disk-recovered` は、次の返答で1行伝えるだけにする。
