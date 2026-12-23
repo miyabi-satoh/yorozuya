@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { badMemoryMinReason, candidatesFor, choose, CPU_BUSY, gibOf, gitBlocker, judge, loadOf, MEMORY_MIN, parsePlacement, parseProbe } from './placement.mjs';
+import { badMemoryMinReason, candidatesFor, choose, CPU_BUSY, gibOf, gitBlocker, judge, loadOf, MEMORY_MIN, oneSessionPerMachine, parsePlacement, parseProbe, sameMachineBlocker } from './placement.mjs';
 
 const GIB = 1024 ** 3;
 
@@ -51,6 +51,28 @@ test('parsePlacement: 空きメモリの下限の列が無いマシンの表は�
   assert.deepEqual(plain.machines, [{ label: 'Alpha', host: 'host-a', memoryMin: null, badMemoryMin: '2 gib' }]);
   const ascii = parsePlacement('| マシン | hostname | 空きメモリの下限 (GiB) |\n|---|---|---|\n| Alpha | `host-a` | 2 GiB |\n');
   assert.deepEqual(ascii.machines, [{ label: 'Alpha', host: 'host-a', memoryMin: 2 * GIB }]);
+});
+
+test('oneSessionPerMachine は、並べてよい表に無いリポジトリで true。表が無ければどれも false', () => {
+  assert.equal(parsePlacement(MARKDOWN).alongside, null);
+  assert.equal(oneSessionPerMachine(parsePlacement(MARKDOWN), 'app-a'), false);
+  const placement = parsePlacement(`${MARKDOWN}\n| 同じマシンに並べてよいリポジトリ | 理由 |\n|---|---|\n| \`Docs\`（文書） | ビルドが無い |\n`);
+  assert.deepEqual([...placement.repos.keys()], ['app-a', 'app-b', 'app-c', 'app-d']);
+  assert.equal(oneSessionPerMachine(placement, 'docs'), false);
+  assert.equal(oneSessionPerMachine(placement, 'DOCS'), false);
+  assert.equal(oneSessionPerMachine(placement, 'app-a'), true);
+  assert.equal(oneSessionPerMachine(placement, 'unlisted'), true);
+});
+
+test('sameMachineBlocker は、同じマシンのほかのセッションを --alongside でも断り、呼び出し元だけなら --alongside で通す', () => {
+  const other = { machine: 'host-a', address: 't1', title: 'app-a-1/host-a' };
+  const self = { machine: 'host-a', terminal: 't2' };
+  assert.match(sameMachineBlocker({ host: 'host-a', others: [other], self: null, alongside: true }), /app-a-1\/host-a/);
+  assert.match(sameMachineBlocker({ host: 'host-a', others: [{ ...other, title: '' }], self, alongside: true }), /t1/);
+  assert.equal(sameMachineBlocker({ host: 'host-b', others: [other], self, alongside: false }), '');
+  assert.match(sameMachineBlocker({ host: 'host-a', others: [], self, alongside: false }), /呼び出し元/);
+  assert.equal(sameMachineBlocker({ host: 'host-a', others: [], self, alongside: true }), '');
+  assert.equal(sameMachineBlocker({ host: 'host-a', others: [], self: null, alongside: false }), '');
 });
 
 test('gibOf は「N GiB」だけを読む', () => {
