@@ -7,7 +7,7 @@
 //     "defaults": true,                        // 下の DEFAULT_HEAVY と pre-push のある git push も重いとみなす。書かなければ true
 //     "heavy": ["just ci", "node e2e/run.mjs"], // コマンドの頭の語の並び。語の並びで書けないものは { "regex": "..." }
 //     "light": ["cargo check"],                 // heavy や既定から外すもの
-//     "resident": ["just serve"]                // 終わらずに動き続けるもの（開発サーバーなど）。既定は、名前が dev のスクリプト
+//     "resident": ["just serve"]                // 終わらずに動き続けるもの（開発サーバーなど）。列に並ばない。既定は、名前が dev のスクリプト
 //   }
 //
 // コマンドの位置 (行頭、`;` `&` `|` `(` の後) に来たものだけを見る。引用の中身と heredoc の本文は、コミットメッセージや検索語なので見ない。
@@ -382,7 +382,8 @@ function toMatcher(spec) {
   throw new Error(`読めない指定: ${JSON.stringify(spec)}`);
 }
 
-// 終わらずに動き続けるもの（開発サーバー）。列では、始めの重い間だけ枠を使う（heavy-queue.cjs の RESIDENT_HOLD_MS）。
+// 終わらずに動き続けるもの（開発サーバー）。別のタブで流すが、列には並ばない。
+// ADR: 始めのビルドの間も並ばせない。人が見るために開くもので、大きい処理が終わるのを待つと、その間ずっと見られないため。
 // dev:build のように続く名前は、終わるものも多いので入れない。
 const DEFAULT_RESIDENT = [{ regex: `^${PM_PREFIX}(?: run(?:-script)?${PM_OPTIONS})? dev(?=\\s|$)` }, { regex: '^just dev(?=\\s|$)' }];
 
@@ -455,6 +456,9 @@ function justCommands(words, cwd) {
 
 const isVm = (words) => /(?:^|[\\/])vm\.(?:sh|ps1)(?:\s|$)|^just \S*-vm(?:\s|$)/.test(words.join(' '));
 
+// 仕事をデーモンにさせ、CPU が自分の子孫に出ないもの。up は、開いたまま見るのに使うことが多いので入れない（CPU で見る）。
+const isOutside = (words) => /^docker(?:-compose)?(?=\s)(?!.*\sup(?:\s|$))/.test(words.join(' '));
+
 // 自分か、自分を中身に持つもの（bash x.sh など）が、設定の kind（light・resident）に当てはまるか。
 function isListed(kind, segment, context, config) {
   for (let at = segment; at; at = at.outer) {
@@ -507,10 +511,12 @@ const LIGHT_TOOLS = new Set(
     'for while until if elif fi done esac case in break continue shift function kill pgrep ps which basename dirname mktemp pwd id whoami hostname uname df du stat git gh curl ssh scp hc herdr codex claude Start-Sleep Write-Output').split(' '),
 );
 
-// 列に並ぶ側が使う。cwd で流すコマンドを { queue, resident, vm, keys } にする。
+// 列に並ぶ側が使う。cwd で流すコマンドを { queue, resident, vm, outside, keys } にする。
 //   queue: 列に並ぶか。重いと分かるものと、軽いと言い切れないもの（run-in-tab.mjs へ渡した、設定にも既定にも無いスクリプトなど）は並ぶ。
+//     開発サーバーだけなら並ばない。前後にビルドやテストがあれば、その分のために並ぶ。
 //   resident: 終わらずに動き続けるものか。最後に流れる処理（軽いものを除く）が開発サーバーなら、止めるまで終わらない。前に別の処理があっても同じで、
 //     後ろに別の処理があれば（サーバーを裏で動かして流すテストなど）、それが終わるのを待つ。
+//   outside: 仕事をデーモンにさせるもの（docker）を含むか。
 //   keys: 処理の種類の名前。
 function classify(command, cwd, extraLight = []) {
   let config;
@@ -535,9 +541,10 @@ function classify(command, cwd, extraLight = []) {
   );
   const unknown = working.filter(({ words }) => !known.has(words.join(' ')));
   const last = working.at(-1) ?? heavy.at(-1);
+  const residentHere = (segment) => isListed('resident', segment, context, config);
   const named = heavy.length > 0 ? heavy.map(({ key }) => key) : unknown.map(({ words }) => words.filter((word) => !word.startsWith('-')).slice(0, 2).map(baseName).join(' '));
   const short = (key) => key.split(' ').map((word) => (/[\\/]/.test(word) ? baseName(word) : word)).join(' ');
-  return { queue: heavy.length > 0 || unknown.length > 0, resident: Boolean(last && isListed('resident', last, context, config)), vm: [...heavy, ...unknown].some(({ words, vm }) => vm || isVm(words)), keys: [...new Set(named.map(short))] };
+  return { queue: [...heavy, ...unknown].some((segment) => !residentHere(segment)), resident: Boolean(last && residentHere(last)), vm: [...heavy, ...unknown].some(({ words, vm }) => vm || isVm(words)), outside: [...heavy, ...unknown].some(({ words }) => isOutside(words)), keys: [...new Set(named.map(short))] };
 }
 
 module.exports = { CONFIG_PATH, baseName, classify, commandSegments, exitTells, fromGitBashPath, hasPrePushHookAt, heavySegments, isPlaceholder, loadConfig, repoRoot, segmentContext, toMatcher };

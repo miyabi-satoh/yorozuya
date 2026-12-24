@@ -444,7 +444,7 @@ test('順番を待っている間に止められたら、流さずに理由を�
   assert.equal(queue.read(options).length, 1);
 });
 
-test('動き続けるものは、始めの間だけ枠を使い、タブを残して返る', async () => {
+test('動き続けるものは、大きい処理が動いていても始まり、タブを残して返る', async () => {
   const { env, state } = fakeHc();
   const cwd = tmp();
   fs.mkdirSync(path.join(cwd, '.claude'));
@@ -452,10 +452,13 @@ test('動き続けるものは、始めの間だけ枠を使い、タブを残�
   fs.writeFileSync(path.join(cwd, 'serve.cjs'), "setInterval(() => require('node:fs').existsSync('go') && process.exit(), 50); setTimeout(() => process.exit(), 20000);");
   spawnSync('git', ['init', '-q'], { cwd });
   const dir = tmp();
-  const result = run({ ...env, HEAVY_QUEUE_RESIDENT_MS: '500' }, '--dir', dir, '--cwd', cwd, '--', 'node serve.cjs');
+  const busy = queue.join({ process: process.pid, size: 'big', what: 'build' }, { home: state });
+  queue.start(busy.id, { home: state });
+  // 並んでしまったら終わらないので、時間を切る。
+  const result = spawnSync('node', [script, '--dir', dir, '--cwd', cwd, '--', 'node serve.cjs'], { encoding: 'utf8', env: { ...env, RUN_IN_TAB_SETTLE_MS: '500' }, timeout: 60_000 });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /動き続けています/);
-  assert.deepEqual(queue.read({ home: state }), []);
+  assert.deepEqual(queue.read({ home: state }).map(({ id }) => id), [busy.id]);
   assert.equal(fs.existsSync(path.join(state, 'closed')), false);
   assert.equal(fs.existsSync(path.join(dir, 'exit.json')), false);
   fs.writeFileSync(path.join(cwd, 'go'), '');

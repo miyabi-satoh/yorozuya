@@ -277,7 +277,7 @@ async function acquireInTurn(options) {
   let outer = null;
   try {
     outer = queue.currentTicket(at);
-    if (outer && !outer.vm) queue.update(outer.id, { vm: true }, at);
+    if (outer && (!outer.vm || outer.vmStopped)) queue.update(outer.id, { vm: true, vmStopped: false }, at);
   } catch {
     // 列を扱えなければ、下の takeTurn も並ばずに返り、鍵だけで決める。
   }
@@ -308,8 +308,14 @@ function reapInTurn(options) {
 
 function releaseInTurn(options) {
   const result = release(options);
-  // 列を扱えなくても、鍵は外れている。
-  tryLeaving(() => loadQueue()?.leaveOf(options.pid, { home: options.home }));
+  // 列を扱えなくても、鍵は外れている。もう並んだ処理の中で起動した VM なら、その処理は残し、VM を止めたことだけを書く。
+  tryLeaving(() => {
+    const queue = loadQueue();
+    const at = { home: options.home };
+    if (!queue || queue.leaveOf(options.pid, at) || result.released === null) return;
+    const outer = queue.currentTicket(at);
+    if (outer) queue.update(outer.id, { vmStopped: true }, at);
+  });
   return result;
 }
 

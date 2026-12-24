@@ -249,8 +249,10 @@ test('コマンド: 鍵を取る前に重い処理の列に並び、外すと列
   const nested = run({ HEAVY_QUEUE_ID: build.id }, 'acquire', ...mine);
   assert.equal(JSON.parse(nested.stdout).ticket, build.id);
   assert.equal(queue.read({ home: dir })[0].vm, true);
-  run({}, 'release', '--pid', String(process.pid));
+  run({ HEAVY_QUEUE_ID: build.id }, 'release', '--pid', String(process.pid));
   assert.equal(queue.read({ home: dir }).length, 1, '外の処理は残す');
+  assert.equal(queue.read({ home: dir })[0].vmStopped, true, 'VM を止めたことを書く');
+  assert.equal(queue.read({ home: dir })[0].vm, true, 'VM を使う処理であることは覚えたままにする');
 });
 
 test('コマンド: 見込みを過ぎて止めた VM の流し手は、列の枠も空ける', () => {

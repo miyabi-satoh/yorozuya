@@ -433,15 +433,21 @@ test('設定に無い just のレシピは、流れるコマンドで見る', { 
 test('列に並ぶか・種類の名前・動き続けるものを見分ける', () => {
   const dir = projectWith(JSON.stringify({ heavy: ['just ci'], light: ['node wait.mjs'], resident: ['just serve'] }));
   assert.equal(spawnSync('git', ['init', '-q', dir]).status, 0);
-  assert.deepEqual(classify('sleep 5; gh run watch 1', dir), { queue: false, resident: false, vm: false, keys: [] });
+  assert.deepEqual(classify('sleep 5; gh run watch 1', dir), { queue: false, resident: false, vm: false, outside: false, keys: [] });
   for (const command of ['gh run watch 1 2>&1 | tail', 'echo x >&2', 'gh pr view &> log', 'if [[ a == b && -n "$x" ]]; then sleep 1; fi', 'for ((i = 0; i < 3; i++)); do sleep $((i * 2)); done', 'echo $((now - start))', 'while [ $(($(date +%s) - $(stat -c %Y log))) -lt 60 ]; do sleep 5; done', 'echo $((now - start)) && sleep $(( (a + b) * 2 ))', '{ sleep 1; }']) {
     assert.equal(classify(command, dir).queue, false, command);
   }
   assert.equal(classify('until cargo test; do sleep 5; done', dir).queue, true);
   assert.equal(classify('source .env && gh run watch', dir).queue, false, 'source は、ほかのコマンドの準備とみなす');
+  for (const command of ['docker compose build', 'pnpm build && docker run x', 'docker-compose -f x.yml build']) assert.equal(classify(command, dir).outside, true, command);
+  for (const command of ['docker compose up', 'docker-compose -f x.yml up', 'pnpm build']) assert.equal(classify(command, dir).outside, false, command);
   assert.equal(classify('pnpm dev:build', dir).resident, false);
   assert.equal(classify('pnpm dev & sleep 10; node scripts/e2e.mjs', dir).resident, false);
-  for (const command of ['pnpm dev', 'source .env && pnpm dev', 'node wait.mjs && pnpm dev 2>&1 | tee dev.log', 'pnpm dev & wait', 'just dev']) assert.equal(classify(command, dir).resident, true, command);
+  for (const command of ['pnpm dev', 'source .env && pnpm dev', 'node wait.mjs && pnpm dev 2>&1 | tee dev.log', 'pnpm dev & wait', 'just dev']) {
+    assert.equal(classify(command, dir).resident, true, command);
+    assert.equal(classify(command, dir).queue, false, `開発サーバーだけなら並ばない: ${command}`);
+  }
+  for (const command of ['just ci && pnpm dev', 'pnpm dev & just ci', 'pnpm dev & sleep 10; node scripts/e2e.mjs']) assert.equal(classify(command, dir).queue, true, `ビルドやテストの分は並ぶ: ${command}`);
   assert.equal(classify('pnpm dev & just ci', dir).resident, false, '後ろに終わる処理があれば、動き続けるものとみなさない');
   const served = projectWith(JSON.stringify({ resident: ['bash server.sh'] }));
   fs.writeFileSync(path.join(served, 'server.sh'), 'node server.mjs\n');

@@ -7,11 +7,14 @@
 //
 // 始める決まり:
 // - 枠。大きい処理は1つ、短い処理（ふだん SMALL_MS より短く終わると分かっているもの）は small 個まで。始めてから終わるまで枠を使う。
+// - 待っている処理があれば、動いている処理の CPU の使い方を1分ごとに測り、ほとんど使っていないものは枠を空けたものとして数える。
 // - ディスクの空きが下限を切っている間は、大きい処理を始めない。
 // ADR: 大きい処理は、どのマシンでも1つずつ動かす。全体のビルドや e2e は1つで CPU をほぼ使い切るので、重ねても全部が終わる時刻は
 // ほとんど早まらず、どの結果も最後まで出ない。順に動かせば、先の結果から早く届く（1つ5分の処理が4つなら、20分後に4つでなく、
 // 5分ごとに1つ）。重ねると、時間切れでテストが落ちることもある（2026-12-23 に、16 GiB のマシンで、ほかのビルドと重なって CPU の空きが
 // 0% になり、e2e の4件が5秒の待ちの時間切れになった）。
+// ADR: 枠を使うかは、コマンドの種類でなく、CPU を使い続けているかで決める。途中で待つ処理（CI の待ち・間をあけて繰り返す確認・人が見終わるまで
+// 開いておくもの）は、ビルドやテストと同じコマンドの形でも来て、書き出した一覧では漏れる。枠は1つなので、漏れた1つが列の全部を止める。
 // ADR: 始める前に、CPU とメモリの空きは見ない。1つずつ動かすので、待てば終わって空く処理がほかになく、始まるのが遅れるだけになる。
 //
 // 使い方:
@@ -46,8 +49,18 @@ const POLL_MS = Number(process.env.HEAVY_QUEUE_POLL_MS) || 2000;
 const STUCK_MS = 15 * MINUTE;
 // 見込みを過ぎた VM・流し手の落ちた VM を、待つ側が止めに行く間隔（vm-checks skill）。
 const REAP_MS = MINUTE;
-// 終わらずに動き続けるもの（開発サーバー）が枠を使う長さ。始めのビルドと起動に足りる長さにする。HEAVY_QUEUE_RESIDENT_MS はテスト専用。
-const RESIDENT_HOLD_MS = Number(process.env.HEAVY_QUEUE_RESIDENT_MS) || 3 * MINUTE;
+// CPU の使い方を測る間隔で、その間の平均で見る。HEAVY_QUEUE_IDLE_MS はテスト専用。
+const IDLE_MS = Number(process.env.HEAVY_QUEUE_IDLE_MS) || MINUTE;
+// 使う CPU がコア半分より少なければ、ほとんど使っていないとみなす。リンクのように1コアだけ使う段は、使っているものに数える。
+const IDLE_CORES = 0.5;
+// マシン全体の CPU の空きがこれより少なければ、枠を空けない。シミュレーターやビルドのデーモンのように、前からある別のプロセスに仕事をさせる
+// 処理は、子孫のプロセスの CPU に出ないため。空きがこれより多いままの処理は見分けられず、動いていても枠を空けることがある。
+const IDLE_MACHINE = 0.3;
+// 測る間に終わったプロセスの CPU は、ps にも Windows の一覧にも残らない。マシン全体で使った CPU のうち、生きているプロセスの分で説明の付かない
+// 分が、全コアの4分の1か2コアの少ないほうを超えたら、短いプロセスを次々に起動する処理（並べた lint・小さいファイルのビルドなど）かもしれないので、
+// 枠を空けない。カーネルの分もここに入る（8コアの mac の実測で、大きい処理がなくても 0.9〜1.8 コア）ので、これより下げられない。短いプロセスを
+// 1つずつ順に起動するだけの処理（1コアほど）は見分けられず、枠を空けることがある。
+const unseenLimit = (cores) => Math.min(cores / 4, 2);
 // 止める知らせを無視する処理は、この後で強制終了する。HEAVY_QUEUE_GRACE_MS はテスト専用。
 const INTERRUPT_GRACE_MS = Number(process.env.HEAVY_QUEUE_GRACE_MS) || 5000;
 // Windows で、Ctrl+C かタブを閉じた知らせで終わった子の終了コード。そのまま返すと 58 に丸められ、普通の失敗に見える。
@@ -100,7 +113,8 @@ function configOf(options = {}) {
 }
 
 // --- 列 ---
-// 1件: { id, seq, rank?, state: waiting|running, process, size, vm, keys, run, loose?, repo, what, label, root, session, name, since, started?, expectEnd?, note? }
+// 1件: { id, seq, rank?, state: waiting|running, process, size, vm, outside?, keys, run, loose?, repo, what, label, root, session, name, since, started?, expectEnd?, vmStopped?, idleAt?, also?, note? }
+// also は、同じ枠で流しているほかの受け持ちのプロセス（並んだ処理の中から作ったタブ。process の子孫にはならない）。
 
 const isJob = (job) => job && typeof job.id === 'string' && Number.isInteger(job.process) && typeof job.seq === 'number';
 
@@ -134,17 +148,25 @@ function take(jobs, match) {
 // 短い処理として数えるか。短いはずの処理が長引いたら、大きい処理として数え直す。VM は短くてもメモリを大きく取るので、大きい処理に数える。
 const isSmall = (job, now) => job.size === 'small' && !job.vm && !(isRunning(job) && now - job.started > SMALL_MS);
 
+// CPU を使っていなくても枠を使い続けるものか。VM は始めに割り当てたメモリを止めるまで占め（vmStopped は、並んだ処理の中で起動した VM を
+// 止めた印）、outside（Docker）は仕事をデーモンにさせるので、動いているかを CPU で見分けられない。
+const holdsTurn = (job) => Boolean(job.outside || (job.vm && !job.vmStopped));
+
+// 動いていても、CPU をほとんど使っていないので枠を空けたものか。測るのは待っている処理なので、古い結果は使わない（また動き出しているかもしれない）。
+const isIdle = (job, now) => job.idleAt !== undefined && !holdsTurn(job) && now - job.idleAt < 1.5 * IDLE_MS;
+
 // 待っている処理のうち、枠が空いていて始めてよいものを決める。返すのは id から { ok, why } への Map。
 // 前の処理が、枠はあるのにディスクの空きで待っていても、その枠は後ろの処理に渡さない（追い越され続けて始まらなくなるため）。
 function turns(jobs, config, now) {
-  const running = jobs.filter(isRunning);
+  const running = jobs.filter((job) => isRunning(job) && !isIdle(job, now));
   const waiting = jobs.filter((job) => !isRunning(job));
   let small = running.filter((job) => isSmall(job, now)).length;
   let big = running.length - small;
   const bigWaits = waiting.some((job) => !isSmall(job, now));
   const result = new Map();
   for (const job of waiting) {
-    const full = big + small >= 1 + config.small;
+    // 枠を空けた処理がまた動き出すと、大きい処理が2つになりうる。その分で、短い処理の枠を減らさない。
+    const full = Math.min(big, 1) + small >= 1 + config.small;
     let why = null;
     if (isSmall(job, now)) {
       // 大きい処理が待っていなければ、短い処理は空いている枠をどれも使ってよい。
@@ -239,6 +261,14 @@ function update(id, fields, options = {}) {
   });
 }
 
+// 同じ枠で流す、ほかの受け持ちのプロセスを足す。
+function share(id, pid, options = {}) {
+  return change(options, (jobs) => {
+    const job = jobs.find((other) => other.id === id);
+    if (job) job.also = [...new Set([...(job.also ?? []), pid])];
+  });
+}
+
 function top(id, options = {}) {
   return change(options, (jobs) => {
     const job = jobs.find((other) => other.id === id && !isRunning(other));
@@ -290,9 +320,86 @@ function remember(job, ms, options = {}) {
 
 // --- 測る ---
 
-function run(file, args) {
-  const result = spawnSync(file, args, { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] });
+function run(file, args, timeout = 3000) {
+  const result = spawnSync(file, args, { encoding: 'utf8', timeout, maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
   return result.status === 0 ? result.stdout : null;
+}
+
+// 全プロセスの、pid から { parent, group（Windows には無い）, seconds（使った CPU の秒） } への Map。読めなければ null。
+function processTable() {
+  const windows = 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $([int64](($_.KernelModeTime + $_.UserModeTime) / 10000000))" }';
+  const text = process.platform === 'win32' ? run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', windows], 15000) : run('ps', ['-Ao', 'pid=,ppid=,pgid=,time=']);
+  if (text === null) return null;
+  const table = new Map();
+  for (const line of text.split('\n')) {
+    // 時間は、[[日-]時:]分:秒（Windows では秒だけ）
+    const match = /^\s*(\d+)\s+(\d+)\s+(?:(\d+)\s+)?(?:(\d+)-)?([\d:.]+)\s*$/.exec(line);
+    // Windows の pid 0 は、CPU の空き時間を自分の分として持つ。
+    if (!match || match[1] === '0') continue;
+    table.set(Number(match[1]), { parent: Number(match[2]), group: match[3] && Number(match[3]), seconds: Number(match[4] ?? 0) * 86400 + match[5].split(':').reduce((sum, part) => sum * 60 + Number(part), 0) });
+  }
+  return table;
+}
+
+function machineCpu() {
+  const times = os.cpus().map((cpu) => cpu.times);
+  return { cores: times.length, idle: times.reduce((sum, time) => sum + time.idle, 0), all: times.reduce((sum, time) => sum + Object.values(time).reduce((a, b) => a + b, 0), 0) };
+}
+
+const sampleCpu = () => ({ at: Date.now(), table: processTable(), machine: machineCpu() });
+
+// before から after までに、プロセスが使った CPU の秒。間に始まったものは、使った分の全部。
+const usedSeconds = (pid, before, after) => Math.max(0, after.table.get(pid).seconds - (before.table.get(pid)?.seconds ?? 0));
+
+// before から after までに、job の受け持ちのプロセスとその子孫が使った CPU（コアの数）。測れなければ null。
+function coresOf(job, before, after) {
+  if (!before.table?.has(job.process) || !after.table?.has(job.process)) return null;
+  // 起動だけして終わるものを挟むと、親をたどれなくなる。流す処理はプロセスグループを分けてあるので、同じグループのものも子孫とみなす。
+  const children = new Map();
+  for (const [pid, { parent, group }] of after.table) {
+    for (const above of new Set([parent, group])) if (above !== undefined) children.set(above, [...(children.get(above) ?? []), pid]);
+  }
+  let seconds = 0;
+  const seen = new Set();
+  for (const left = [job.process, ...(job.also ?? [])]; left.length > 0; ) {
+    const pid = left.pop();
+    if (seen.has(pid) || !after.table.has(pid)) continue;
+    seen.add(pid);
+    seconds += usedSeconds(pid, before, after);
+    left.push(...(children.get(pid) ?? []));
+  }
+  return seconds / ((after.at - before.at) / 1000);
+}
+
+// マシン全体で使った CPU のうち、生きているプロセスの分で説明の付かない分（コアの数）。
+function unseenCores(before, after, usedShare) {
+  let seconds = 0;
+  for (const pid of after.table.keys()) seconds += usedSeconds(pid, before, after);
+  return usedShare * after.machine.cores - seconds / ((after.at - before.at) / 1000);
+}
+
+// 動いている処理のうち、before から after までの間、CPU をほとんど使っていなかったものの id。
+function idleJobs(jobs, before, after) {
+  const all = after.machine.all - before.machine.all;
+  if (!(all > 0) || !before.table || !after.table) return [];
+  const free = (after.machine.idle - before.machine.idle) / all;
+  if (free < IDLE_MACHINE || unseenCores(before, after, 1 - free) > unseenLimit(after.machine.cores)) return [];
+  return jobs
+    .filter((job) => isRunning(job) && job.started <= before.at)
+    .filter((job) => !holdsTurn(job) && (coresOf(job, before, after) ?? Infinity) < IDLE_CORES)
+    .map(({ id }) => id);
+}
+
+// 測った結果を列に書く。また動き出したものは、枠を使うものに戻す。
+function markIdle(jobs, before, after, options = {}) {
+  const idle = new Set(idleJobs(jobs, before, after));
+  if (!jobs.some((job) => idle.has(job.id) || job.idleAt !== undefined)) return;
+  change(options, (current) => {
+    for (const job of current.filter(isRunning)) {
+      if (idle.has(job.id)) job.idleAt = after.at;
+      else delete job.idleAt;
+    }
+  });
 }
 
 // 処理の場所とホームのあるボリュームの、少ないほうの空き。測れなければ null。HEAVY_QUEUE_DISK_GB はテスト専用。
@@ -344,6 +451,7 @@ function describe({ command, root, label, session, name, expectMs, vm }, options
     run,
     ...(vm || exitTells(command, root) ? {} : { loose: true }),
     vm: kind.vm || known.vm,
+    ...(kind.outside ? { outside: true } : {}),
     size: known.ms !== null && known.ms <= SMALL_MS ? 'small' : 'big',
     what: what.length > 80 ? `${what.slice(0, 79)}…` : what,
     root,
@@ -379,7 +487,12 @@ function wouldWait(fields, options = {}) {
 async function takeTurn(input, { say = () => {}, signal, deadline = Infinity, options = {} } = {}) {
   let job;
   try {
-    if (currentTicket(options)) return null;
+    const outer = currentTicket(options);
+    if (outer) {
+      const mine = input.process ?? process.pid;
+      if (outer.process !== mine) share(outer.id, mine, options);
+      return null;
+    }
     const fields = describe(input, options);
     if (!fields) return null;
     job = join({ ...fields, process: input.process ?? process.pid }, options);
@@ -392,6 +505,16 @@ async function takeTurn(input, { say = () => {}, signal, deadline = Infinity, op
   let failures = 0;
   let prunedAt = Date.now();
   let reapedAt = 0;
+  let sample = null;
+  // 動いている処理の CPU の使い方を測る。大きい処理・短い処理それぞれの、先頭で待つものだけが測る。
+  const measure = (jobs, mine, now) => {
+    const front = jobs.find((other) => !isRunning(other) && isSmall(other, now) === isSmall(mine, now));
+    if (front.id !== mine.id || !jobs.some(isRunning) || (sample !== null && now - sample.at < IDLE_MS)) return;
+    const next = (options.sampleCpu ?? sampleCpu)();
+    // しばらく測っていなかったときの前の値は使わない。長い間の平均では、最後に動き出したことが見えない。
+    if (sample && next.at - sample.at < 1.5 * IDLE_MS) markIdle(jobs, sample, next, options);
+    sample = next;
+  };
   const show = (text) => {
     if (text !== shown) say(text);
     shown = text;
@@ -423,12 +546,15 @@ async function takeTurn(input, { say = () => {}, signal, deadline = Infinity, op
           reapedAt = now;
           reapVms(options);
         }
+        measure(jobs, mine, now);
         const ahead = jobs.filter((other) => !isRunning(other) && byOrder(other, mine) < 0).length;
         show(`${turn.why}（実行中 ${jobs.filter(isRunning).length}・自分の前に ${ahead}。列の id: ${job.id}）`);
       } else {
         openSince ??= now;
         const reason = holdReason(mine, diskFreeGB(input.root), config, now);
         if (reason) {
+          // 空いた枠でディスクを待つ間も測り続ける。やめると、枠を空けた印が古くなって枠の待ちに戻り、下の知らせが出ない。
+          measure(jobs, mine, now);
           show(`枠は空いているが、${reason}ので待っている（列の id: ${job.id}）`);
           if (mine.note !== reason) update(job.id, { note: reason }, options);
           if (now - openSince >= STUCK_MS) await notifyOnce('blocked', `重い処理を ${Math.round((now - openSince) / MINUTE)} 分始められない。${reason}。待っているのは「${mine.label ?? mine.what}」（${mine.repo}）`, options);
@@ -479,9 +605,24 @@ function watchOverrun(job, options = {}) {
   const usualLimit = job.usualMs ? Math.max(3 * job.usualMs, job.usualMs + 15 * MINUTE) : 0;
   const expectLimit = job.expectMs ? job.expectMs + 15 * MINUTE : 0;
   const limit = Math.max(usualLimit, expectLimit) || 90 * MINUTE;
-  const timer = setTimeout(() => {
+  let timer;
+  const idleNow = () => {
+    try {
+      return read(options).some((other) => other.id === job.id && isIdle(other, Date.now()));
+    } catch {
+      return false; // 列を読めなくても、流している処理を巻き込まない。
+    }
+  };
+  const check = () => {
+    // 枠を空けている間は知らせず、また動き出したときのために見直す。
+    if (idleNow()) {
+      timer = setTimeout(check, STUCK_MS);
+      timer.unref();
+      return;
+    }
     void notifyOnce(`overrun-${job.id}`, `「${job.label ?? job.what}」（${job.repo}${job.name ? `、${job.name}` : ''}）が ${Math.round(limit / MINUTE)} 分たっても終わらず、枠を使い続けている。詰まっていないか、持ち主のセッションに聞く`, options);
-  }, limit);
+  };
+  timer = setTimeout(check, limit);
   timer.unref();
   return () => clearTimeout(timer);
 }
@@ -516,7 +657,7 @@ function statusText(jobs, config, diskGB, now) {
   for (const job of running) {
     const late = job.expectEnd && job.expectEnd < now;
     const end = !job.expectEnd ? '終わりの見込みは分からない' : late ? `見込みを ${mins(now - job.expectEnd)} 分過ぎた` : `${hhmm(job.expectEnd)} ごろまで`;
-    lines.push(`- ${jobText(job)} ${hhmm(job.started)} から ${mins(now - job.started)} 分・${end}${isSmall(job, now) ? '・短い処理' : ''}`);
+    lines.push(`- ${jobText(job)} ${hhmm(job.started)} から ${mins(now - job.started)} 分・${end}${isSmall(job, now) ? '・短い処理' : ''}${isIdle(job, now) ? '・CPU をほとんど使っていないので、枠を空けている' : ''}`);
   }
   if (waiting.length > 0) lines.push('順番待ち（始まる順）:');
   waiting.forEach((job, i) => {
@@ -625,7 +766,6 @@ async function runCommand(argv) {
     job = null;
   };
   if (job) yieldToUser();
-  if (job && isResident(line, process.cwd())) setTimeout(() => free(), RESIDENT_HOLD_MS).unref();
   const code = await new Promise((resolve) => {
     // グループを分けた処理は端末を読めないので、標準入力が端末のときは渡さない。
     child = spawn(file, args, { stdio: [process.stdin.isTTY ? 'ignore' : 'inherit', 'inherit', 'inherit'], detached: OWN_GROUP, env: job ? { ...process.env, [TICKET]: job.id } : process.env });
@@ -663,4 +803,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { INTERRUPT_GRACE_MS, MINUTE, OWN_GROUP, RESIDENT_HOLD_MS, SMALL_MS, STATUS_CONTROL_C_EXIT, TICKET, configOf, currentTicket, describe, drainGroup, holdReason, isResident, join, leave, leaveOf, prune, read, readJson, remember, signalTree, start, statusText, takeTurn, top, turns, update, usual, watchOverrun, wouldWait, yieldToUser };
+module.exports = { INTERRUPT_GRACE_MS, MINUTE, OWN_GROUP, SMALL_MS, STATUS_CONTROL_C_EXIT, TICKET, configOf, currentTicket, describe, drainGroup, holdReason, idleJobs, isResident, join, leave, leaveOf, markIdle, prune, read, readJson, remember, sampleCpu, signalTree, start, statusText, takeTurn, top, turns, update, usual, watchOverrun, wouldWait, yieldToUser };
