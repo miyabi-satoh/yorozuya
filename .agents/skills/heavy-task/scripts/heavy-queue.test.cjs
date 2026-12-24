@@ -50,8 +50,8 @@ test('長引いた短い処理は、大きい処理として数え直す。VM �
 
 // 1分あけて測った2回分。seconds は、その間に各プロセスが使った CPU の秒。idle は、マシン全体の CPU の空きの割合。
 // born は、間に始まったプロセス。
-function samples(seconds, { idle = 0.9, parents = {}, born = [], cores = 10 } = {}) {
-  const table = (used) => new Map(Object.entries(used).map(([pid, value]) => [Number(pid), { parent: parents[pid] ?? 1, seconds: value }]));
+function samples(seconds, { idle = 0.9, parents = {}, born = [], groups = {}, cores = 10 } = {}) {
+  const table = (used) => new Map(Object.entries(used).map(([pid, value]) => [Number(pid), { parent: parents[pid] ?? 1, group: groups[pid], seconds: value }]));
   const base = (pid) => (born.includes(Number(pid)) ? 0 : 100);
   const before = Object.fromEntries(Object.keys(seconds).filter((pid) => base(pid) > 0).map((pid) => [pid, base(pid)]));
   const after = Object.fromEntries(Object.entries(seconds).map(([pid, value]) => [pid, base(pid) + value]));
@@ -76,6 +76,9 @@ test('CPU をほとんど使っていない処理を見分ける', () => {
   assert.deepEqual(idle([running('b1', { process: 99 })], { 10: 1 }), [], '測れなければ、使っているとみなす');
   assert.deepEqual(idle([running('b1', { process: 10, started: 1.5 * MINUTE })], { 10: 1 }), [], '測り始めた後に始まったものは、まだ決めない');
   assert.deepEqual(idle([running('v1', { process: 10, vm: true })], { 10: 1 }), [], 'VM はメモリを占め続ける');
+  assert.deepEqual(idle([running('v1', { process: 10, vm: true, vmStopped: true })], { 10: 1 }), ['v1'], 'VM を止めた後は、ほかの処理と同じ');
+  assert.deepEqual(idle([running('d1', { process: 10, keys: ['docker compose build'] })], { 10: 1 }), [], 'Docker の仕事は CPU に出ない');
+  assert.deepEqual(idle([job], { 10: 0, 11: 0, 12: 50 }, { parents: { 11: 10 }, groups: { 12: 11 } }), [], '親が先に終わっても、同じグループなら数える');
 });
 
 test('CPU をほとんど使っていない処理は枠を使わない。古い結果は使わない', () => {
@@ -135,7 +138,27 @@ test('測った値に、自分のプロセスの CPU とマシン全体の CPU �
   assert.ok(table, 'プロセスの一覧を読めなかった');
   assert.ok(table.get(process.pid).seconds >= 0);
   assert.equal(table.get(process.pid).parent, process.ppid);
+  assert.equal(table.has(0), false, 'Windows の pid 0 は、空き時間を持つ');
   assert.ok(machine.all > machine.idle && machine.idle > 0);
+});
+
+test('大きい処理が2つ動いていても、短い処理の枠は使える', () => {
+  const small = { size: 'small' };
+  assert.deepEqual(ok([running('b1'), running('b2'), waiting('s3', small), waiting('s4', small), waiting('b5')]), ['s3']);
+});
+
+test('枠が空いてディスクを待つ間も測り続け、枠の待ちに戻らない', async () => {
+  const dir = { home: home({ small: 1, diskFloorGB: 1000 }) };
+  const first = queue.join({ process: process.pid, size: 'big', what: 'wait' }, dir);
+  queue.start(first.id, { ...dir, now: 0 });
+  let step = 0;
+  const said = [];
+  // 時刻を1分前にして、間隔を待たずに続けて測らせる。印は、測り続けなければ30秒で古くなる。
+  const sampleCpu = () => ({ at: Date.now() - MINUTE, table: new Map([[process.pid, { parent: 1, seconds: 0 }]]), machine: { cores: 10, idle: (step += 1) * 90, all: step * 100 } });
+  const result = await queue.takeTurn({ command: 'cargo test', root: dir.home }, { options: { ...dir, sampleCpu }, say: (text) => said.push(text), deadline: Date.now() + 3000 });
+  assert.equal(result, undefined);
+  assert.match(said.at(-1), /ディスク/);
+  assert.ok(step > 3, `ディスクを待つ間に測っていない（${step} 回）`);
 });
 
 test('先頭へ移すと、先に始まる', () => {
