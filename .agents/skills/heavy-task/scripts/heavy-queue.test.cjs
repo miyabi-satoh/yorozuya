@@ -77,7 +77,7 @@ test('CPU をほとんど使っていない処理を見分ける', () => {
   assert.deepEqual(idle([running('b1', { process: 10, started: 1.5 * MINUTE })], { 10: 1 }), [], '測り始めた後に始まったものは、まだ決めない');
   assert.deepEqual(idle([running('v1', { process: 10, vm: true })], { 10: 1 }), [], 'VM はメモリを占め続ける');
   assert.deepEqual(idle([running('v1', { process: 10, vm: true, vmStopped: true })], { 10: 1 }), ['v1'], 'VM を止めた後は、ほかの処理と同じ');
-  assert.deepEqual(idle([running('d1', { process: 10, keys: ['docker compose build'] })], { 10: 1 }), [], 'Docker の仕事は CPU に出ない');
+  assert.deepEqual(idle([running('d1', { process: 10, outside: true })], { 10: 1 }), [], 'Docker の仕事は CPU に出ない');
   assert.deepEqual(idle([job], { 10: 0, 11: 0, 12: 50 }, { parents: { 11: 10 }, groups: { 12: 11 } }), [], '親が先に終わっても、同じグループなら数える');
 });
 
@@ -138,6 +138,7 @@ test('測った値に、自分のプロセスの CPU とマシン全体の CPU �
   assert.ok(table, 'プロセスの一覧を読めなかった');
   assert.ok(table.get(process.pid).seconds >= 0);
   assert.equal(table.get(process.pid).parent, process.ppid);
+  if (process.platform !== 'win32') assert.ok(Number.isInteger(table.get(process.pid).group), 'プロセスグループを読めていない');
   assert.equal(table.has(0), false, 'Windows の pid 0 は、空き時間を持つ');
   assert.ok(machine.all > machine.idle && machine.idle > 0);
 });

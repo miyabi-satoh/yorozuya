@@ -113,7 +113,7 @@ function configOf(options = {}) {
 }
 
 // --- 列 ---
-// 1件: { id, seq, rank?, state: waiting|running, process, size, vm, keys, run, loose?, repo, what, label, root, session, name, since, started?, expectEnd?, vmStopped?, idleAt?, also?, note? }
+// 1件: { id, seq, rank?, state: waiting|running, process, size, vm, outside?, keys, run, loose?, repo, what, label, root, session, name, since, started?, expectEnd?, vmStopped?, idleAt?, also?, note? }
 // also は、同じ枠で流しているほかの受け持ちのプロセス（並んだ処理の中から作ったタブ。process の子孫にはならない）。
 
 const isJob = (job) => job && typeof job.id === 'string' && Number.isInteger(job.process) && typeof job.seq === 'number';
@@ -149,8 +149,8 @@ function take(jobs, match) {
 const isSmall = (job, now) => job.size === 'small' && !job.vm && !(isRunning(job) && now - job.started > SMALL_MS);
 
 // CPU を使っていなくても枠を使い続けるものか。VM は始めに割り当てたメモリを止めるまで占め（vmStopped は、並んだ処理の中で起動した VM を
-// 止めた印）、Docker は仕事をデーモンにさせるので、動いているかを CPU で見分けられない。
-const holdsTurn = (job) => Boolean(job.vm && !job.vmStopped) || (job.keys ?? []).some((key) => /^docker/.test(key));
+// 止めた印）、outside（Docker）は仕事をデーモンにさせるので、動いているかを CPU で見分けられない。
+const holdsTurn = (job) => Boolean(job.outside || (job.vm && !job.vmStopped));
 
 // 動いていても、CPU をほとんど使っていないので枠を空けたものか。測るのは待っている処理なので、古い結果は使わない（また動き出しているかもしれない）。
 const isIdle = (job, now) => job.idleAt !== undefined && !holdsTurn(job) && now - job.idleAt < 1.5 * IDLE_MS;
@@ -451,6 +451,7 @@ function describe({ command, root, label, session, name, expectMs, vm }, options
     run,
     ...(vm || exitTells(command, root) ? {} : { loose: true }),
     vm: kind.vm || known.vm,
+    ...(kind.outside ? { outside: true } : {}),
     size: known.ms !== null && known.ms <= SMALL_MS ? 'small' : 'big',
     what: what.length > 80 ? `${what.slice(0, 79)}…` : what,
     root,
