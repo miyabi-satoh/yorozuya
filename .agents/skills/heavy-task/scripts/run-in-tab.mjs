@@ -5,13 +5,13 @@
 //   node run-in-tab.mjs [--label <用途>] [--cwd <場所>] [--dir <置き場>] [--tail <行数>] [--expect <分>] -- '<コマンド>'
 //   node run-in-tab.mjs --attach <置き場> [--expect <分>]    待つ側だけが終わったときに、待ち直す
 //
-// タブの側は、マシンの重い処理の列（heavy-queue.cjs）に並び、番が来たら流す。軽いと分かるコマンド（sleep・gh など）だけなら並ばない。
+// タブの側は、マシンの重い処理の列（heavy-queue.cjs）に並び、番が来たら流す。軽いと分かるコマンド（sleep・gh など）と開発サーバーだけなら並ばない。
 //
 // --expect は、番が来て始まってから終わるまでの見込み。過ぎても終わらなければ、タブの処理は止めずに、待つ側だけが EXIT_OVERRUN で返る。
 // バックグラウンドで待つエージェントは、待つ側が終わったときにしか起きないので、処理が詰まったまま眠り続けないための目覚まし。
 // 順番を待っている長さは数えない。
 //
-// 終わらずに動き続けるもの（開発サーバー。commands.cjs の resident）は、始めの重い間だけ列の枠を使い、過ぎたら枠を空け、
+// 終わらずに動き続けるもの（開発サーバー。commands.cjs の resident）は、始めのビルドと起動に足りる間（SETTLE_MS）だけ待ち、
 // 待つ側はタブを残して 0 で返る。
 //
 // 待つ側はタブの中の処理と別のプロセスなので、待つ側が打ち切られてもタブの処理は続く。
@@ -44,6 +44,8 @@ const PANE_CHECK_MS = 5000;
 const CLOSED_TAB_GRACE_MS = Number(process.env.RUN_IN_TAB_CLOSED_GRACE_MS) || 10_000;
 // 記録の無いまま終わったとき。コマンドの終了コードと区別できるよう、文でも伝える。
 const EXIT_NO_RECORD = 125;
+// 終わらずに動き続けるものが、始めのビルドと起動を終えたとみなす長さ。RUN_IN_TAB_SETTLE_MS はテスト専用。
+const SETTLE_MS = Number(process.env.RUN_IN_TAB_SETTLE_MS) || 3 * 60_000;
 // 見込みを過ぎても終わらないとき。timeout(1) と同じ値で、処理の失敗でなく待つのをやめたことを表す。
 const EXIT_OVERRUN = 124;
 
@@ -179,7 +181,7 @@ async function runner(dir) {
       leaveQueue(place);
       place = null;
       writeAtomic(settledFile(dir), '{}');
-    }, queue.RESIDENT_HOLD_MS);
+    }, SETTLE_MS);
   }
   // Windows では、呼び出し元の環境で見つけた Git Bash（job.bash）を先に使う。runner はタブ（hc の core・Herdr のペイン）の環境で動き、
   // 呼び出し元の CLAUDE_CODE_GIT_BASH_PATH や PATH を継がないため。

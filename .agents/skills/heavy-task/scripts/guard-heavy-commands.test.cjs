@@ -441,7 +441,11 @@ test('列に並ぶか・種類の名前・動き続けるものを見分ける',
   assert.equal(classify('source .env && gh run watch', dir).queue, false, 'source は、ほかのコマンドの準備とみなす');
   assert.equal(classify('pnpm dev:build', dir).resident, false);
   assert.equal(classify('pnpm dev & sleep 10; node scripts/e2e.mjs', dir).resident, false);
-  for (const command of ['pnpm dev', 'source .env && pnpm dev', 'node wait.mjs && pnpm dev 2>&1 | tee dev.log', 'pnpm dev & wait', 'just dev']) assert.equal(classify(command, dir).resident, true, command);
+  for (const command of ['pnpm dev', 'source .env && pnpm dev', 'node wait.mjs && pnpm dev 2>&1 | tee dev.log', 'pnpm dev & wait', 'just dev']) {
+    assert.equal(classify(command, dir).resident, true, command);
+    assert.equal(classify(command, dir).queue, false, `開発サーバーだけなら並ばない: ${command}`);
+  }
+  for (const command of ['just ci && pnpm dev', 'pnpm dev & just ci', 'pnpm dev & sleep 10; node scripts/e2e.mjs']) assert.equal(classify(command, dir).queue, true, `ビルドやテストの分は並ぶ: ${command}`);
   assert.equal(classify('pnpm dev & just ci', dir).resident, false, '後ろに終わる処理があれば、動き続けるものとみなさない');
   const served = projectWith(JSON.stringify({ resident: ['bash server.sh'] }));
   fs.writeFileSync(path.join(served, 'server.sh'), 'node server.mjs\n');

@@ -48,6 +48,96 @@ test('長引いた短い処理は、大きい処理として数え直す。VM �
   assert.deepEqual(ok([running('b1'), waiting('v2', { size: 'small', vm: true })]), []);
 });
 
+// 1分あけて測った2回分。seconds は、その間に各プロセスが使った CPU の秒。idle は、マシン全体の CPU の空きの割合。
+// born は、間に始まったプロセス。
+function samples(seconds, { idle = 0.9, parents = {}, born = [], cores = 10 } = {}) {
+  const table = (used) => new Map(Object.entries(used).map(([pid, value]) => [Number(pid), { parent: parents[pid] ?? 1, seconds: value }]));
+  const base = (pid) => (born.includes(Number(pid)) ? 0 : 100);
+  const before = Object.fromEntries(Object.keys(seconds).filter((pid) => base(pid) > 0).map((pid) => [pid, base(pid)]));
+  const after = Object.fromEntries(Object.entries(seconds).map(([pid, value]) => [pid, base(pid) + value]));
+  return [
+    { at: 1 * MINUTE, table: table(before), machine: { cores, idle: 0, all: 0 } },
+    { at: 2 * MINUTE, table: table(after), machine: { cores, idle: idle * 1000, all: 1000 } },
+  ];
+}
+
+test('CPU をほとんど使っていない処理を見分ける', () => {
+  const job = running('b1', { process: 10 });
+  const idle = (jobs, ...args) => queue.idleJobs(jobs, ...samples(...args));
+  assert.deepEqual(idle([job], { 10: 1 }), ['b1']);
+  assert.deepEqual(idle([job], { 10: 0, 11: 0, 12: 50 }, { parents: { 11: 10, 12: 11 } }), [], '子孫の CPU も数える');
+  assert.deepEqual(idle([job], { 10: 0, 12: 50 }, { parents: { 12: 10 }, born: [12] }), [], '間に始まった子孫の CPU も数える');
+  assert.deepEqual(idle([job], { 10: 0, 12: 50 }), ['b1'], 'ほかの処理の CPU は数えない');
+  assert.deepEqual(idle([running('b1', { process: 10, also: [12, 77] })], { 10: 0, 12: 50 }), [], '同じ枠で流すタブの CPU も数える');
+  assert.deepEqual(idle([job], { 10: 0 }, { idle: 0.6 }), [], 'どのプロセスにも出ない CPU が多ければ、短いプロセスを次々に起動しているかもしれない');
+  assert.deepEqual(idle([job], { 10: 0 }, { idle: 0.8, cores: 16 }), [], 'コアが多くても、2コアを超えたら同じ');
+  assert.deepEqual(idle([job], { 10: 0, 12: 180 }, { idle: 0.6 }), ['b1'], 'ほかの処理の分で説明が付けば、空ける');
+  assert.deepEqual(idle([job], { 10: 1, 12: 500 }, { idle: 0.1 }), [], 'マシンの CPU が埋まっていれば、別のプロセスに仕事をさせているかもしれない');
+  assert.deepEqual(idle([running('b1', { process: 99 })], { 10: 1 }), [], '測れなければ、使っているとみなす');
+  assert.deepEqual(idle([running('b1', { process: 10, started: 1.5 * MINUTE })], { 10: 1 }), [], '測り始めた後に始まったものは、まだ決めない');
+  assert.deepEqual(idle([running('v1', { process: 10, vm: true })], { 10: 1 }), [], 'VM はメモリを占め続ける');
+});
+
+test('CPU をほとんど使っていない処理は枠を使わない。古い結果は使わない', () => {
+  const jobs = [running('b1', { idleAt: 10 * MINUTE }), waiting('b2')];
+  assert.deepEqual(ok(jobs, CONFIG, 11 * MINUTE), ['b2']);
+  assert.deepEqual(ok(jobs, CONFIG, 12 * MINUTE), []);
+  assert.deepEqual(ok([running('v1', { idleAt: 10 * MINUTE, vm: true }), waiting('b2')], CONFIG, 11 * MINUTE), [], '途中で VM を使い始めたら、すぐ数える');
+});
+
+test('並んだ処理の中から作ったタブは、同じ枠の処理に足す', async () => {
+  const dir = { home: home() };
+  const other = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' });
+  try {
+    const outer = await queue.takeTurn({ command: 'cargo build', root: dir.home, process: other.pid }, { options: dir, deadline: Date.now() + 5000 });
+    process.env.HEAVY_QUEUE_ID = outer.id;
+    assert.equal(await queue.takeTurn({ command: 'cargo test', root: dir.home }, { options: dir }), null);
+    assert.deepEqual(queue.read(dir).map(({ also }) => also), [[process.pid]]);
+  } finally {
+    delete process.env.HEAVY_QUEUE_ID;
+    other.kill();
+  }
+});
+
+test('待っている処理が測り、CPU を使わなくなった処理の枠で始める', async () => {
+  const dir = { home: home() };
+  const first = await queue.takeTurn({ command: 'cargo build', root: dir.home }, { options: dir });
+  let used = 0;
+  let step = 0;
+  // 始めは CPU を使い、5回目に測るまでに待つだけになる。時刻を1分前にして、間隔を待たずに続けて測らせる。
+  const sampleCpu = () => {
+    step += 1;
+    if (step <= 4) used += 300;
+    return { at: Date.now() - MINUTE, table: new Map([[process.pid, { parent: 1, seconds: used }]]), machine: { cores: 10, idle: step * 90, all: step * 100 } };
+  };
+  queue.update(first.id, { started: 0 }, dir);
+  const second = await queue.takeTurn({ command: 'cargo test', root: dir.home }, { options: { ...dir, sampleCpu }, deadline: Date.now() + 20_000 });
+  assert.equal(second?.state, 'running');
+  assert.ok(step >= 5, `使っている間は始めない（${step} 回目で始めた）`);
+});
+
+test('また CPU を使い始めた処理は、枠を使うものに戻す', () => {
+  const dir = { home: home() };
+  const mine = queue.join({ process: process.pid, size: 'big' }, dir);
+  queue.start(mine.id, { ...dir, now: 0 });
+  const idleAt = () => queue.read(dir).find(({ id }) => id === mine.id).idleAt;
+  queue.markIdle(queue.read(dir), ...samples({ [process.pid]: 1 }), dir);
+  assert.equal(idleAt(), 2 * MINUTE);
+  queue.markIdle(queue.read(dir), ...samples({ [process.pid]: 60 }), dir);
+  assert.equal(idleAt(), undefined);
+});
+
+test('測った値に、自分のプロセスの CPU とマシン全体の CPU が入る', () => {
+  let sample = queue.sampleCpu();
+  // マシンが混んでいると、時間切れで読めないことがある。
+  for (let i = 0; i < 3 && !sample.table; i += 1) sample = queue.sampleCpu();
+  const { table, machine } = sample;
+  assert.ok(table, 'プロセスの一覧を読めなかった');
+  assert.ok(table.get(process.pid).seconds >= 0);
+  assert.equal(table.get(process.pid).parent, process.ppid);
+  assert.ok(machine.all > machine.idle && machine.idle > 0);
+});
+
 test('先頭へ移すと、先に始まる', () => {
   const dir = { home: home() };
   const add = (what) => queue.join({ process: process.pid, size: 'big', what, keys: [what], repo: 'r' }, dir);
@@ -204,19 +294,22 @@ test('コマンド: run は終了コードを返し、中のコマンドに列�
   assert.equal(cli(dir, 'run').status, 2);
 });
 
-test('コマンド: run は、動き続けるものの枠を始めの間だけ使い、止めれば子孫まで止める', { skip: process.platform === 'win32' && 'Windows には POSIX のシグナルが無い' }, async () => {
+test('コマンド: run は、動き続けるものを並ばせずに流し、止めれば子孫まで止める', { skip: process.platform === 'win32' && 'Windows には POSIX のシグナルが無い' }, async () => {
   const dir = home();
   fs.writeFileSync(path.join(dir, '.claude', 'heavy-commands.json'), JSON.stringify({ resident: ['sh serve.sh'] }));
-  fs.writeFileSync(path.join(dir, 'serve.sh'), "(trap '' TERM; exec sleep 60) & echo $! > pid; wait\n");
-  const child = spawn(process.execPath, [CLI, 'run', '--', 'sh serve.sh; true'], { cwd: dir, stdio: 'ignore', env: { ...process.env, HOME: dir, HEAVY_QUEUE_ID: '', HEAVY_QUEUE_RESIDENT_MS: '1500' } });
+  fs.writeFileSync(path.join(dir, 'serve.sh'), "(trap '' TERM; : > trapped; exec sleep 60) & echo $! > pid; wait\n");
+  const busy = queue.join({ process: process.pid, size: 'big', what: 'build' }, { home: dir });
+  queue.start(busy.id, { home: dir });
+  const child = spawn(process.execPath, [CLI, 'run', '--', 'sh serve.sh; true'], { cwd: dir, stdio: 'ignore', env: { ...process.env, HOME: dir, HEAVY_QUEUE_ID: '' } });
   const pause = () => new Promise((resolve) => setTimeout(resolve, 50));
-  while (!fs.existsSync(path.join(dir, 'pid')) || !fs.readFileSync(path.join(dir, 'pid'), 'utf8').trim()) await pause();
-  assert.equal(queue.read({ home: dir }).length, 1);
-  while (queue.read({ home: dir }).length > 0) await pause();
-  assert.equal(child.exitCode, null, '枠を空けても動き続ける');
+  // 大きい処理が動いていても始まる。並んでしまったら、ここで失敗にする。
+  for (let i = 0; i < 400 && !(fs.existsSync(path.join(dir, 'trapped')) && fs.existsSync(path.join(dir, 'pid')) && fs.readFileSync(path.join(dir, 'pid'), 'utf8').trim()); i += 1) await pause();
+  const grandchild = fs.existsSync(path.join(dir, 'pid')) ? Number(fs.readFileSync(path.join(dir, 'pid'), 'utf8')) : 0;
+  const jobs = queue.read({ home: dir }).map(({ id }) => id);
   child.kill('SIGTERM');
-  await new Promise((resolve) => child.on('exit', resolve));
-  const grandchild = Number(fs.readFileSync(path.join(dir, 'pid'), 'utf8'));
+  await new Promise((resolve) => (child.exitCode === null && child.signalCode === null ? child.on('exit', resolve) : resolve()));
+  assert.ok(grandchild > 0, '始まらなかった');
+  assert.deepEqual(jobs, [busy.id], '列に載らない');
   const alive = () => {
     try {
       return process.kill(grandchild, 0);
