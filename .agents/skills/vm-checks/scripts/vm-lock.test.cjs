@@ -238,7 +238,7 @@ test('コマンド: 鍵を取る前に重い処理の列に並び、外すと列
   run({}, 'release', '--pid', String(process.pid));
   assert.deepEqual(queue.read({ home: dir }), []);
   // 枠が埋まっていれば、鍵が空いていても始めない。
-  fs.writeFileSync(path.join(dir, '.claude', 'heavy-queue.json'), JSON.stringify({ small: 0 }));
+  fs.writeFileSync(path.join(dir, '.claude', 'heavy-queue.json'), JSON.stringify({ big: 1 }));
   const build = queue.join({ process: process.ppid, size: 'big', what: 'build' }, { home: dir });
   queue.start(build.id, { home: dir });
   const busy = run({}, 'acquire', ...mine);
@@ -249,6 +249,14 @@ test('コマンド: 鍵を取る前に重い処理の列に並び、外すと列
   const nested = run({ HEAVY_QUEUE_ID: build.id }, 'acquire', ...mine);
   assert.equal(JSON.parse(nested.stdout).ticket, build.id);
   assert.equal(queue.read({ home: dir })[0].vm, true);
+  assert.equal(queue.read({ home: dir })[0].vmStopped, false);
+  // VM を使うと列が知らなかった処理は、ほかの VM の鍵を待つ間、枠を空けられる印にする。
+  const other = queue.join({ process: process.ppid, size: 'big', what: 'check' }, { home: dir });
+  queue.update(other.id, { state: 'running', started: Date.now() }, { home: dir });
+  assert.equal(run({ HEAVY_QUEUE_ID: other.id }, 'acquire', '--vm', 'y', '--pid', String(process.ppid), '--kind', 'hyperv', '--wait', '0').status, 3);
+  const waiting = queue.read({ home: dir }).find(({ id }) => id === other.id);
+  assert.deepEqual([waiting.vm, waiting.vmStopped], [true, true]);
+  queue.leave(other.id, { options: { home: dir } });
   run({ HEAVY_QUEUE_ID: build.id }, 'release', '--pid', String(process.pid));
   assert.equal(queue.read({ home: dir }).length, 1, '外の処理は残す');
   assert.equal(queue.read({ home: dir })[0].vmStopped, true, 'VM を止めたことを書く');

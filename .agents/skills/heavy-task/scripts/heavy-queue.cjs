@@ -1,21 +1,22 @@
 #!/usr/bin/env node
-// マシンに1つの、重い処理の列。並んだ順に、大きい処理を1つずつ始める。始めるかは、セッションでなくここの決まりが決める。
+// マシンに1つの、重い処理の列。並んだ順に、同時に2つまで始める。始めるかは、セッションでなくここの決まりが決める。
 //
 // 列は ~/.claude/locks/heavy-queue.json の1つのファイルで、常駐するプロセスは無い。並んだ処理を受け持つプロセス
 // （run-in-tab.mjs のタブの側・下の run・vm-checks の流し手）が、それぞれ列を見に来て、自分の番なら始める。
 // 読み書きの取り合いは machine-locks skill の withMutex で決める。受け持ちのプロセスが落ちたものは、列から外れたとみなす。
 //
 // 始める決まり:
-// - 枠。大きい処理は1つ、短い処理（ふだん SMALL_MS より短く終わると分かっているもの）は small 個まで。始めてから終わるまで枠を使う。
+// - 枠。合わせて2つまでで、そのうち VM を使う処理は1つまで。始めてから終わるまで枠を使う。
+// - 設定の big を 1 にしたマシンでは、大きい処理（ふだん SMALL_MS より長いか、長さの分からないもの）を1つずつにし、もう1つの枠は短い処理だけが使う。
 // - 待っている処理があれば、動いている処理の CPU の使い方を1分ごとに測り、ほとんど使っていないものは枠を空けたものとして数える。
 // - ディスクの空きが下限を切っている間は、大きい処理を始めない。
-// ADR: 大きい処理は、どのマシンでも1つずつ動かす。全体のビルドや e2e は1つで CPU をほぼ使い切るので、重ねても全部が終わる時刻は
-// ほとんど早まらず、どの結果も最後まで出ない。順に動かせば、先の結果から早く届く（1つ5分の処理が4つなら、20分後に4つでなく、
-// 5分ごとに1つ）。重ねると、時間切れでテストが落ちることもある（2026-12-23 に、16 GiB のマシンで、ほかのビルドと重なって CPU の空きが
-// 0% になり、e2e の4件が5秒の待ちの時間切れになった）。
+// ADR: 2つまで重ねる。1つずつでは、長い処理（VM の確認は1時間近くかかることがある）の後ろで、数分のビルドや push がどれも待つため。
+// 重ねると CPU を取り合い、時間切れでテストが落ちることがある（2026-12-23 に、16 GiB のマシンで、ほかのビルドと重なって CPU の空きが 0% になり、
+// e2e の4件が5秒の待ちの時間切れになった）。それが困るマシンは、big を 1 にする。
+// ADR: VM は1つまで。割り当てたメモリを止めるまで占めるので、2つ入らないマシンがあるため。
 // ADR: 枠を使うかは、コマンドの種類でなく、CPU を使い続けているかで決める。途中で待つ処理（CI の待ち・間をあけて繰り返す確認・人が見終わるまで
-// 開いておくもの）は、ビルドやテストと同じコマンドの形でも来て、書き出した一覧では漏れる。枠は1つなので、漏れた1つが列の全部を止める。
-// ADR: 始める前に、CPU とメモリの空きは見ない。1つずつ動かすので、待てば終わって空く処理がほかになく、始まるのが遅れるだけになる。
+// 開いておくもの）は、ビルドやテストと同じコマンドの形でも来て、書き出した一覧では漏れる。枠は2つしかないので、漏れたものが2つあれば列の全部が止まる。
+// ADR: 始める前に、CPU とメモリの空きは見ない。動いているのは多くて1つで、その終わりを待つと、1つずつ動かすのと変わらなくなる。
 //
 // 使い方:
 //   node heavy-queue.cjs status [--json]        実行中の処理・順番待ちの処理・ディスクの空き
@@ -24,7 +25,7 @@
 //   node heavy-queue.cjs top <id>               待っている処理を先頭へ移す（ユーザーが急ぐと言ったときだけ）
 //
 // 設定（無くてよい）: ~/.claude/heavy-queue.json
-//   { "small": 1, "diskFloorGB": 5, "light": ["node x.mjs"], "topFrom": ["~/hub"] }
+//   { "big": 2, "diskFloorGB": 5, "light": ["node x.mjs"], "topFrom": ["~/hub"] }
 //   light は、待つのがほとんどで並ばなくてよいコマンド（書き方は commands.cjs の heavy と同じ）。topFrom は top を確かめずに使えるフォルダー。
 
 const { spawn, spawnSync } = require('node:child_process');
@@ -42,6 +43,8 @@ const TICKET = 'HEAVY_QUEUE_ID';
 const GB = 1000 ** 3;
 const MINUTE = 60 * 1000;
 
+// 同時に動かす数。
+const SLOTS = 2;
 const SMALL_MS = 3 * MINUTE;
 // テスト専用。
 const POLL_MS = Number(process.env.HEAVY_QUEUE_POLL_MS) || 2000;
@@ -107,7 +110,7 @@ const atLeast = (value, min, fallback) => (Number.isFinite(value) && value >= mi
 function configOf(options = {}) {
   const raw = readJson(path.join(homeOf(options), '.claude', 'heavy-queue.json')) ?? {};
   return {
-    small: atLeast(raw.small, 0, 1),
+    big: raw.big === 1 ? 1 : SLOTS,
     diskFloorGB: atLeast(raw.diskFloorGB, 0, 5),
     light: Array.isArray(raw.light) ? raw.light : [],
     topFrom: Array.isArray(raw.topFrom) ? raw.topFrom.filter((dir) => typeof dir === 'string') : [],
@@ -160,24 +163,21 @@ const holdsTurn = (job) => Boolean(job.outside || (job.vm && !job.vmStopped));
 const isIdle = (job, now) => job.idleAt !== undefined && !holdsTurn(job) && now - job.idleAt < IDLE_FRESH_MS;
 
 // 待っている処理のうち、枠が空いていて始めてよいものを決める。返すのは id から { ok, why } への Map。
+// 並んだ順に枠を渡す。ほかの VM を待つ処理は、後ろの処理に追い越させる。VM が終わればその枠が空き、並んだ順で先に見るので、追い越され続けない。
 // 前の処理が、枠はあるのにディスクの空きで待っていても、その枠は後ろの処理に渡さない（追い越され続けて始まらなくなるため）。
 function turns(jobs, config, now) {
-  const running = jobs.filter((job) => isRunning(job) && !isIdle(job, now));
-  const waiting = jobs.filter(isWaiting);
-  let small = running.filter((job) => isSmall(job, now)).length;
-  let big = running.length - small;
-  const bigWaits = waiting.some((job) => !isSmall(job, now));
+  const using = jobs.filter((job) => isRunning(job) && !isIdle(job, now));
+  const blocked = (job) => {
+    if (using.length >= SLOTS) return '枠が空くのを待っている';
+    // VM を止めた後の処理も数える。同じ処理が次の VM を起動することがあり、その間にほかの VM が始まると、枠を持ったまま待つことになるため。
+    if (job.vm && using.some((other) => other.vm)) return 'ほかの VM の処理が終わるのを待っている';
+    if (!isSmall(job, now) && using.filter((other) => !isSmall(other, now)).length >= config.big) return '大きい処理の枠が空くのを待っている';
+    return null;
+  };
   const result = new Map();
-  for (const job of waiting) {
-    // 枠を空けた処理がまた動き出すと、大きい処理が2つになりうる。その分で、短い処理の枠を減らさない。
-    const full = Math.min(big, 1) + small >= 1 + config.small;
-    let why = null;
-    if (isSmall(job, now)) {
-      // 大きい処理が待っていなければ、短い処理は空いている枠をどれも使ってよい。
-      if (full || (small >= config.small && bigWaits)) why = '短い処理の枠が空くのを待っている';
-      else small += 1;
-    } else if (full || big >= 1) why = '大きい処理の枠が空くのを待っている';
-    else big += 1;
+  for (const job of jobs.filter(isWaiting)) {
+    const why = blocked(job);
+    if (why === null) using.push(job);
     result.set(job.id, { ok: why === null, why });
   }
   return result;
@@ -516,9 +516,9 @@ async function takeTurn(input, { say = () => {}, signal, deadline = Infinity, op
   let prunedAt = Date.now();
   let reapedAt = 0;
   let sample = null;
-  // 動いている処理の CPU の使い方を測る。大きい処理・短い処理それぞれの、先頭で待つものだけが測る。
+  // 動いている処理の CPU の使い方を測る。先頭で待つものだけが測る。
   const measure = (jobs, mine, now) => {
-    const front = jobs.find((other) => isWaiting(other) && isSmall(other, now) === isSmall(mine, now));
+    const front = jobs.find(isWaiting);
     if (front.id !== mine.id || !jobs.some(isRunning) || (sample !== null && now - sample.at < IDLE_MS)) return;
     const next = (options.sampleCpu ?? sampleCpu)();
     // しばらく測っていなかったときの前の値は使わない。長い間の平均では、最後に動き出したことが見えない。
@@ -661,7 +661,7 @@ function statusText(jobs, config, diskGB, now) {
   const waiting = jobs.filter(isWaiting);
   const order = turns(jobs, config, now);
   const lines = [
-    `${os.hostname()}: 実行中 ${running.length}・順番待ち ${waiting.length}（枠: 大きい処理 1・短い処理 ${config.small}）・ディスクの空き ${diskGB === null ? '測れない' : `${diskGB.toFixed(0)}GB`}`,
+    `${os.hostname()}: 実行中 ${running.length}・順番待ち ${waiting.length}（枠: 合わせて ${SLOTS}、うち VM は 1 まで${config.big < SLOTS ? `・大きい処理は ${config.big} まで` : ''}）・ディスクの空き ${diskGB === null ? '測れない' : `${diskGB.toFixed(0)}GB`}`,
   ];
   if (running.length > 0) lines.push('実行中:');
   for (const job of running) {

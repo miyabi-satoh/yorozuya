@@ -391,7 +391,7 @@ test('列に並び、番が来たら始める。--expect は始まってから�
   const { env, state } = fakeHc();
   const options = { home: state };
   fs.mkdirSync(path.join(state, '.claude'), { recursive: true });
-  fs.writeFileSync(path.join(state, '.claude', 'heavy-queue.json'), JSON.stringify({ small: 0 }));
+  fs.writeFileSync(path.join(state, '.claude', 'heavy-queue.json'), JSON.stringify({ big: 1 }));
   const ahead = queue.join({ process: process.pid, size: 'big', what: '先の処理' }, options);
   queue.start(ahead.id, options);
   const dir = tmp();
@@ -446,7 +446,7 @@ test('順番を待っている間に止められたら、流さずに理由を�
   const home = tmp();
   const options = { home };
   fs.mkdirSync(path.join(home, '.claude'));
-  fs.writeFileSync(path.join(home, '.claude', 'heavy-queue.json'), JSON.stringify({ small: 0 }));
+  fs.writeFileSync(path.join(home, '.claude', 'heavy-queue.json'), JSON.stringify({ big: 1 }));
   queue.start(queue.join({ process: process.pid, size: 'big' }, options).id, options);
   const dir = tmp();
   fs.writeFileSync(path.join(dir, 'job.json'), JSON.stringify({ command: 'node -e 0', cwd: dir }));
@@ -468,6 +468,8 @@ test('動き続けるものは、大きい処理が動いていても始まり�
   fs.writeFileSync(path.join(cwd, 'serve.cjs'), "setInterval(() => require('node:fs').existsSync('go') && process.exit(), 50); setTimeout(() => process.exit(), 20000);");
   spawnSync('git', ['init', '-q'], { cwd });
   const dir = tmp();
+  fs.mkdirSync(path.join(state, '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(state, '.claude', 'heavy-queue.json'), JSON.stringify({ big: 1 }));
   const busy = queue.join({ process: process.pid, size: 'big', what: 'build' }, { home: state });
   queue.start(busy.id, { home: state });
   // 並んでしまったら終わらないので、時間を切る。

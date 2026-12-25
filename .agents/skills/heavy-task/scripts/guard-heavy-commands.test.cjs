@@ -356,7 +356,7 @@ test('止める理由は、流す先に合わせて案内する', () => {
 test('並ぶ形は通す。すぐ始まらないときだけ、前景を止めて run_in_background を求める', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-home-'));
   fs.mkdirSync(path.join(home, '.claude'));
-  fs.writeFileSync(path.join(home, '.claude', 'heavy-queue.json'), JSON.stringify({ small: 0 }));
+  fs.writeFileSync(path.join(home, '.claude', 'heavy-queue.json'), JSON.stringify({ big: 1 }));
   const project = projectWith(JSON.stringify({ heavy: ['just ci'] }));
   const command = "node run-in-tab.mjs --label ci -- 'just ci'";
   assert.equal(hookIn(home, project, command).permissionDecision, undefined);

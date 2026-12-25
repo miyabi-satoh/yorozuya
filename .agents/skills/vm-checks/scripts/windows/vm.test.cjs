@@ -91,7 +91,7 @@ describe('コマンド', { concurrency: 3 }, () => {
     const one = start({ ...f.env, TEST_HOLD: hold }, ['run', 't1', '-Out', path.join(f.root, 'a'), '-GuestScript', f.guest, '-Wait', '1']);
     await until(() => fs.existsSync(f.log) && fs.readFileSync(f.log, 'utf8').includes('start t1'));
     const two = start(f.env, ['run', 't2', '-Out', path.join(f.root, 'b'), '-GuestScript', f.guest, '-Wait', '1']);
-    await until(() => two.stderr().includes('大きい処理の枠が空くのを待っている')); fs.writeFileSync(hold, '');
+    await until(() => two.stderr().includes('ほかの VM の処理が終わるのを待っている')); fs.writeFileSync(hold, '');
     const [a, b] = await Promise.all([one.done, two.done]); assert.equal(a.code, 0, a.stderr); assert.equal(b.code, 0, b.stderr);
     const log = fs.readFileSync(f.log, 'utf8'); assert.ok(Number(log.match(/start t2 (\d+)/)[1]) >= Number(log.match(/end t1 (\d+)/)[1]));
   });
