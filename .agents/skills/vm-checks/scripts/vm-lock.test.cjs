@@ -238,7 +238,7 @@ test('コマンド: 鍵を取る前に重い処理の列に並び、外すと列
   run({}, 'release', '--pid', String(process.pid));
   assert.deepEqual(queue.read({ home: dir }), []);
   // 枠が埋まっていれば、鍵が空いていても始めない。
-  fs.writeFileSync(path.join(dir, '.claude', 'heavy-queue.json'), JSON.stringify({ small: 0 }));
+  fs.writeFileSync(path.join(dir, '.claude', 'heavy-queue.json'), JSON.stringify({ big: 1 }));
   const build = queue.join({ process: process.ppid, size: 'big', what: 'build' }, { home: dir });
   queue.start(build.id, { home: dir });
   const busy = run({}, 'acquire', ...mine);

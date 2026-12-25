@@ -80,7 +80,7 @@ test('別の VM は枠が空くまで待つ', { skip, timeout: 60000 }, async (t
   const one = start(f.env, ['run', 't1', '--wait', '2', '--boot', '1', '--', 'sh', '-c', 'date +%s%N > "$1.start"; i=0; while [ ! -e "$2" ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done; date +%s%N > "$1"', 'sh', firstEnd, go]);
   await until(() => fs.existsSync(`${firstEnd}.start`));
   const two = start(f.env, ['run', 't2', '--wait', '2', '--boot', '1', '--', 'sh', '-c', 'date +%s%N > "$1"', 'sh', secondStart]);
-  await until(() => two.stderr().includes('大きい処理の枠が空くのを待っている'));
+  await until(() => two.stderr().includes('ほかの VM の処理が終わるのを待っている'));
   fs.writeFileSync(go, '');
   const [a, b] = await Promise.all([one.done, two.done]);
   assert.equal(a.code, 0, a.stderr); assert.equal(b.code, 0, b.stderr);

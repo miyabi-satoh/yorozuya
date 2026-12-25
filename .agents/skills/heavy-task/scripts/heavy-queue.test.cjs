@@ -15,11 +15,12 @@ const queue = require('./heavy-queue.cjs');
 
 const CLI = path.join(__dirname, 'heavy-queue.cjs');
 const MINUTE = 60_000;
-const CONFIG = { small: 1, diskFloorGB: 5 };
+const CONFIG = { big: 2, diskFloorGB: 5 };
+const ONE = { ...CONFIG, big: 1 };
 
 const dirs = [];
 after(() => dirs.forEach((dir) => fs.rmSync(dir, { recursive: true, force: true })));
-function home(config = { small: 1 }) {
+function home(config = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'heavy-queue-'));
   dirs.push(dir);
   fs.mkdirSync(path.join(dir, '.claude'));
@@ -30,22 +31,55 @@ const waiting = (id, extra = {}) => ({ id, seq: Number(id.replace(/\D/g, '')), s
 const running = (id, extra = {}) => waiting(id, { state: 'running', started: 0, ...extra });
 const ok = (jobs, config = CONFIG, now = 0) => [...queue.turns(jobs, config, now)].filter(([, turn]) => turn.ok).map(([id]) => id);
 
-test('大きい処理は1つずつ、並んだ順に始める', () => {
-  assert.deepEqual(ok([waiting('b1'), waiting('b2')]), ['b1']);
-  assert.deepEqual(ok([running('b1'), waiting('b2')]), []);
+const small = { size: 'small' };
+const vm = { vm: true };
+
+test('種類を問わず、並んだ順に2つまで始める', () => {
+  assert.deepEqual(ok([waiting('b1'), waiting('b2'), waiting('b3')]), ['b1', 'b2']);
+  assert.deepEqual(ok([running('b1'), waiting('s2', small), waiting('b3')]), ['s2']);
+  assert.deepEqual(ok([running('b1'), running('b2'), waiting('s3', small)]), [], '短い処理も、2つに数える');
+  assert.deepEqual(ok([running('b1'), running('b2'), running('b3'), waiting('b4')]), []);
 });
 
-test('短い処理は別の枠で始め、大きい処理が待っていなければ空いた枠も使う', () => {
-  const small = { size: 'small' };
-  assert.deepEqual(ok([running('b1'), waiting('s2', small), waiting('s3', small)]), ['s2']);
-  assert.deepEqual(ok([waiting('s1', small), waiting('s2', small), waiting('s3', small)]), ['s1', 's2']);
-  assert.deepEqual(ok([running('s1', small), waiting('s2', small), waiting('b3')]), ['b3'], '大きい処理が待っていれば、その枠は残す');
+test('VM は1つまで。待っている VM を、後ろの処理は追い越せる', () => {
+  assert.deepEqual(ok([waiting('v1', vm), waiting('v2', vm), waiting('b3'), waiting('s4', small)]), ['v1', 'b3']);
+  assert.deepEqual(ok([running('v1', vm), waiting('v2', vm), waiting('s3', small)]), ['s3']);
+  assert.deepEqual(ok([running('v1', vm), waiting('v2', { ...vm, ...small })]), [], '短い VM も同じ');
+  assert.deepEqual(ok([running('v1', { ...vm, vmStopped: true }), waiting('v2', vm)]), [], '同じ処理が次の VM を起動するかもしれない');
+  assert.match(queue.turns([running('v1', vm), waiting('v2', vm)], CONFIG, 0).get('v2').why, /ほかの VM/);
 });
 
-test('長引いた短い処理は、大きい処理として数え直す。VM は短くても大きい処理', () => {
-  assert.deepEqual(ok([running('s1', { size: 'small' }), waiting('b2')], CONFIG, 1 * MINUTE), ['b2']);
-  assert.deepEqual(ok([running('s1', { size: 'small' }), waiting('b2')], CONFIG, 4 * MINUTE), []);
-  assert.deepEqual(ok([running('b1'), waiting('v2', { size: 'small', vm: true })]), []);
+test('待っている VM は、枠が空いたら、後ろの処理より先に始まる', () => {
+  assert.deepEqual(ok([waiting('v2', vm), running('b3'), waiting('b4'), waiting('s5', small)]), ['v2']);
+});
+
+test('ディスクの空きを待つ処理は、枠を取っておかない', () => {
+  const held = { note: 'ディスクの空きが足りない' };
+  assert.deepEqual(ok([waiting('b1', held), waiting('b2', held), waiting('s3', small), waiting('s4', small), waiting('s5', small)]), ['b1', 'b2', 's3', 's4']);
+  assert.deepEqual(ok([running('b0'), waiting('b1', held), waiting('s2', small)]), ['b1', 's2']);
+});
+
+test('ディスクを待った後に枠を待つことになったら、待っていた印を消す', async () => {
+  const dir = { home: home({ big: 1 }) };
+  const first = queue.join({ process: process.pid, size: 'big', what: 'a' }, dir);
+  queue.start(first.id, dir);
+  const abort = new AbortController();
+  const turn = queue.takeTurn({ command: 'cargo test', root: dir.home }, { options: dir, signal: abort.signal });
+  const second = () => queue.read(dir).find(({ id }) => id !== first.id);
+  queue.update(second().id, { note: 'x' }, dir);
+  for (let i = 0; i < 250 && second().note; i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+  const { note } = second();
+  abort.abort(new Error('止めた'));
+  await assert.rejects(turn, /止めた/);
+  assert.equal(note, undefined);
+});
+
+test('big を 1 にすると、大きい処理は1つずつで、もう1つの枠は短い処理だけが使う', () => {
+  assert.deepEqual(ok([waiting('b1'), waiting('v2', vm), waiting('s3', small)], ONE), ['b1', 's3']);
+  assert.deepEqual(ok([running('b1'), waiting('v2', { ...vm, ...small })], ONE), [], 'VM は短くても大きい処理');
+  assert.deepEqual(ok([running('b1'), waiting('s2', small), waiting('s3', small)], ONE), ['s2']);
+  assert.deepEqual(ok([running('s1', small), waiting('b2')], ONE, 1 * MINUTE), ['b2']);
+  assert.deepEqual(ok([running('s1', small), waiting('b2')], ONE, 4 * MINUTE), [], '長引いた短い処理は、大きい処理として数え直す');
 });
 
 // 1分あけて測った2回分。seconds は、その間に各プロセスが使った CPU の秒。idle は、マシン全体の CPU の空きの割合。
@@ -82,10 +116,10 @@ test('CPU をほとんど使っていない処理を見分ける', () => {
 });
 
 test('CPU をほとんど使っていない処理は枠を使わない。古い結果は使わない', () => {
-  const jobs = [running('b1', { idleAt: 10 * MINUTE }), waiting('b2')];
+  const jobs = [running('b0'), running('b1', { idleAt: 10 * MINUTE }), waiting('b2')];
   assert.deepEqual(ok(jobs, CONFIG, 11 * MINUTE), ['b2']);
   assert.deepEqual(ok(jobs, CONFIG, 12 * MINUTE), []);
-  assert.deepEqual(ok([running('v1', { idleAt: 10 * MINUTE, vm: true }), waiting('b2')], CONFIG, 11 * MINUTE), [], '途中で VM を使い始めたら、すぐ数える');
+  assert.deepEqual(ok([running('b0'), running('v1', { idleAt: 10 * MINUTE, vm: true }), waiting('b2')], CONFIG, 11 * MINUTE), [], '途中で VM を使い始めたら、すぐ数える');
 });
 
 test('並んだ処理の中から作ったタブは、同じ枠の処理に足す', async () => {
@@ -103,7 +137,7 @@ test('並んだ処理の中から作ったタブは、同じ枠の処理に足�
 });
 
 test('待っている処理が測り、CPU を使わなくなった処理の枠で始める', async () => {
-  const dir = { home: home() };
+  const dir = { home: home({ big: 1 }) };
   const first = await queue.takeTurn({ command: 'cargo build', root: dir.home }, { options: dir });
   let used = 0;
   let step = 0;
@@ -143,13 +177,8 @@ test('測った値に、自分のプロセスの CPU とマシン全体の CPU �
   assert.ok(machine.all > machine.idle && machine.idle > 0);
 });
 
-test('大きい処理が2つ動いていても、短い処理の枠は使える', () => {
-  const small = { size: 'small' };
-  assert.deepEqual(ok([running('b1'), running('b2'), waiting('s3', small), waiting('s4', small), waiting('b5')]), ['s3']);
-});
-
 test('枠が空いてディスクを待つ間も測り続け、枠の待ちに戻らない', async () => {
-  const dir = { home: home({ small: 1, diskFloorGB: 1000 }) };
+  const dir = { home: home({ big: 1, diskFloorGB: 1000 }) };
   const first = queue.join({ process: process.pid, size: 'big', what: 'wait' }, dir);
   queue.start(first.id, { ...dir, now: 0 });
   let step = 0;
@@ -163,7 +192,7 @@ test('枠が空いてディスクを待つ間も測り続け、枠の待ちに�
 });
 
 test('先頭へ移すと、先に始まる', () => {
-  const dir = { home: home() };
+  const dir = { home: home({ big: 1 }) };
   const add = (what) => queue.join({ process: process.pid, size: 'big', what, keys: [what], repo: 'r' }, dir);
   const [, b, c] = [add('a'), add('b'), add('c')];
   queue.top(c.id, dir);
@@ -218,8 +247,8 @@ test('VM を使った処理は、失敗した回からも覚える', () => {
 });
 
 test('設定の読めない値は既定にする', () => {
-  const config = queue.configOf({ home: home({ small: 'x', diskFloorGB: 10 }) });
-  assert.equal(config.small, 1);
+  const config = queue.configOf({ home: home({ big: 'x', diskFloorGB: 10 }) });
+  assert.equal(config.big, 2);
   assert.equal(config.diskFloorGB, 10);
 });
 
@@ -244,7 +273,7 @@ test('落ちた処理の pid をほかのプロセスが使っていれば、列
 });
 
 test('枠が空くまで待ち、空いたら始める', async () => {
-  const dir = { home: home() };
+  const dir = { home: home({ big: 1 }) };
   const first = await queue.takeTurn({ command: 'cargo build', root: dir.home }, { options: dir });
   assert.equal(first.state, 'running');
   const said = [];
@@ -257,8 +286,16 @@ test('枠が空くまで待ち、空いたら始める', async () => {
   assert.equal((await second).state, 'running');
 });
 
-test('待つのをやめたら、列から外れる', async () => {
+test('既定では2つまで同時に始まり、3つめは待つ', async () => {
   const dir = { home: home() };
+  const take = (command) => queue.takeTurn({ command, root: dir.home }, { options: dir, deadline: 0 });
+  assert.equal((await take('cargo build')).state, 'running');
+  assert.equal((await take('cargo test')).state, 'running');
+  assert.equal(await take('cargo clippy'), undefined);
+});
+
+test('待つのをやめたら、列から外れる', async () => {
+  const dir = { home: home({ big: 1 }) };
   await queue.takeTurn({ command: 'cargo build', root: dir.home }, { options: dir });
   const abort = new AbortController();
   const stopped = queue.takeTurn({ command: 'cargo test', root: dir.home }, { options: dir, signal: abort.signal });
@@ -295,7 +332,7 @@ test('並ばなくてよい処理と、もう並んだ処理の中は、並ば�
 });
 
 test('列のファイルが消されても、並び直して始まる', async () => {
-  const dir = { home: home() };
+  const dir = { home: home({ big: 1 }) };
   await queue.takeTurn({ command: 'cargo build', root: dir.home }, { options: dir });
   const second = queue.takeTurn({ command: 'cargo test', root: dir.home }, { options: dir });
   await new Promise((resolve) => setTimeout(resolve, 60));
@@ -319,7 +356,7 @@ test('コマンド: run は終了コードを返し、中のコマンドに列�
 });
 
 test('コマンド: run は、動き続けるものを並ばせずに流し、止めれば子孫まで止める', { skip: process.platform === 'win32' && 'Windows には POSIX のシグナルが無い' }, async () => {
-  const dir = home();
+  const dir = home({ big: 1 });
   fs.writeFileSync(path.join(dir, '.claude', 'heavy-commands.json'), JSON.stringify({ resident: ['sh serve.sh'] }));
   fs.writeFileSync(path.join(dir, 'serve.sh'), "(trap '' TERM; : > trapped; exec sleep 60) & echo $! > pid; wait\n");
   const busy = queue.join({ process: process.pid, size: 'big', what: 'build' }, { home: dir });
@@ -358,10 +395,11 @@ test('コマンド: status は動いている処理と待っている処理を�
   assert.equal(cli(dir, 'top', 'zzzz').status, 1);
 });
 
-test('並べて流しても、大きい処理は重ならない', async () => {
-  const dir = home({ small: 0 });
+test('並べて流しても、big が 1 なら大きい処理は重ならない', async () => {
+  const dir = home({ big: 1 });
   const file = path.join(dir, 'log');
-  const body = `const fs=require('node:fs');fs.appendFileSync(${JSON.stringify(file)},'+');setTimeout(()=>fs.appendFileSync(${JSON.stringify(file)},'-'),100)`;
+  // 失敗で終わらせて、長さを覚えさせない。覚えると、後から並ぶ分が短い処理になり、もう1つの枠で始まる。
+  const body = `const fs=require('node:fs');fs.appendFileSync(${JSON.stringify(file)},'+');setTimeout(()=>fs.appendFileSync(${JSON.stringify(file)},'-'),100);process.exitCode=1`;
   const env = { ...process.env, HOME: dir, USERPROFILE: dir, HEAVY_QUEUE_ID: '' };
   const runs = Array.from({ length: 5 }, () => spawn(process.execPath, [CLI, 'run', '--', process.execPath, '-e', body], { cwd: dir, env, stdio: 'ignore' }));
   await Promise.all(runs.map((child) => new Promise((resolve) => child.on('exit', resolve))));
