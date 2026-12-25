@@ -164,7 +164,8 @@ const isIdle = (job, now) => job.idleAt !== undefined && !holdsTurn(job) && now 
 
 // 待っている処理のうち、枠が空いていて始めてよいものを決める。返すのは id から { ok, why } への Map。
 // 並んだ順に枠を渡す。ほかの VM を待つ処理は、後ろの処理に追い越させる。VM が終わればその枠が空き、並んだ順で先に見るので、追い越され続けない。
-// 前の処理が、枠はあるのにディスクの空きで待っていても、その枠は後ろの処理に渡さない（追い越され続けて始まらなくなるため）。
+// ディスクの空きを待っている処理（note のあるもの）は、枠を取っておかない。後ろの大きい処理も同じ空きを待つので、取っておくと、空きを
+// 見ない短い処理まで止まる。
 function turns(jobs, config, now) {
   const using = jobs.filter((job) => isRunning(job) && !isIdle(job, now));
   const blocked = (job) => {
@@ -177,7 +178,7 @@ function turns(jobs, config, now) {
   const result = new Map();
   for (const job of jobs.filter(isWaiting)) {
     const why = blocked(job);
-    if (why === null) using.push(job);
+    if (why === null && !job.note) using.push(job);
     result.set(job.id, { ok: why === null, why });
   }
   return result;
@@ -551,7 +552,9 @@ async function takeTurn(input, { say = () => {}, signal, deadline = Infinity, op
       const config = configOf(options);
       const turn = turns(jobs, config, now).get(job.id);
       if (!turn.ok) {
-        openSince = null;
+        // ディスクを待っていた印を残すと、空きが戻った後も、枠を取っておかれない。始められない長さ（openSince）は、短い処理に枠を
+        // 譲っただけなので、数え続ける。
+        if (mine.note) update(job.id, { note: undefined }, options);
         if (now - reapedAt >= REAP_MS && jobs.some((other) => other.vm && isRunning(other))) {
           reapedAt = now;
           reapVms(options);
@@ -560,9 +563,9 @@ async function takeTurn(input, { say = () => {}, signal, deadline = Infinity, op
         const ahead = jobs.filter((other) => isWaiting(other) && byOrder(other, mine) < 0).length;
         show(`${turn.why}（実行中 ${jobs.filter(isRunning).length}・自分の前に ${ahead}。列の id: ${job.id}）`);
       } else {
-        openSince ??= now;
         const reason = holdReason(mine, diskFreeGB(input.root), config, now);
         if (reason) {
+          openSince ??= now;
           // 空いた枠でディスクを待つ間も測り続ける。やめると、枠を空けた印が古くなって枠の待ちに戻り、下の知らせが出ない。
           measure(jobs, mine, now);
           show(`枠は空いているが、${reason}ので待っている（列の id: ${job.id}）`);

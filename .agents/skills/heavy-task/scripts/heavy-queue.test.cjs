@@ -53,6 +53,27 @@ test('待っている VM は、枠が空いたら、後ろの処理より先に�
   assert.deepEqual(ok([waiting('v2', vm), running('b3'), waiting('b4'), waiting('s5', small)]), ['v2']);
 });
 
+test('ディスクの空きを待つ処理は、枠を取っておかない', () => {
+  const held = { note: 'ディスクの空きが足りない' };
+  assert.deepEqual(ok([waiting('b1', held), waiting('b2', held), waiting('s3', small), waiting('s4', small), waiting('s5', small)]), ['b1', 'b2', 's3', 's4']);
+  assert.deepEqual(ok([running('b0'), waiting('b1', held), waiting('s2', small)]), ['b1', 's2']);
+});
+
+test('ディスクを待った後に枠を待つことになったら、待っていた印を消す', async () => {
+  const dir = { home: home({ big: 1 }) };
+  const first = queue.join({ process: process.pid, size: 'big', what: 'a' }, dir);
+  queue.start(first.id, dir);
+  const abort = new AbortController();
+  const turn = queue.takeTurn({ command: 'cargo test', root: dir.home }, { options: dir, signal: abort.signal });
+  const second = () => queue.read(dir).find(({ id }) => id !== first.id);
+  queue.update(second().id, { note: 'x' }, dir);
+  for (let i = 0; i < 250 && second().note; i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+  const { note } = second();
+  abort.abort(new Error('止めた'));
+  await assert.rejects(turn, /止めた/);
+  assert.equal(note, undefined);
+});
+
 test('big を 1 にすると、大きい処理は1つずつで、もう1つの枠は短い処理だけが使う', () => {
   assert.deepEqual(ok([waiting('b1'), waiting('v2', vm), waiting('s3', small)], ONE), ['b1', 's3']);
   assert.deepEqual(ok([running('b1'), waiting('v2', { ...vm, ...small })], ONE), [], 'VM は短くても大きい処理');

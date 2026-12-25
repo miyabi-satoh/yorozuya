@@ -249,22 +249,10 @@ test('コマンド: 鍵を取る前に重い処理の列に並び、外すと列
   const nested = run({ HEAVY_QUEUE_ID: build.id }, 'acquire', ...mine);
   assert.equal(JSON.parse(nested.stdout).ticket, build.id);
   assert.equal(queue.read({ home: dir })[0].vm, true);
-  assert.equal(queue.read({ home: dir })[0].vmStopped, false);
-  // VM を使うと列が知らなかった処理は、ほかの VM の鍵を待つ間、枠を空けられる印にする。
-  const other = queue.join({ process: process.ppid, size: 'big', what: 'check' }, { home: dir });
-  queue.update(other.id, { state: 'running', started: Date.now() }, { home: dir });
-  assert.equal(run({ HEAVY_QUEUE_ID: other.id }, 'acquire', '--vm', 'y', '--pid', String(process.ppid), '--kind', 'hyperv', '--wait', '0').status, 3);
-  const waiting = queue.read({ home: dir }).find(({ id }) => id === other.id);
-  assert.deepEqual([waiting.vm, waiting.vmStopped], [true, true]);
-  queue.leave(other.id, { options: { home: dir } });
   run({ HEAVY_QUEUE_ID: build.id }, 'release', '--pid', String(process.pid));
   assert.equal(queue.read({ home: dir }).length, 1, '外の処理は残す');
   assert.equal(queue.read({ home: dir })[0].vmStopped, true, 'VM を止めたことを書く');
   assert.equal(queue.read({ home: dir })[0].vm, true, 'VM を使う処理であることは覚えたままにする');
-  // 次の VM を起動しようとして、ほかの VM の鍵を待つ間も、止めた後の印のままにする。
-  vmLock.acquire(opts(dir, { vm: 'z', kind: 'hyperv', pid: process.pid }));
-  assert.equal(run({ HEAVY_QUEUE_ID: build.id }, 'acquire', '--vm', 'x', '--pid', String(process.ppid), '--kind', 'hyperv', '--wait', '0').status, 3);
-  assert.equal(queue.read({ home: dir })[0].vmStopped, true);
 });
 
 test('コマンド: 見込みを過ぎて止めた VM の流し手は、列の枠も空ける', () => {

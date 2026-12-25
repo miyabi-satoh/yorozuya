@@ -272,15 +272,6 @@ function freeTurns(queue, reaped, at) {
   }
 }
 
-// もう並んだ処理の中で VM を起動することを、列に書く。書けなくても起動は続ける。
-function markStarted(queue, id, at) {
-  try {
-    queue.update(id, { vm: true, vmStopped: false }, at);
-  } catch (error) {
-    process.stderr.write(`VM を起動することを重い処理の列に書けなかった: ${error.message}\n`);
-  }
-}
-
 // 列に並んでから鍵を取る。流し手（bash・PowerShell）が落ちれば、列からも外れる。
 async function acquireInTurn(options) {
   const queue = loadQueue();
@@ -290,8 +281,7 @@ async function acquireInTurn(options) {
   let outer = null;
   try {
     outer = queue.currentTicket(at);
-    // VM を使う処理だと、列がまだ知らないことがある。鍵を待つ間は VM が無いので、止めた後と同じ印にし、待つだけなら枠を空けさせる。
-    if (outer && !outer.vm) queue.update(outer.id, { vm: true, vmStopped: true }, at);
+    if (outer && (!outer.vm || outer.vmStopped)) queue.update(outer.id, { vm: true, vmStopped: false }, at);
   } catch {
     // 列を扱えなければ、下の takeTurn も並ばずに返り、鍵だけで決める。
   }
@@ -307,7 +297,6 @@ async function acquireInTurn(options) {
   try {
     result = acquire({ ...options, ticket, wait: Math.max(0, (deadline - Date.now()) / 60000) });
     freeTurns(queue, result.reaped, at);
-    if (outer && result.ok) markStarted(queue, outer.id, at);
   } finally {
     if (!result?.ok && !outer) freeTurns(queue, [{ lock: { process: options.pid } }], at);
   }
