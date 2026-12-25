@@ -125,6 +125,9 @@ function status(resource, options) {
   return { state, lock: null, last: raw ?? null, alive };
 }
 
+// 置かれたまま、効いていない鍵の状態か（見込みの時刻を過ぎた・持ち主が落ちた）。
+const isLapsed = (state) => state === 'expired' || state === 'dead';
+
 function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
@@ -270,7 +273,7 @@ function clear(resource, options) {
   const opts = withNow(options);
   return withMutex(resource, opts, () => {
     const { state, last } = status(resource, opts);
-    if ((state !== 'expired' && state !== 'dead') || last === null) return { cleared: null };
+    if (!isLapsed(state) || last === null) return { cleared: null };
     if ((options.holder !== undefined && last.session !== options.holder) || (options.until !== undefined && last.until !== options.until)) return { cleared: null };
     fs.rmSync(lockPath(resource, opts), { force: true });
     return { cleared: last };
@@ -374,5 +377,5 @@ function main(argv) {
 if (require.main === module) {
   process.exitCode = main(process.argv.slice(2));
 } else {
-  module.exports = { acquire, release, clear, claim, status, lockDir, lockPath, pidAlive, sleepSync, withMutex, writeAtomic };
+  module.exports = { acquire, release, clear, claim, status, isLapsed, lockDir, lockPath, pidAlive, sleepSync, withMutex, writeAtomic };
 }

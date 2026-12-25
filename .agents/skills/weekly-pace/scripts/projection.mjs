@@ -4,6 +4,8 @@
 // 寝ている間も経過が進み、朝に見るとローペース・夕方に見るとハイペースのように、見る時刻で判定が揺れるため。
 // 時間帯の外で使った分は、使用率には入るので、その後の稼働の時間に使ったものとして数える。
 
+export const HOUR_MS = 3_600_000;
+
 // 既定の稼働の時間帯（ローカル時刻の時。始まりを含み、終わりを含まない）。1日 8h の稼働を前提にした、作者の作業の時間帯。
 // 人によって違うので、--active-hours か環境変数で変える。
 const DEFAULT_ACTIVE_HOURS = '12-20';
@@ -52,12 +54,12 @@ export function activeHoursBetween(fromMs, toMs, { start, end }) {
     total += Math.max(0, Math.min(toMs, windowEnd) - Math.max(fromMs, windowStart));
     day.setDate(day.getDate() + 1);
   }
-  return total / 3_600_000;
+  return total / HOUR_MS;
 }
 
 // 枠の始まりから今までの稼働の時間で使った率を、枠の終わりまでの稼働の時間へ伸ばす。
 export function project({ pct, resetsAtMs, windowHours, nowMs = Date.now(), activeHours }) {
-  const windowStartMs = resetsAtMs - windowHours * 3_600_000;
+  const windowStartMs = resetsAtMs - windowHours * HOUR_MS;
   const activeElapsedHours = activeHoursBetween(windowStartMs, nowMs, activeHours);
   const activeTotalHours = activeHoursBetween(windowStartMs, resetsAtMs, activeHours);
   const projected =

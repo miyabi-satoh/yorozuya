@@ -30,9 +30,9 @@ import { basename } from 'node:path';
 
 import { reporter } from './lib/cli.mjs';
 import { appendChildGuide } from './lib/prompts.mjs';
-import { listedAsClaude, liveClaudeTerminals, machineMap, refOf, sameTerminal, selfWho, splitAddress } from './lib/fleet.mjs';
+import { listedAsClaude, refOf, requireFleet, sameTerminal, selfWho, splitAddress } from './lib/fleet.mjs';
 import { loadConfig } from './lib/config.mjs';
-import { CLAUDE_NAME, cwdForMachine, execStdout, folderExists, hc, hcError, hcErrorKind, machineHome, NAME_PATTERN, sessionOf, shellArgv, sleep, slugName, terminalInfo, waitForStart } from './lib/hc.mjs';
+import { CLAUDE_NAME, cwdForMachine, execStdout, folderExists, hc, hcError, hcErrorKind, machineHome, NAME_PATTERN, noTerminalsMessage, sessionOf, shellArgv, sleep, slugName, terminalInfo, waitForStart } from './lib/hc.mjs';
 import { badMemoryMinReason, candidatesFor, choose, gitBlocker, loadPlacement, oneSessionPerMachine, parseProbe, PROBE_SCRIPT, sameMachineBlocker } from './lib/placement.mjs';
 import { callRegistry, callRegistryLogged } from './lib/registry-client.mjs';
 import { repoKey } from './lib/registry.mjs';
@@ -59,12 +59,9 @@ if (!/^(\/|[A-Za-z]:[\\/])/.test(opts.cwd)) skip(`--cwd は絶対パスにする
 if (!CLAUDE_NAME.test(program[0] ?? '')) skip(`-- の後は claude の起動にする（${program[0] ?? '空'}）`);
 
 const auto = opts.on === 'auto';
-const map = machineMap();
-if (!map) skip(`hc machine ls を読めない（${hcError()}）`);
+const { map, fleet } = requireFleet(skip);
 // 同じリポジトリで動いているセッション。一覧が読めなければ、題と親を添えずに並べる。
 // 呼び出し元自身は並べない（自分の作業は自分が知っている）。
-const fleet = liveClaudeTerminals(map);
-if (!fleet) skip(`hc の端末の一覧を読めない（${hcError()}）`);
 const me = selfWho(map);
 const repo = repoKey(opts.cwd);
 const others = (terminals) => terminals.filter((t) => repoKey(t.cwd) === repo && !(me && sameTerminal(t, me)));
@@ -216,7 +213,7 @@ function pickMachine(map) {
   const found = candidatesFor(loaded.placement, repoKey(opts.cwd));
   if (found.error) skip(`--on auto: ${found.error}。--on <マシン> で渡す`);
   const listed = hc(['ls'])?.terminals;
-  if (!Array.isArray(listed)) skip(`hc の端末の一覧を読めない（${hcError()}）`);
+  if (!Array.isArray(listed)) skip(noTerminalsMessage());
   // 呼び出し元自身は数えない。子を起動した後は、ふつう結果を待つだけになるため。
   const sessionsOn = (host) =>
     listed.filter((t) => {

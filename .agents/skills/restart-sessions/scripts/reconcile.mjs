@@ -15,10 +15,9 @@ import { homedir } from 'node:os';
 import { reporter, takeFlag } from './lib/cli.mjs';
 import { loadHubCwd } from './lib/config.mjs';
 import { isHubCwd } from './lib/exit.mjs';
-import { liveClaudeTerminals, machineMap, refOf, sameTerminal, selfWho } from './lib/fleet.mjs';
-import { hcError } from './lib/hc.mjs';
+import { refOf, requireFleet, sameTerminal, selfWho } from './lib/fleet.mjs';
 import { judge, judgeChildren, noticeLine, noticeOn, withTitle } from './lib/reconcile.mjs';
-import { callRegistryLogged } from './lib/registry-client.mjs';
+import { callRegistryLogged, stopUnlessUsable } from './lib/registry-client.mjs';
 import { isOpenRow } from './lib/registry.mjs';
 
 const { log, skip } = reporter('reconcile');
@@ -31,16 +30,12 @@ if (rest.length) skip('usage: reconcile.mjs [--peek] [--json] | reconcile.mjs --
 
 const call = (op, args) => {
   const outcome = callRegistryLogged(log, op, args);
-  if (outcome.disabled) skip('config.local.json に registry が無いので、一覧を使わない');
-  if (outcome.error) skip(outcome.error);
+  stopUnlessUsable(skip, outcome);
   if (outcome.queued) skip(`一覧のマシンに届かない（${outcome.reason}）`);
   return outcome.result;
 };
 
-const map = machineMap();
-if (!map) skip(`hc machine ls を読めない（${hcError()}）`);
-const fleet = liveClaudeTerminals(map);
-if (!fleet) skip(`hc の端末の一覧を読めない（${hcError()}）`);
+const { map, fleet } = requireFleet(skip);
 const me = selfWho(map);
 
 const when = (iso) => (iso ? new Date(iso).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', hour12: false }) : '');

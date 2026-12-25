@@ -14,8 +14,8 @@
 import { basename, isAbsolute } from 'node:path';
 
 import { dialogOpen, selfBackgroundStopMessage } from './lib/screen.mjs';
-import { reporter, takeOnlyFlag } from './lib/cli.mjs';
-import { handoffProblem } from './lib/handoff.mjs';
+import { reporter } from './lib/cli.mjs';
+import { handoffProblem, selfRestartArgs } from './lib/handoff.mjs';
 import {
   backgroundWorkHint,
   claudeFlagsOf,
@@ -27,6 +27,7 @@ import {
   NAME_PATTERN,
   noSelfMessage,
   noSessionMessage,
+  notClaudeMessage,
   readScreen,
   selfId,
   sessionOf,
@@ -41,11 +42,7 @@ import { moveRow } from './lib/fleet.mjs';
 import { attachGuide, selfRestartRequest, selfRestartSteps } from './lib/prompts.mjs';
 
 const { log, skip, fail } = reporter('restart-self');
-const USAGE = 'usage: restart-self.mjs [--allow-background] <資料の絶対パス> [name]';
-const { on: allowBackground, rest, unknown } = takeOnlyFlag(process.argv.slice(2), '--allow-background');
-if (unknown) skip(`知らない引数 ${unknown}。${USAGE}`);
-const [handoff, nameArg] = rest;
-if (!handoff) skip(USAGE);
+const { allowBackground, handoff, nameArg } = selfRestartArgs(process.argv.slice(2), skip);
 
 // --- 何かを変える前に、確かめられることは全部ここで確かめる ---
 
@@ -62,7 +59,7 @@ if (!sid) skip(noSessionMessage(`自分の端末 ${self}`));
 const note = paceNote(self);
 
 // 新セッションに旧の端末を閉じさせるので、claude 以外から呼ばれると無関係の端末を閉じさせることになる。
-if (!isClaude(info)) skip(`この端末で動いているのは claude ではない: ${info.foreground?.name ?? '不明'}`);
+if (!isClaude(info)) skip(notClaudeMessage(info));
 
 // 新しい端末は「このセッションと同じ場所」で起動する。別の場所で起動すると、CLAUDE.md も AGENTS.md も読まないセッションができる。
 const cwd = cwdOf(info);

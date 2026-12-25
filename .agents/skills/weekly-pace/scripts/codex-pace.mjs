@@ -6,9 +6,8 @@
 //   --json なら {pct, elapsedHours, remainingHours, activeElapsedHours, activeTotalHours, projected, verdict, primaryPct} を出す
 //   （判定不可のとき projected と verdict は null。primaryPct は5時間枠の使用率）。
 
-import { activeHoursFrom } from './projection.mjs';
 import { readStdinIfAsked } from './stdin.mjs';
-import { fail, HOUR_MS, report, runUsage } from './usage.mjs';
+import { activeHoursOrFail, fail, report, runUsage, weeklyOf } from './usage.mjs';
 
 const args = process.argv.slice(2);
 
@@ -20,12 +19,7 @@ async function loadUsage() {
   return runUsage('codex-usage.mjs', 10000);
 }
 
-let activeHours;
-try {
-  activeHours = activeHoursFrom(args);
-} catch (err) {
-  fail(err.message);
-}
+const activeHours = activeHoursOrFail(args);
 
 let usage;
 try {
@@ -34,19 +28,14 @@ try {
   fail(`Codexの使用量を取得できなかった: ${err.message}`);
 }
 
-const secondary = usage.secondary;
-if (!secondary || typeof secondary.usedPercent !== 'number' || !secondary.resetsAt || !secondary.windowDurationMins) {
-  fail('secondary(週次枠)の情報が取れなかった。');
-}
-
-const resetsAtMs = secondary.resetsAt * 1000;
+const { pct, resetsAtMs, remainingHours, windowDurationMins, primaryPct } = weeklyOf(usage, ['windowDurationMins']);
 report({
   label: 'Codex Weekly',
   args,
-  pct: secondary.usedPercent,
-  remainingHours: (resetsAtMs - Date.now()) / HOUR_MS,
+  pct,
+  remainingHours,
   resetsAtMs,
-  windowHours: secondary.windowDurationMins / 60,
+  windowHours: windowDurationMins / 60,
   activeHours,
-  primaryPct: usage.primary?.usedPercent ?? null,
+  primaryPct,
 });

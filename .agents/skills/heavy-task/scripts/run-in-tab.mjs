@@ -45,7 +45,7 @@ const CLOSED_TAB_GRACE_MS = Number(process.env.RUN_IN_TAB_CLOSED_GRACE_MS) || 10
 // 記録の無いまま終わったとき。コマンドの終了コードと区別できるよう、文でも伝える。
 const EXIT_NO_RECORD = 125;
 // 終わらずに動き続けるものが、始めのビルドと起動を終えたとみなす長さ。RUN_IN_TAB_SETTLE_MS はテスト専用。
-const SETTLE_MS = Number(process.env.RUN_IN_TAB_SETTLE_MS) || 3 * 60_000;
+const SETTLE_MS = Number(process.env.RUN_IN_TAB_SETTLE_MS) || 3 * queue.MINUTE;
 // 見込みを過ぎても終わらないとき。timeout(1) と同じ値で、処理の失敗でなく待つのをやめたことを表す。
 const EXIT_OVERRUN = 124;
 
@@ -159,7 +159,7 @@ async function runner(dir) {
   if (job.ticket) process.env[queue.TICKET] = job.ticket;
   try {
     place = await queue.takeTurn(
-      { command: job.command, root: job.cwd, label: job.purpose, session: job.session, name: job.owner, expectMs: job.expect ? job.expect * 60_000 : undefined },
+      { command: job.command, root: job.cwd, label: job.purpose, session: job.session, name: job.owner, expectMs: job.expect ? job.expect * queue.MINUTE : undefined },
       { say: (text) => write(process.stdout, `[run-in-tab] ${text}\n`), signal: turn.signal },
     );
   } catch (error) {
@@ -331,8 +331,8 @@ async function waitFor(dir, tailLines, expectMinutes) {
   const deadline = () => {
     if (expectMinutes === undefined) return Infinity;
     const startedAt = Date.parse(readJson(startedFile(dir))?.startedAt);
-    if (!Number.isFinite(startedAt)) return job.queued ? Infinity : waitStarted + expectMinutes * 60_000;
-    return Math.max(waitStarted, startedAt) + expectMinutes * 60_000;
+    if (!Number.isFinite(startedAt)) return job.queued ? Infinity : waitStarted + expectMinutes * queue.MINUTE;
+    return Math.max(waitStarted, startedAt) + expectMinutes * queue.MINUTE;
   };
   let paneCheckedAt = 0;
   let paneGoneAt = null;

@@ -14,7 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { expandHome, loadConfig } from './config.mjs';
-import { decode, execStdout, hc, hcError, hcErrorKind, sleep } from './hc.mjs';
+import { decode, execStdout, hc, hcError, hcErrorKind, noMachinesMessage, sleep } from './hc.mjs';
 import { applyOp, canonicalHost, openRegistry, SPOOLABLE } from './registry.mjs';
 
 // 一覧のマシンで向こうの sessions.mjs を呼ぶパスの既定（hc exec の作業フォルダーは向こうのホーム）。どのマシンもこの skill を ~/.claude/skills に張っている。
@@ -53,7 +53,7 @@ export const REFUSED = 'REFUSED';
 function hcTransport(host, cli = REMOTE_CLI, { timeout } = {}) {
   return (op, args) => {
     const machines = hc(['machine', 'ls'], { timeout })?.machines;
-    if (!Array.isArray(machines)) return { unreachable: `hc machine ls を読めない（${hcError()}）` };
+    if (!Array.isArray(machines)) return { unreachable: noMachinesMessage() };
     const machine = machines.find((m) => canonicalHost(m?.host) === host);
     if (!machine) return { unreachable: `一覧のマシン ${host} が hc machine ls に無い` };
     if (machine.state && machine.state !== 'connected') return { unreachable: `一覧のマシン ${machine.name} は ${machine.state}` };
@@ -220,6 +220,12 @@ export function callRegistryLogged(log, op, args) {
   const outcome = callRegistry(op, args);
   for (const note of outcome.notes ?? []) log(note);
   return outcome;
+}
+
+// 一覧を使えなかった・操作が失敗した結果なら、skip で止まる。disabled は一覧の設定が無いときに続ける文、failed は失敗の理由から作る文。
+export function stopUnlessUsable(skip, outcome, { disabled = '一覧を使わない', failed = (reason) => reason } = {}) {
+  if (outcome.disabled) skip(`config.local.json に registry が無いので、${disabled}`);
+  if (outcome.error) skip(failed(outcome.error));
 }
 
 // 溜めたものだけを送る（新しい操作は足さない）。一覧をめったに呼ばないもの（ディスクの空きの見張り）が、溜めた知らせを次の呼び出しまで抱えないため。

@@ -422,9 +422,12 @@ const WATCH_MS = 15 * 1000
 const OTHERS_WAIT_MS = 60 * 1000
 const NOTICE_WINDOW_MS = 10 * 60 * 1000
 
+// 記録の時刻が、まだ知らせてよい間にあるか。
+const isRecent = (at: unknown, now: number) => typeof at === 'number' && now - at < NOTICE_WINDOW_MS
+
 // NOTICE_WINDOW_MS を過ぎた分は書くときに落とし、ファイルが膨らまないようにする。
 const keepFresh = <T extends { at: number }>(record: Record<string, T>, now: number) =>
-  Object.fromEntries(Object.entries(record).filter(([, r]) => typeof r?.at === 'number' && now - r.at < NOTICE_WINDOW_MS))
+  Object.fromEntries(Object.entries(record).filter(([, r]) => isRecent(r?.at, now)))
 
 // セッションが終わって外した鍵。キーは終わったセッション。until はその鍵の見込みの時刻で、どの鍵の終わりかを見分ける。
 // 同時に終わったセッションの書き込みで消えたら、一度だけ書き直す。
@@ -455,7 +458,7 @@ const endedKey = (lock: { until: number }, session: string) => `ended:${session}
 // 札の記録には古いものが残りうる（書くときにしか落とさない）ので、NOTICE_WINDOW_MS より古い札は取られていないものとみなす（土台と同じ）。
 const hasNoticed = async ($: EngineInterface, key: string) => {
   const at = (await readRecord<{ at?: unknown }>($, await recordPath($, 'claims')))[key]?.at
-  return typeof at === 'number' && (await $.clock.now()) - at < NOTICE_WINDOW_MS
+  return isRecent(at, await $.clock.now())
 }
 
 // 外されないまま見込みの時間を過ぎた鍵を知らせる。
@@ -499,7 +502,7 @@ async function noticeLast($: EngineInterface, status: Status, options: { hasWait
 async function watch($: EngineInterface) {
   const now = await $.clock.now()
   for (const [ended, lock] of Object.entries(await readRecord<Ended>($, await recordPath($, 'ended')))) {
-    if (typeof lock?.at !== 'number' || now - lock.at >= NOTICE_WINDOW_MS) continue
+    if (!isRecent(lock?.at, now)) continue
     await noticeEnded($, lock, ended)
   }
   // 鍵のファイルが無いときは、土台を呼ばない（見張りは15秒ごとに、同じマシンのセッションの数だけ走るため）。

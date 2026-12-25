@@ -7,7 +7,7 @@ import path from 'node:path';
 
 import { callRegistry, localHost } from './registry-client.mjs';
 import { canonicalHost } from './registry.mjs';
-import { agentsFor, claudePids, cwdOf, hc, hcError, isClaude, machineOf, selfId, sessionIdOf, sessionOf, statusOf, terminalInfo } from './hc.mjs';
+import { agentsFor, claudePids, cwdOf, hc, hcError, isClaude, machineOf, noMachinesMessage, noTerminalsMessage, selfId, sessionIdOf, sessionOf, statusOf, terminalInfo } from './hc.mjs';
 
 // hc の名前とマシン（canonicalHost）の対応と、つながっているマシン。取れなければ null。
 export function machineMap() {
@@ -116,6 +116,15 @@ export function liveClaudeTerminals(map) {
     });
   }
   return { terminals, unsure };
+}
+
+// マシンの対応（machineMap）と、全マシンの claude の端末（liveClaudeTerminals）。どちらかを引けなければ skip で止まる。
+export function requireFleet(skip) {
+  const map = machineMap();
+  if (!map) skip(noMachinesMessage());
+  const fleet = liveClaudeTerminals(map);
+  if (!fleet) skip(noTerminalsMessage());
+  return { map, fleet };
 }
 
 // 立て直し（restart）で、一覧の行を旧の端末から新しい端末へ移す。from・to は hc の address。

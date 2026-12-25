@@ -13,9 +13,9 @@
 //
 // Weekly% はアカウント全体で共有される値なので、どのマシン・どのセッションで取っても同じ。
 
-import { activeHoursFrom } from './projection.mjs';
+import { HOUR_MS } from './projection.mjs';
 import { readStdinIfAsked } from './stdin.mjs';
-import { fail, HOUR_MS, report, runUsage } from './usage.mjs';
+import { activeHoursOrFail, fail, report, runUsage, weeklyOf } from './usage.mjs';
 
 const WEEKLY_CYCLE_HOURS = 168; // 7日
 
@@ -27,18 +27,6 @@ if (textFlagIndex >= 0 && args[textFlagIndex + 1] === undefined) fail('--text �
 async function readInput() {
   if (textFlagIndex >= 0) return args[textFlagIndex + 1];
   return (await readStdinIfAsked(args)) ?? '';
-}
-
-function fromUsage(usage) {
-  const secondary = usage.secondary;
-  if (!secondary || typeof secondary.usedPercent !== 'number' || !secondary.resetsAt) {
-    fail('secondary(週次枠)の情報が取れなかった。');
-  }
-  return {
-    pct: secondary.usedPercent,
-    remainingHours: (secondary.resetsAt * 1000 - Date.now()) / HOUR_MS,
-    primaryPct: usage.primary?.usedPercent ?? null,
-  };
 }
 
 function fromScreen(raw) {
@@ -68,18 +56,13 @@ function fetchUsage() {
   }
 }
 
-let activeHours;
-try {
-  activeHours = activeHoursFrom(args);
-} catch (error) {
-  fail(error.message);
-}
+const activeHours = activeHoursOrFail(args);
 
 const input = (await readInput()).trim();
 const { pct, remainingHours, primaryPct } = !input
-  ? fromUsage(fetchUsage())
+  ? weeklyOf(fetchUsage())
   : input.startsWith('{')
-    ? fromUsage(JSON.parse(input))
+    ? weeklyOf(JSON.parse(input))
     : fromScreen(input);
 // 画面から読んだときは残りが分単位なので、リセットの時刻も分単位の誤差を持つ。目安には足りる。
 report({
