@@ -254,7 +254,8 @@ capture() {
 }
 # VM の中の screencapture -v で、画面か窓の範囲を録って持ち帰る
 record() {
-  local file=$1 seconds=$2 match=${3:-} win args=(-x -v -V "$seconds")
+  local file=$1 seconds=$2 match=${3:-} win args
+  args=(-x -v -V "$seconds")  # 同じ local の中では、seconds をまだ読めない
   if [[ -n "$match" ]]; then
     win=$(find_window "$match") || return
     read -r _ x y w h <<<"$win"
