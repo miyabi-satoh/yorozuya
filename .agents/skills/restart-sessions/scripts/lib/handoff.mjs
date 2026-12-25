@@ -1,7 +1,30 @@
-// 引き継ぎ資料のパスの検証。再起動と自己再起動のスクリプト（hc 版と Herdr 版）が同じことを確かめるので、ここ1つに置く。
+// 再起動と自己再起動のスクリプトの引数と、引き継ぎ資料のパスの検証。hc 版と Herdr 版が同じ形なので、ここ1つに置く。
 
 import { statSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
+
+import { reporter, takeOnlyFlag } from './cli.mjs';
+
+// restart.mjs の引数。形が違えば SKIP する。targetUsage・nameUsage は使い方に出す、対象と名前の書き方。
+export function restartArgs(argv, { targetUsage, nameUsage }) {
+  const { skip } = reporter('restart');
+  const usage = `usage: restart.mjs [--allow-background] ${targetUsage} ${nameUsage} <資料の絶対パス>`;
+  const { on: allowBackground, rest, unknown } = takeOnlyFlag(argv, '--allow-background');
+  if (unknown) skip(`知らない引数 ${unknown}。${usage}`);
+  const [target, name, handoff] = rest;
+  if (!target || !name || !handoff) skip(usage);
+  return { allowBackground, target, name, handoff };
+}
+
+// restart-self.mjs の引数。形が違えば skip で止まる。
+export function selfRestartArgs(argv, skip) {
+  const usage = 'usage: restart-self.mjs [--allow-background] <資料の絶対パス> [name]';
+  const { on: allowBackground, rest, unknown } = takeOnlyFlag(argv, '--allow-background');
+  if (unknown) skip(`知らない引数 ${unknown}。${usage}`);
+  const [handoff, nameArg] = rest;
+  if (!handoff) skip(usage);
+  return { allowBackground, handoff, nameArg };
+}
 
 // 問題があればその文を返す。無ければ空文字列。
 // whose は「対象のペイン」「新セッション」など、そのパスを解決する側の呼び名。

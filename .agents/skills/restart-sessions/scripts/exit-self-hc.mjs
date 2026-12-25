@@ -19,7 +19,7 @@ import { closeSelfDetached, isHubCwd, parseExitArgs, sendMessageProblem } from '
 import { liveClaudeTerminals, machineMap } from './lib/fleet.mjs';
 import { hasTerminal, judgeChildren, terminalKeys, withTitle } from './lib/reconcile.mjs';
 import { callRegistry, callRegistryLogged, localHost } from './lib/registry-client.mjs';
-import { backgroundWorkHint, cwdOf, hcError, isClaude, noSelfMessage, noSessionMessage, selfId, sessionOf, terminalInfo } from './lib/hc.mjs';
+import { backgroundWorkHint, cwdOf, hcError, isClaude, noSelfMessage, noSessionMessage, notClaudeMessage, selfId, sessionOf, terminalInfo } from './lib/hc.mjs';
 import { transcriptsOf } from './lib/transcript.mjs';
 
 const { log, skip } = reporter('exit-self');
@@ -36,7 +36,7 @@ if (args.misplaced) skip(`${args.misplaced} が要約の後ろにある。オプ
 const self = selfId();
 const info = self ? terminalInfo(self) : null;
 if (!info) skip(noSelfMessage(self));
-if (!isClaude(info)) skip(`この端末で動いているのは claude ではない: ${info.foreground?.name ?? '不明'}`);
+if (!isClaude(info)) skip(notClaudeMessage(info));
 const cwd = cwdOf(info);
 const { hubCwd, error: configError } = loadHubCwd();
 if (configError) skip(configError);

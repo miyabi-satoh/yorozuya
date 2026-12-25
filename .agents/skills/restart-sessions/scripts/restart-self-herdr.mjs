@@ -13,8 +13,8 @@
 import { basename, isAbsolute } from 'node:path';
 
 import { dialogOpen, selfBackgroundStopMessage } from './lib/screen.mjs';
-import { reporter, takeOnlyFlag } from './lib/cli.mjs';
-import { handoffProblem } from './lib/handoff.mjs';
+import { reporter } from './lib/cli.mjs';
+import { handoffProblem, selfRestartArgs } from './lib/handoff.mjs';
 import { paceNote } from './lib/pace.mjs';
 import { attachGuide, selfRestartRequest, selfRestartSteps } from './lib/prompts.mjs';
 import {
@@ -32,11 +32,7 @@ import {
 } from './lib/herdr.mjs';
 
 const { log, skip, fail } = reporter('restart-self');
-const USAGE = 'usage: restart-self.mjs [--allow-background] <資料の絶対パス> [name]';
-const { on: allowBackground, rest, unknown } = takeOnlyFlag(process.argv.slice(2), '--allow-background');
-if (unknown) skip(`知らない引数 ${unknown}。${USAGE}`);
-const [handoff, nameArg] = rest;
-if (!handoff) skip(USAGE);
+const { allowBackground, handoff, nameArg } = selfRestartArgs(process.argv.slice(2), skip);
 
 // --- 何かを変える前に、確かめられることは全部ここで確かめる ---
 

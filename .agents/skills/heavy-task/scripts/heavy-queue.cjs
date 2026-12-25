@@ -51,6 +51,8 @@ const STUCK_MS = 15 * MINUTE;
 const REAP_MS = MINUTE;
 // CPU の使い方を測る間隔で、その間の平均で見る。HEAVY_QUEUE_IDLE_MS はテスト専用。
 const IDLE_MS = Number(process.env.HEAVY_QUEUE_IDLE_MS) || MINUTE;
+// 測った結果と、次に比べる前の値は、これより古ければ使わない。
+const IDLE_FRESH_MS = 1.5 * IDLE_MS;
 // 使う CPU がコア半分より少なければ、ほとんど使っていないとみなす。リンクのように1コアだけ使う段は、使っているものに数える。
 const IDLE_CORES = 0.5;
 // マシン全体の CPU の空きがこれより少なければ、枠を空けない。シミュレーターやビルドのデーモンのように、前からある別のプロセスに仕事をさせる
@@ -125,6 +127,8 @@ function read(options = {}) {
 }
 
 const isRunning = (job) => job.state === 'running';
+const isWaiting = (job) => !isRunning(job);
+const byId = (jobs, id) => jobs.find((job) => job.id === id);
 
 // 先頭へ移したもの（rank が大きいほど先）、並んだ順。
 const byOrder = (a, b) => (b.rank ?? 0) - (a.rank ?? 0) || a.seq - b.seq;
@@ -153,13 +157,13 @@ const isSmall = (job, now) => job.size === 'small' && !job.vm && !(isRunning(job
 const holdsTurn = (job) => Boolean(job.outside || (job.vm && !job.vmStopped));
 
 // 動いていても、CPU をほとんど使っていないので枠を空けたものか。測るのは待っている処理なので、古い結果は使わない（また動き出しているかもしれない）。
-const isIdle = (job, now) => job.idleAt !== undefined && !holdsTurn(job) && now - job.idleAt < 1.5 * IDLE_MS;
+const isIdle = (job, now) => job.idleAt !== undefined && !holdsTurn(job) && now - job.idleAt < IDLE_FRESH_MS;
 
 // 待っている処理のうち、枠が空いていて始めてよいものを決める。返すのは id から { ok, why } への Map。
 // 前の処理が、枠はあるのにディスクの空きで待っていても、その枠は後ろの処理に渡さない（追い越され続けて始まらなくなるため）。
 function turns(jobs, config, now) {
   const running = jobs.filter((job) => isRunning(job) && !isIdle(job, now));
-  const waiting = jobs.filter((job) => !isRunning(job));
+  const waiting = jobs.filter(isWaiting);
   let small = running.filter((job) => isSmall(job, now)).length;
   let big = running.length - small;
   const bigWaits = waiting.some((job) => !isSmall(job, now));
@@ -184,7 +188,7 @@ function join(fields, options = {}) {
   return change(options, (jobs) => {
     let id;
     do id = crypto.randomBytes(3).toString('hex').slice(0, 4);
-    while (jobs.some((job) => job.id === id));
+    while (byId(jobs, id));
     const job = { ...fields, id, seq: Math.max(now, ...jobs.map((other) => other.seq + 1)), state: 'waiting', since: now };
     jobs.push(job);
     return job;
@@ -194,7 +198,7 @@ function join(fields, options = {}) {
 // 列のファイルが消されたときに、同じ番号と順番で並び直す。
 function rejoin(job, options = {}) {
   change(options, (jobs) => {
-    if (!jobs.some((other) => other.id === job.id)) jobs.push(job);
+    if (!byId(jobs, job.id)) jobs.push(job);
   });
 }
 
@@ -202,7 +206,7 @@ function rejoin(job, options = {}) {
 function start(id, options = {}) {
   const now = nowOf(options);
   return change(options, (jobs) => {
-    const job = jobs.find((other) => other.id === id);
+    const job = byId(jobs, id);
     if (!job || isRunning(job)) return job ?? null;
     if (!turns(jobs, configOf(options), now).get(id).ok) return null;
     job.state = 'running';
@@ -214,7 +218,7 @@ function start(id, options = {}) {
   });
 }
 
-// 列から外す。started と code を渡すと（終わった処理）、うまく終わったときの長さを覚える。
+// 列から外す。始まっていた処理なら、code が 0（うまく終わった）のときに長さを覚える。
 function leave(id, { code, options = {} } = {}) {
   const now = nowOf(options);
   const job = change(options, (jobs) => take(jobs, (other) => other.id === id));
@@ -232,7 +236,7 @@ function leaveOf(pid, options = {}) {
 // 動いてからの秒数。読めなければ null。
 function processAgeSeconds(pid) {
   if (process.platform === 'win32') {
-    const text = run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `[int]((Get-Date) - (Get-Process -Id ${pid} -ErrorAction Stop).StartTime).TotalSeconds`]);
+    const text = powershell(`[int]((Get-Date) - (Get-Process -Id ${pid} -ErrorAction Stop).StartTime).TotalSeconds`);
     return text === null || !/^\d+$/.test(text.trim()) ? null : Number(text.trim());
   }
   // [[日-]時:]分:秒
@@ -255,7 +259,7 @@ function prune(jobs, options = {}) {
 
 function update(id, fields, options = {}) {
   return change(options, (jobs) => {
-    const job = jobs.find((other) => other.id === id);
+    const job = byId(jobs, id);
     if (job) Object.assign(job, fields);
     return job ?? null;
   });
@@ -264,15 +268,15 @@ function update(id, fields, options = {}) {
 // 同じ枠で流す、ほかの受け持ちのプロセスを足す。
 function share(id, pid, options = {}) {
   return change(options, (jobs) => {
-    const job = jobs.find((other) => other.id === id);
+    const job = byId(jobs, id);
     if (job) job.also = [...new Set([...(job.also ?? []), pid])];
   });
 }
 
 function top(id, options = {}) {
   return change(options, (jobs) => {
-    const job = jobs.find((other) => other.id === id && !isRunning(other));
-    if (!job) return null;
+    const job = byId(jobs, id);
+    if (!job || isRunning(job)) return null;
     job.rank = Math.max(0, ...jobs.map((other) => other.rank ?? 0)) + 1;
     return job;
   });
@@ -281,7 +285,8 @@ function top(id, options = {}) {
 // この環境が、列に並んで始まった処理の中なら、その処理。
 function currentTicket(options = {}) {
   const id = process.env[TICKET];
-  return id ? (read(options).find((job) => job.id === id && isRunning(job)) ?? null) : null;
+  const job = id ? byId(read(options), id) : undefined;
+  return job && isRunning(job) ? job : null;
 }
 
 // --- ふだんの長さ ---
@@ -325,10 +330,12 @@ function run(file, args, timeout = 3000) {
   return result.status === 0 ? result.stdout : null;
 }
 
+const powershell = (script, timeout) => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], timeout);
+
 // 全プロセスの、pid から { parent, group（Windows には無い）, seconds（使った CPU の秒） } への Map。読めなければ null。
 function processTable() {
   const windows = 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $([int64](($_.KernelModeTime + $_.UserModeTime) / 10000000))" }';
-  const text = process.platform === 'win32' ? run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', windows], 15000) : run('ps', ['-Ao', 'pid=,ppid=,pgid=,time=']);
+  const text = process.platform === 'win32' ? powershell(windows, 15000) : run('ps', ['-Ao', 'pid=,ppid=,pgid=,time=']);
   if (text === null) return null;
   const table = new Map();
   for (const line of text.split('\n')) {
@@ -351,6 +358,9 @@ const sampleCpu = () => ({ at: Date.now(), table: processTable(), machine: machi
 // before から after までに、プロセスが使った CPU の秒。間に始まったものは、使った分の全部。
 const usedSeconds = (pid, before, after) => Math.max(0, after.table.get(pid).seconds - (before.table.get(pid)?.seconds ?? 0));
 
+// before から after までに使った CPU の秒を、コアの数にする。
+const toCores = (seconds, before, after) => seconds / ((after.at - before.at) / 1000);
+
 // before から after までに、job の受け持ちのプロセスとその子孫が使った CPU（コアの数）。測れなければ null。
 function coresOf(job, before, after) {
   if (!before.table?.has(job.process) || !after.table?.has(job.process)) return null;
@@ -368,14 +378,14 @@ function coresOf(job, before, after) {
     seconds += usedSeconds(pid, before, after);
     left.push(...(children.get(pid) ?? []));
   }
-  return seconds / ((after.at - before.at) / 1000);
+  return toCores(seconds, before, after);
 }
 
 // マシン全体で使った CPU のうち、生きているプロセスの分で説明の付かない分（コアの数）。
 function unseenCores(before, after, usedShare) {
   let seconds = 0;
   for (const pid of after.table.keys()) seconds += usedSeconds(pid, before, after);
-  return usedShare * after.machine.cores - seconds / ((after.at - before.at) / 1000);
+  return usedShare * after.machine.cores - toCores(seconds, before, after);
 }
 
 // 動いている処理のうち、before から after までの間、CPU をほとんど使っていなかったものの id。
@@ -508,11 +518,11 @@ async function takeTurn(input, { say = () => {}, signal, deadline = Infinity, op
   let sample = null;
   // 動いている処理の CPU の使い方を測る。大きい処理・短い処理それぞれの、先頭で待つものだけが測る。
   const measure = (jobs, mine, now) => {
-    const front = jobs.find((other) => !isRunning(other) && isSmall(other, now) === isSmall(mine, now));
+    const front = jobs.find((other) => isWaiting(other) && isSmall(other, now) === isSmall(mine, now));
     if (front.id !== mine.id || !jobs.some(isRunning) || (sample !== null && now - sample.at < IDLE_MS)) return;
     const next = (options.sampleCpu ?? sampleCpu)();
     // しばらく測っていなかったときの前の値は使わない。長い間の平均では、最後に動き出したことが見えない。
-    if (sample && next.at - sample.at < 1.5 * IDLE_MS) markIdle(jobs, sample, next, options);
+    if (sample && next.at - sample.at < IDLE_FRESH_MS) markIdle(jobs, sample, next, options);
     sample = next;
   };
   const show = (text) => {
@@ -532,7 +542,7 @@ async function takeTurn(input, { say = () => {}, signal, deadline = Infinity, op
         prunedAt = now;
         if (prune(jobs, options) > 0) jobs = read(options);
       }
-      const mine = jobs.find((other) => other.id === job.id);
+      const mine = byId(jobs, job.id);
       if (!mine) {
         // 列のファイルが消された・壊れたときは、並び直す。
         rejoin(job, options);
@@ -547,7 +557,7 @@ async function takeTurn(input, { say = () => {}, signal, deadline = Infinity, op
           reapVms(options);
         }
         measure(jobs, mine, now);
-        const ahead = jobs.filter((other) => !isRunning(other) && byOrder(other, mine) < 0).length;
+        const ahead = jobs.filter((other) => isWaiting(other) && byOrder(other, mine) < 0).length;
         show(`${turn.why}（実行中 ${jobs.filter(isRunning).length}・自分の前に ${ahead}。列の id: ${job.id}）`);
       } else {
         openSince ??= now;
@@ -648,7 +658,7 @@ function jobText(job) {
 
 function statusText(jobs, config, diskGB, now) {
   const running = jobs.filter(isRunning);
-  const waiting = jobs.filter((job) => !isRunning(job));
+  const waiting = jobs.filter(isWaiting);
   const order = turns(jobs, config, now);
   const lines = [
     `${os.hostname()}: 実行中 ${running.length}・順番待ち ${waiting.length}（枠: 大きい処理 1・短い処理 ${config.small}）・ディスクの空き ${diskGB === null ? '測れない' : `${diskGB.toFixed(0)}GB`}`,
@@ -692,29 +702,27 @@ function startsDirectly(name) {
 // 止めるときにシェルの子孫まで届くよう、流す処理のプロセスグループを分ける（Windows には無い）。残った子孫が、空いた枠の外で動き続けないように。
 const OWN_GROUP = process.platform !== 'win32';
 
+// プロセスグループに知らせを送る（0 なら、いるかを見るだけ）。もう誰もいなければ false。
+function signalGroup(pid, name) {
+  try {
+    return process.kill(-pid, name);
+  } catch {
+    return false;
+  }
+}
+
 // 流している処理の子孫まで知らせを送る。Windows では、Ctrl+C とコンソールを閉じた知らせは同じコンソールの子孫にも直に届くので、
 // 強制終了だけを受け持つ。シェルだけを先に終わらせると、子孫をたどれなくなる。Ctrl+C を無視する子孫は、シェルが先に終わると残りうる。
 function signalTree(pid, name) {
-  try {
-    if (OWN_GROUP) process.kill(-pid, name);
-    else if (name === 'SIGKILL') spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 5000 });
-  } catch {
-    // 既に終わっていてもよい。
-  }
+  if (OWN_GROUP) signalGroup(pid, name);
+  else if (name === 'SIGKILL') spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 5000 });
 }
 
 // 止めた処理の子孫が片付くのを待つ。期限を過ぎたら強制終了する。残したまま枠を空けると、枠の外で動き続けるため。
 async function drainGroup(pid, killAt) {
   if (!OWN_GROUP) return;
-  const send = (name) => {
-    try {
-      return process.kill(-pid, name);
-    } catch {
-      return false; // もう誰もいない。
-    }
-  };
-  while (send(0) && Date.now() < killAt) await sleep(100);
-  send('SIGKILL');
+  while (signalGroup(pid, 0) && Date.now() < killAt) await sleep(100);
+  signalGroup(pid, 'SIGKILL');
 }
 
 async function runCommand(argv) {
@@ -803,4 +811,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { INTERRUPT_GRACE_MS, MINUTE, OWN_GROUP, SMALL_MS, STATUS_CONTROL_C_EXIT, TICKET, configOf, currentTicket, describe, drainGroup, holdReason, idleJobs, isResident, join, leave, leaveOf, markIdle, prune, read, readJson, remember, sampleCpu, signalTree, start, statusText, takeTurn, top, turns, update, usual, watchOverrun, wouldWait, yieldToUser };
+module.exports = { INTERRUPT_GRACE_MS, MINUTE, OWN_GROUP, STATUS_CONTROL_C_EXIT, TICKET, configOf, currentTicket, describe, drainGroup, holdReason, idleJobs, isResident, join, leave, leaveOf, markIdle, prune, read, readJson, sampleCpu, signalTree, start, takeTurn, top, turns, update, watchOverrun, wouldWait, yieldToUser };

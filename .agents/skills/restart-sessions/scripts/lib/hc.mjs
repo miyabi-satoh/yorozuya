@@ -242,6 +242,12 @@ export function sessionOf(info) {
 export const noSelfMessage = (self) => `自分の端末（HC_TERMINAL_ID=${self || '空'}）を hc から引けない（${hcError()}）`;
 export const noSessionMessage = (where) => `${where} のセッションIDを claude agents から引けない（${hcError() || '前景の pid に当たる項目が無い'}）`;
 
+// 端末で claude が動いていないときの文。
+export const notClaudeMessage = (info) => `この端末で動いているのは claude ではない: ${info.foreground?.name ?? '不明'}`;
+// つながるマシンと端末の一覧を引けないときの文。
+export const noMachinesMessage = () => `hc machine ls を読めない（${hcError()}）`;
+export const noTerminalsMessage = () => `hc の端末の一覧を読めない（${hcError()}）`;
+
 // 端末のマシンの claude agents の一覧（claudeAgents）。Windows のマシンかは、作業フォルダーにドライブ文字があるかで見る。
 export function agentsFor(info) {
   const machine = machineOf(info?.address);

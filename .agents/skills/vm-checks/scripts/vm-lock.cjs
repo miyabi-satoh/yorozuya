@@ -25,13 +25,17 @@ const { spawnSync } = require('node:child_process');
 const locks = require(path.join(__dirname, '..', '..', 'machine-locks', 'scripts', 'locks.cjs'));
 
 const VM_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const KINDS = new Set(['qemu', 'hyperv', 'tart']);
+// 流し手の pidfile のプロセスが VM を持つもの。
+const PIDFILE_KINDS = new Set(['qemu', 'tart']);
+const KINDS = new Set([...PIDFILE_KINDS, 'hyperv']);
 const POLL_MS = 15 * 1000;
 const NOTICE_MS = 60 * 1000;
 const PID_STOP_MS = 10 * 1000;
 
 const homeOf = (options) => options.home ?? os.homedir();
 const sessionOf = (pid) => `vm-run-${pid}`;
+// 番を待つ期限（Unix ミリ秒）。
+const deadlineOf = (now, options) => now + (options.wait ?? 60) * 60 * 1000;
 
 // 一度に動かせる VM の数。--max、~/.claude/vm-checks.json の max、1 の順に決める。
 function maxSlots(options = {}) {
@@ -106,7 +110,7 @@ function waitGone(pid, kind, ms) {
 // 鍵に書いた VM を止める。止まった（もともと止まっていた）ら true、止められなかったら false。
 function stopVm(meta) {
   // tart run は、そのプロセスが VM を持ち、終わると VM も止まる。
-  if (meta.kind === 'qemu' || meta.kind === 'tart') {
+  if (PIDFILE_KINDS.has(meta.kind)) {
     const pid = meta.pidfile ? readPid(meta.pidfile) : undefined;
     if (pid === undefined || !vmRunning(pid, meta.kind)) return true;
     if (!signal(pid, 'SIGTERM', meta.kind)) return false;
@@ -150,7 +154,7 @@ function reap(options = {}) {
   const reaped = [];
   for (const slot of slotsOf(options)) {
     const { state, last } = locks.status(slot, { ...options, now });
-    if ((state !== 'expired' && state !== 'dead') || last === null) continue;
+    if (!locks.isLapsed(state) || last === null) continue;
     const meta = last.meta?.vm !== undefined ? last.meta : undefined;
     // 見た鍵のままのときだけ、止める VM を書いた片付け役の鍵に置き換える（見てから置くまでに入れ替わっていたら、次の回に回す）。
     // 片付け役が止める途中で落ちても、鍵に VM が残るので、次の流し手が止め直す。
@@ -191,7 +195,7 @@ function acquire(options) {
   const sleep = options.sleep ?? locks.sleepSync;
   const pollMs = options.pollMs ?? POLL_MS;
   const ms = (options.minutes ?? 120) * 60 * 1000;
-  const deadline = clock() + (options.wait ?? 60) * 60 * 1000;
+  const deadline = deadlineOf(clock(), options);
   // runner は、片付け役が鍵を引き継いだ後も、列の枠を空ける相手が分かるように残す。
   const meta = { vm, kind, runner: pid };
   if (options.pidfile !== undefined) meta.pidfile = path.resolve(options.pidfile);
@@ -273,7 +277,7 @@ async function acquireInTurn(options) {
   const queue = loadQueue();
   if (!queue) return acquire(options);
   const at = { home: options.home };
-  const deadline = Date.now() + (options.wait ?? 60) * 60 * 1000;
+  const deadline = deadlineOf(Date.now(), options);
   let outer = null;
   try {
     outer = queue.currentTicket(at);
@@ -355,11 +359,11 @@ function parseArgs(argv) {
     if (!VM_NAME.test(options.vm ?? '')) throw new Error('--vm に VM の名前（英数字と . _ -）を書く');
     if (options.pid === undefined) throw new Error('--pid に流し手の pid を書く');
     if (!KINDS.has(options.kind)) throw new Error('--kind は qemu・hyperv・tart のどれか');
-    if ((options.kind === 'qemu' || options.kind === 'tart') && !options.pidfile) throw new Error(`--kind ${options.kind} には --pidfile が要る`);
+    if (PIDFILE_KINDS.has(options.kind) && !options.pidfile) throw new Error(`--kind ${options.kind} には --pidfile が要る`);
+    // 流し手の pid は、Node から見えるその OS の pid（pwsh の $PID・bash の $$）。Git Bash の $$ は Windows の pid と違い、
+    // 渡すとすぐに落ちたものとみなされて、動いている VM を止められるので、生きていない pid は断る。
+    if (!locks.pidAlive(options.pid)) throw new Error(`--pid ${options.pid} のプロセスが無い（Windows では pwsh の $PID を渡す）`);
   }
-  // 流し手の pid は、Node から見えるその OS の pid（pwsh の $PID・bash の $$）。Git Bash の $$ は Windows の pid と違い、
-  // 渡すとすぐに落ちたものとみなされて、動いている VM を止められるので、生きていない pid は断る。
-  if (command === 'acquire' && !locks.pidAlive(options.pid)) throw new Error(`--pid ${options.pid} のプロセスが無い（Windows では pwsh の $PID を渡す）`);
   if ((command === 'release' || command === 'holds') && options.pid === undefined) throw new Error('--pid に流し手の pid を書く');
   if (options.slot !== undefined && !/^vm-\d+$/.test(options.slot)) throw new Error('--slot は vm-<番号>');
   return { command, options };

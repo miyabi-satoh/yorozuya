@@ -17,8 +17,8 @@
 
 import { reporter, unknownFlag } from './lib/cli.mjs';
 import { addressOf, machineMap, peerName, refOf, selfWho } from './lib/fleet.mjs';
-import { hcError, isClaude, selfId, terminalInfo } from './lib/hc.mjs';
-import { callRegistryLogged, localHost, REFUSED, registryConfig } from './lib/registry-client.mjs';
+import { isClaude, noMachinesMessage, selfId, terminalInfo } from './lib/hc.mjs';
+import { callRegistryLogged, localHost, REFUSED, registryConfig, stopUnlessUsable } from './lib/registry-client.mjs';
 import { applyOp, canonicalHost, isOpenRow, openRegistry, RefusedError } from './lib/registry.mjs';
 
 const { log, skip } = reporter('sessions');
@@ -105,7 +105,7 @@ if (op === 'claim' || op === 'release') {
   let args;
   if (json === undefined || !json.startsWith('{')) {
     if (!/^\d{12}$/.test(json ?? '')) skip(`usage: sessions.mjs ${op} <todo の12桁の番号> | '<引数の JSON>'。${unchanged}`);
-    if (!map) skip(`hc machine ls を読めない（${hcError()}）。${unchanged}`);
+    if (!map) skip(`${noMachinesMessage()}。${unchanged}`);
     const me = selfWho(map);
     if (!me) skip(`呼び出し元が hc の claude の端末でない（HC_TERMINAL_ID の端末を引けない）。${unchanged}`);
     args = { todo: json, ...refOf(me), name: me.name, cwd: me.cwd };
@@ -118,14 +118,13 @@ if (op === 'claim' || op === 'release') {
       if (typeof args.machine !== 'string') skip(`machine はマシンの名前の文字列にすること（${JSON.stringify(args.machine)}）。${unchanged}`);
       const machine = map?.byName.get(args.machine) ?? canonicalHost(args.machine);
       const local = map?.local ?? localHost();
-      if (machine !== local && !map) skip(`hc machine ls を読めない（${hcError()}）ので、ほかのマシン（${args.machine}）を確かめられない。${unchanged}`);
+      if (machine !== local && !map) skip(`${noMachinesMessage()}ので、ほかのマシン（${args.machine}）を確かめられない。${unchanged}`);
       if (machine !== local && !map.byHost.has(machine)) skip(`知らないマシン（${args.machine}）。machine はこのマシンなら ${local}、ほかのマシンなら hc machine ls の name か host。${unchanged}`);
       args.machine = machine;
     }
   }
   const outcome = callRegistryLogged(log, op, args);
-  if (outcome.disabled) skip(`config.local.json に registry が無いので、${unchanged}`);
-  if (outcome.error) skip(`${outcome.error}。${unchanged}`);
+  stopUnlessUsable(skip, outcome, { disabled: unchanged, failed: (reason) => `${reason}。${unchanged}` });
   if (outcome.queued) skip(`一覧のマシンに届かない。${unchanged}`);
   const result = outcome.result;
   if (result.holder && map) {
@@ -140,18 +139,19 @@ if (op === 'claims') {
   // hc で端末とセッションIDを調べると、その分だけ呼ぶ側の待ち時間（lib/registry-client.mjs の QUICK）を超えうるため。
   const terminal = selfId();
   const outcome = callRegistryLogged(log, 'claims', terminal ? { machine: localHost(), terminal } : {});
-  if (outcome.disabled) skip('config.local.json に registry が無いので、着手の印を読めない');
-  if (outcome.error) skip(outcome.error);
+  stopUnlessUsable(skip, outcome, { disabled: '着手の印を読めない' });
   await finish(`${JSON.stringify(outcome.result)}\n`);
 }
 if (op === 'parent') {
   const map = machineMap();
-  if (!map) skip(`hc machine ls を読めない（${hcError()}）`);
+  if (!map) skip(noMachinesMessage());
   const me = selfWho(map);
   if (!me) skip('自分の端末で claude が動いていない（HC_TERMINAL_ID の端末を引けない）');
   const outcome = callRegistryLogged(log, 'whoami', refOf(me));
-  if (outcome.disabled) skip('config.local.json に registry が無いので、一覧から親を引けない。依頼文に書かれた宛名に返す');
-  if (outcome.error) skip(`一覧から親を引けない（${outcome.error}）。依頼文に書かれた宛名に返すか、無ければ要約の 残り: に「返信は未達」と書く`);
+  stopUnlessUsable(skip, outcome, {
+    disabled: '一覧から親を引けない。依頼文に書かれた宛名に返す',
+    failed: (reason) => `一覧から親を引けない（${reason}）。依頼文に書かれた宛名に返すか、無ければ要約の 残り: に「返信は未達」と書く`,
+  });
   // 自分の行が無い、または launch.mjs で起動した（task のラベルがある）のに題が無い: 起動の記録がまだ届いておらず（溜めたまま）、
   // 突き合わせが親をユーザーとして足しただけかもしれない。親がユーザーとは限らない。
   const self = outcome.result?.self;
@@ -174,8 +174,7 @@ if (op === 'parent') {
 }
 if (!op) skip("usage: sessions.mjs <操作> ['<引数の JSON>']");
 const outcome = callRegistryLogged(log, op, json ? readArgs(json) : {});
-if (outcome.disabled) skip('config.local.json に registry が無いので、一覧を使わない');
-if (outcome.error) skip(outcome.error);
+stopUnlessUsable(skip, outcome);
 if (outcome.queued) {
   log(`一覧のマシンに届かないので手元に溜めた（${outcome.reason}）。次にこのマシンで呼んだときに送る`);
   await finish('{"queued":true}\n');

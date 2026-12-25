@@ -15,8 +15,8 @@
 
 import { backgroundStopMessage, dialogOpen, draftPresentMessage, draftUnreadableMessage } from './lib/screen.mjs';
 import { existsSync } from 'node:fs';
-import { reporter, takeOnlyFlag } from './lib/cli.mjs';
-import { handoffProblem } from './lib/handoff.mjs';
+import { reporter } from './lib/cli.mjs';
+import { handoffProblem, restartArgs } from './lib/handoff.mjs';
 import { paceNote } from './lib/pace.mjs';
 import { attachGuide, restartRequest } from './lib/prompts.mjs';
 import {
@@ -39,13 +39,7 @@ import {
   waitForNameRelease,
 } from './lib/herdr.mjs';
 
-const USAGE = 'usage: restart.mjs [--allow-background] <pane_id> <name> <資料の絶対パス>';
-const { on: allowBackground, rest, unknown } = takeOnlyFlag(process.argv.slice(2), '--allow-background');
-if (unknown) reporter('restart').skip(`知らない引数 ${unknown}。${USAGE}`);
-const [pane, name, handoff] = rest;
-if (!pane || !name || !handoff) {
-  reporter('restart').skip(USAGE);
-}
+const { allowBackground, target: pane, name, handoff } = restartArgs(process.argv.slice(2), { targetUsage: '<pane_id>', nameUsage: '<name>' });
 
 const { log, skip, fail } = reporter(name);
 

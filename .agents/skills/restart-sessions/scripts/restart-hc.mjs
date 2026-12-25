@@ -13,8 +13,8 @@
 
 import { backgroundStopMessage, dialogOpen, draftPresentMessage, draftUnreadableMessage } from './lib/screen.mjs';
 import { existsSync } from 'node:fs';
-import { reporter, takeOnlyFlag } from './lib/cli.mjs';
-import { handoffProblem } from './lib/handoff.mjs';
+import { reporter } from './lib/cli.mjs';
+import { handoffProblem, restartArgs } from './lib/handoff.mjs';
 import {
   backgroundWorkHint,
   claudeFlagsOf,
@@ -45,13 +45,7 @@ import { paceNote } from './lib/pace.mjs';
 import { moveRow } from './lib/fleet.mjs';
 import { attachGuide, restartRequest } from './lib/prompts.mjs';
 
-const USAGE = 'usage: restart.mjs [--allow-background] <端末の address> <名前> <資料の絶対パス>';
-const { on: allowBackground, rest, unknown } = takeOnlyFlag(process.argv.slice(2), '--allow-background');
-if (unknown) reporter('restart').skip(`知らない引数 ${unknown}。${USAGE}`);
-const [target, name, handoff] = rest;
-if (!target || !name || !handoff) {
-  reporter('restart').skip(USAGE);
-}
+const { allowBackground, target, name, handoff } = restartArgs(process.argv.slice(2), { targetUsage: '<端末の address>', nameUsage: '<名前>' });
 
 // 止まるときは、先にタイルの保持を戻す（clearRestarting）。
 const { log, skip, fail } = reporter(name, clearRestarting);

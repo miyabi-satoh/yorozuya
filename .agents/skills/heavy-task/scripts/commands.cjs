@@ -202,9 +202,12 @@ function restore(text, quotes) {
   return text.replace(PLACEHOLDER, () => `"${(quotes[next++] ?? '').replace(/(["\\$`])/g, '\\$1')}"`);
 }
 
+// 区切りの中の語。matchAll の形で返す（語の位置も使うため）。
+const tokensOf = (segment) => [...segment.matchAll(/\S+/g)];
+
 // 区切りの中の、n 番目の語より後ろ（値を取るオプションを飛ばした後）を中身に戻して返す。options は飛ばしたオプション。
 function tail(segment, quotes, from, valueOptions) {
-  const tokens = [...segment.matchAll(/\S+/g)];
+  const tokens = tokensOf(segment);
   const options = {};
   let i = from;
   while (tokens[i]?.[0].startsWith('-')) {
@@ -237,14 +240,16 @@ const SCRIPT_MAX_BYTES = 256 * 1024;
 //   via: tab（run-in-tab.mjs。列に並ぶ）・queue（heavy-queue.cjs run。列に並ぶ）・pane（別の端末へ直に送る）・remote（ほかのマシンへ直に送る）
 //   via が無ければ、その場で流れる（bash -c など）。
 function innerOf(words, segment, quotes, cwd) {
-  const offset = [...segment.matchAll(/\S+/g)].findIndex((m) => m[0] === words[0]);
+  const offset = tokensOf(segment).findIndex((m) => m[0] === words[0]);
   const tool = baseName(words[0]);
+  // --cwd を渡していれば、そのフォルダー。
+  const cwdFrom = (options) => (options['--cwd'] ? resolveDir(cwd ?? '/', options['--cwd']) : cwd);
   if (tool === 'node') {
     const script = isPlaceholder(words[1]) ? quotes[0] : words[1];
     if (/(^|[\\/])run-in-tab\.mjs$/.test(script ?? '')) {
       const { options, text } = tail(segment, quotes, offset + 2, /^--(?:label|cwd|dir|tail|attach|expect)$/);
-      const dash = [...segment.matchAll(/\S+/g)].findIndex(([word]) => word === '--');
-      return options['--attach'] ? null : { text: dash < 0 ? text : tail(segment, quotes, dash, /^$/).text, via: 'tab', cwd: options['--cwd'] ? resolveDir(cwd ?? '/', options['--cwd']) : cwd };
+      const dash = tokensOf(segment).findIndex(([word]) => word === '--');
+      return options['--attach'] ? null : { text: dash < 0 ? text : tail(segment, quotes, dash, /^$/).text, via: 'tab', cwd: cwdFrom(options) };
     }
     if (/(^|[\\/])heavy-queue\.cjs$/.test(script ?? '') && words[2] === 'run') {
       return { text: tail(segment, quotes, offset + 3, /^--(?:label|expect)$/).text, via: 'queue', cwd };
@@ -256,8 +261,7 @@ function innerOf(words, segment, quotes, cwd) {
     const { options, text, after } = tail(segment, quotes, offset + 2, HC_VALUES);
     if (words[1] === 'send') return { text: after(1), via: 'pane', cwd: null };
     if (options['--on']) return { text, via: 'remote', cwd: null };
-    const at = options['--cwd'] ? resolveDir(cwd ?? '/', options['--cwd']) : cwd;
-    return { text, via: words[1] === 'run' ? 'pane' : undefined, cwd: at };
+    return { text, via: words[1] === 'run' ? 'pane' : undefined, cwd: cwdFrom(options) };
   }
   if (tool === 'ssh') {
     const { first, after } = tail(segment, quotes, offset + 1, SSH_VALUES);
@@ -382,6 +386,9 @@ function toMatcher(spec) {
   throw new Error(`読めない指定: ${JSON.stringify(spec)}`);
 }
 
+// toMatcher の関数のどれかに当てはまるか。
+const matchesAny = (matchers, words) => matchers.some((match) => match(words) !== null);
+
 // 終わらずに動き続けるもの（開発サーバー）。別のタブで流すが、列には並ばない。
 // ADR: 始めのビルドの間も並ばせない。人が見るために開くもので、大きい処理が終わるのを待つと、その間ずっと見られないため。
 // dev:build のように続く名前は、終わるものも多いので入れない。
@@ -464,7 +471,7 @@ function isListed(kind, segment, context, config) {
   for (let at = segment; at; at = at.outer) {
     const git = gitCommand(at.words, at.cwd);
     const matchers = (context ? context.configAt(git.cwd) : config)[kind];
-    if (matchers.some((match) => match(git.words) !== null)) return true;
+    if (matchesAny(matchers, git.words)) return true;
   }
   return false;
 }
@@ -501,7 +508,7 @@ function pushIsHeavy(segment, cwd, pushDir, prePush, context) {
 }
 
 function heavyInRecipe(recipe, config) {
-  return commandSegments(recipe).some(({ words }) => !config.light.some((match) => match(words) !== null) && [...config.resident, ...config.heavy].some((match) => match(words) !== null));
+  return commandSegments(recipe).some(({ words }) => !matchesAny(config.light, words) && matchesAny([...config.resident, ...config.heavy], words));
 }
 
 // CPU もメモリもほとんど使わない道具。run-in-tab.mjs で流しても、これだけなら列に並ばない。
@@ -533,18 +540,25 @@ function classify(command, cwd, extraLight = []) {
     }
   });
   const context = segmentContext(cwd, config);
-  const lightHere = (segment) => light.some((match) => match(segment.words) !== null) || isListed('light', segment, context, config);
+  const lightHere = (segment) => matchesAny(light, segment.words) || isListed('light', segment, context, config);
   const heavy = heavySegments(command, config, undefined, context).filter((segment) => !lightHere(segment));
   const known = new Set(heavy.map(({ words }) => words.join(' ')));
   const working = commandSegments(command, { cwd }).filter(
     (segment) => !segment.wrapper && !lightHere(segment) && (known.has(segment.words.join(' ')) || !LIGHT_TOOLS.has(baseName(segment.words[0]))),
   );
   const unknown = working.filter(({ words }) => !known.has(words.join(' ')));
+  const queued = [...heavy, ...unknown];
   const last = working.at(-1) ?? heavy.at(-1);
   const residentHere = (segment) => isListed('resident', segment, context, config);
   const named = heavy.length > 0 ? heavy.map(({ key }) => key) : unknown.map(({ words }) => words.filter((word) => !word.startsWith('-')).slice(0, 2).map(baseName).join(' '));
   const short = (key) => key.split(' ').map((word) => (/[\\/]/.test(word) ? baseName(word) : word)).join(' ');
-  return { queue: [...heavy, ...unknown].some((segment) => !residentHere(segment)), resident: Boolean(last && residentHere(last)), vm: [...heavy, ...unknown].some(({ words, vm }) => vm || isVm(words)), outside: [...heavy, ...unknown].some(({ words }) => isOutside(words)), keys: [...new Set(named.map(short))] };
+  return {
+    queue: queued.some((segment) => !residentHere(segment)),
+    resident: Boolean(last && residentHere(last)),
+    vm: queued.some(({ words, vm }) => vm || isVm(words)),
+    outside: queued.some(({ words }) => isOutside(words)),
+    keys: [...new Set(named.map(short))],
+  };
 }
 
-module.exports = { CONFIG_PATH, baseName, classify, commandSegments, exitTells, fromGitBashPath, hasPrePushHookAt, heavySegments, isPlaceholder, loadConfig, repoRoot, segmentContext, toMatcher };
+module.exports = { CONFIG_PATH, classify, commandSegments, exitTells, fromGitBashPath, hasPrePushHookAt, heavySegments, isPlaceholder, loadConfig, repoRoot, segmentContext };

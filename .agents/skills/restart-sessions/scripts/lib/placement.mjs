@@ -8,6 +8,8 @@ import os from 'node:os';
 
 import { canonicalHost } from './registry.mjs';
 
+const GIB = 1024 ** 3;
+
 // ADR: 新しいセッションのビルドやテストの分として、3割の余裕を残す。
 // 5分の平均を見るのは、1分は一つのビルドで跳ね、15分は今の混み具合に遅れるため。
 export const CPU_BUSY = 0.7;
@@ -16,7 +18,7 @@ export const CPU_BUSY = 0.7;
 // 重い処理は heavy-task の列でマシンに1つずつ動くので、セッションの数だけは見込まない。
 // マシンの表の「空きメモリの下限」の列に値があれば、そのマシンではこの既定の代わりに使う。
 // 総メモリが 20 GiB を超える Linux では、この既定は Claude Code がバックグラウンドの処理を打ち切りうる空き（heavy-task の SKILL.md「Claude Code では」）を下回るので、打ち切りを止めていなければ、列に高い値を書く。
-export const MEMORY_MIN = 2 * 1024 ** 3;
+export const MEMORY_MIN = 2 * GIB;
 // ADR: セッションごとに、ビルドやテストで2コアほどを使う見込み。
 const CORES_PER_SESSION = 2;
 
@@ -29,6 +31,9 @@ const cellsOf = (line) =>
 const isTableLine = (line) => /^\s*\|.*\|\s*$/.test(line);
 const isRule = (cells) => cells.every((cell) => /^:?-+:?$/.test(cell));
 const ticked = (cell) => cell.match(/`([^`]+)`/)?.[1] ?? '';
+
+// リポジトリの表の1列目のリポジトリ名（小文字）。無ければ ''。
+const repoOf = (row) => ticked(row[0] ?? '').toLowerCase();
 
 // Markdown の表を { header, rows } の配列で返す。
 function tablesOf(markdown) {
@@ -49,7 +54,7 @@ function tablesOf(markdown) {
 // 「2 GiB」の形を bytes で返す。読めなければ null（既定の MEMORY_MIN を使う）。
 export function gibOf(cell) {
   const value = Number(String(cell ?? '').match(/^\s*([0-9]+(?:\.[0-9]+)?)\s*GiB\s*$/)?.[1]);
-  return Number.isFinite(value) && value > 0 ? value * 1024 ** 3 : null;
+  return Number.isFinite(value) && value > 0 ? value * GIB : null;
 }
 
 // リポジトリの表（見出しが「リポジトリ | 置くマシン」）と、マシンの表（見出しが「マシン | hostname」。行の順が既定の順）を読む。
@@ -64,13 +69,13 @@ export function parsePlacement(markdown) {
     if (header[0] === '同じマシンに並べてよいリポジトリ') {
       alongside ??= new Set();
       for (const row of rows) {
-        const repo = ticked(row[0] ?? '');
-        if (repo) alongside.add(repo.toLowerCase());
+        const repo = repoOf(row);
+        if (repo) alongside.add(repo);
       }
     } else if (header[0] === 'リポジトリ' && header[1] === '置くマシン') {
       for (const row of rows) {
-        const repo = ticked(row[0] ?? '');
-        if (repo) repos.set(repo.toLowerCase(), (row[1] ?? '').split('・').map((s) => s.trim()).filter(Boolean));
+        const repo = repoOf(row);
+        if (repo) repos.set(repo, (row[1] ?? '').split('・').map((s) => s.trim()).filter(Boolean));
       }
     } else if (header[0] === 'マシン' && header[1] === 'hostname') {
       const memoryAt = header.findIndex((h) => /^空きメモリの下限\s*(?:[（(][^）)]*[）)])?$/.test(h));
@@ -217,7 +222,7 @@ export function parseProbe(text) {
 }
 
 const pct = (ratio) => `${Math.round(ratio * 100)}%`;
-const gib = (bytes) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
+const gib = (bytes) => `${(bytes / GIB).toFixed(1)} GiB`;
 
 // 混んでいる理由を [{ kind: 'cpu'|'memory'|'sessions', text }] で返す。空なら混んでいない。測れなかった値では混んでいるとしない。
 // memoryMin はそのマシンの空きメモリの下限（bytes）。null なら MEMORY_MIN。
