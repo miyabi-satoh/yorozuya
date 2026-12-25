@@ -402,21 +402,28 @@ test('列に並び、番が来たら始める。--expect は始まってから�
   // Windows でまれに失敗する。原因を後から見分けられるよう、待つ側の出力と、始まり・終わりの時刻を失敗の文に載せる。
   const record = () => [said, ...['started.json', 'exit.json', 'output.log'].map((name) => `${name}: ${textOf(path.join(dir, name))}`)].join('\n');
   const done = new Promise((resolve) => waiter.on('close', resolve));
-  // 並んでから、見込み（3秒）より長く待たせても、待つ側は返らない。
-  await until('列に並ばない', () => textOf(path.join(dir, 'output.log')).includes('大きい処理の枠が空くのを待っている'));
-  await sleep(3500);
-  assert.equal(waiter.exitCode, null);
-  assert.equal(fs.existsSync(path.join(dir, 'started.json')), false);
-  queue.leave(ahead.id, { options });
-  const code = await done;
-  assert.equal(code, 0, `終了コード ${code}\n${record()}`);
-  const log = fs.readFileSync(path.join(dir, 'output.log'), 'utf8');
-  const [job] = JSON.parse(/^\{"jobs".*\}$/m.exec(log)?.[0] ?? assert.fail(log)).jobs;
-  assert.equal(job.label, 'CI');
-  assert.equal(job.state, 'running');
-  assert.match(log, new RegExp(`^id=${job.id}$`, 'm'));
-  assert.ok(JSON.parse(fs.readFileSync(path.join(dir, 'exit.json'), 'utf8')).waitedSeconds >= 3, record());
-  assert.deepEqual(queue.read(options), []);
+  try {
+    // 並んでから、見込み（3秒）より長く待たせても、待つ側は返らない。
+    await until('列に並ばない', () => textOf(path.join(dir, 'output.log')).includes('大きい処理の枠が空くのを待っている'));
+    await sleep(3500);
+    assert.equal(waiter.exitCode, null);
+    assert.equal(fs.existsSync(path.join(dir, 'started.json')), false);
+    queue.leave(ahead.id, { options });
+    assert.equal(await done, 0);
+    const log = fs.readFileSync(path.join(dir, 'output.log'), 'utf8');
+    const [job] = JSON.parse(/^\{"jobs".*\}$/m.exec(log)?.[0] ?? assert.fail(log)).jobs;
+    assert.equal(job.label, 'CI');
+    assert.equal(job.state, 'running');
+    assert.match(log, new RegExp(`^id=${job.id}$`, 'm'));
+    assert.ok(JSON.parse(fs.readFileSync(path.join(dir, 'exit.json'), 'utf8')).waitedSeconds >= 3);
+    assert.deepEqual(queue.read(options), []);
+  } catch (error) {
+    const failed = new Error(`${error.message}\n${record()}`, { cause: error });
+    // 先の処理を外し、待つ側とタブの処理が残らないようにする。
+    queue.leave(ahead.id, { options });
+    waiter.kill();
+    throw failed;
+  }
 });
 
 test('並んだ処理の中から作ったタブは、その枠で流す', () => {
