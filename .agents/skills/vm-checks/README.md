@@ -105,6 +105,10 @@ vm.sh status
   - `--node`: ホストの `node` を VM の `~/bin/node` に置く。1つの実行ファイルで動く配布物（公式のもの）だけが使える
 - `put`・`get` は、16MB ずつ区切って運ぶ。`tart exec` の標準入出力は、一度に約 40MB を流すと `Transport became inactive` で切れる（20MB は通った）
 - `stage` は、きれいな状態の VM を複製し、画面を 2880×1800（144ppi。`--display` で変更可能）にし、VM の中で 2倍のモードを選び、言語・地域・時刻を日本にし、日本語入力を追加し（選ぶのは英字の配列のまま）、外観をライトにし、デスクトップのアイコンとウィジェットを消し、Dock を Finder・実行中のアプリ・ゴミ箱だけにする（`scripts/macos/stage-macos.sh`）。起動し直して、画面の画素と論理の大きさ・言語・外観を確認してから `<VM>-staging` に置き換える。前に選んだ画面のモードを覚えている VM（26 の画像）は、2倍のモードを一覧に出さないので、覚えた設定を消してから起動し直して選ぶ
+- VM の画面を描く WindowServer は、仮想の GPU のドライバーの呼び出しから戻らなくなることがある。そうなると、`screencapture` と窓の一覧の問い合わせも戻らず、同じ VM ではやり直しても通らない。流し手は、画面を使う呼び出しを 60 秒（`record` の撮影は、録る秒数を足す）で打ち切り、戻らなかったものを標準エラー出力に残す
+  - `screenshot`・`record` は 124 で終わる。窓が見つからないなどのほかの失敗は、124 以外で終わる。ホストのコマンドで撮影を試し直すときは、124 なら試し直さず、確認の全体を失敗で終わらせ、`run` から流し直す
+  - `run` は、起動の直後の撮影が戻らなければ、ホストのコマンドを流さずに 124 で終わる。終わりの `end.png` が戻らないときは、撮れなかったと出力し、ホストのコマンドの終了コードで終わる
+  - ホストのコマンドが VM の中で直に流すもの（`exec` で動かす `screencapture`・`osascript` など）には上限が付かないので、確認の側で付ける
 - 失敗や中断でも、VM を止め、複製を消して鍵を外す
 
 ### macOS の確認を移すときに当たること
@@ -194,7 +198,7 @@ vm.ps1 status
 | `scripts/macos/stage-macos.sh` | 撮影の見た目を VM の中で当てる・確認する（`vm.sh stage` が呼ぶ） |
 | `scripts/macos/prepare-macos.sh` | 確認の前に、使い捨ての複製を整える（`vm.sh prepare` が呼ぶ） |
 | `scripts/macos/desktop.js` | VM の中で、画面収録の再確認の「許可」を押す・通知を閉じる（アクセシビリティ。`vm.sh` が `tart exec` で流す） |
-| `scripts/macos/vm.test.cjs` | tart を偽物に置き換えた流し手のテスト。鍵・重い処理の列・複製の作成と後片付け・撮影の VM の扱いを見る（`node --test scripts/macos/vm.test.cjs`） |
+| `scripts/macos/vm.test.cjs` | tart を偽物に置き換えた流し手のテスト。鍵・重い処理の列・複製の作成と後片付け・撮影の VM の扱い・画面が止まったときの打ち切りを見る（`node --test scripts/macos/vm.test.cjs`） |
 | `scripts/linux/vm.sh` | Linux の流し手（qemu） |
 | `scripts/linux/user-data-*.yaml` | 共通のイメージの cloud-init の設定 |
 | `scripts/linux/stage-ubuntu.sh` | 撮影の見た目を VM の中で当てる（`vm.sh stage` が呼ぶ） |
