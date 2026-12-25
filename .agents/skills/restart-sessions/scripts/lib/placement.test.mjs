@@ -159,8 +159,8 @@ test('judge の線', () => {
 });
 
 test('judge: マシンごとの空きメモリの下限があれば、既定でなくそれで見る', () => {
-  assert.deepEqual(kinds(judge(measure({ memAvailable: 3 * GIB }), 0, 2 * GIB)), []);
-  assert.deepEqual(kinds(judge(measure({ memAvailable: 2 * GIB - 1 }), 0, 2 * GIB)), ['memory']);
+  assert.deepEqual(kinds(judge(measure({ memAvailable: 1.8 * GIB }), 0, 1.5 * GIB)), []);
+  assert.deepEqual(kinds(judge(measure({ memAvailable: 1.5 * GIB - 1 }), 0, 1.5 * GIB)), ['memory']);
   assert.deepEqual(kinds(judge(measure({ memAvailable: 5 * GIB }), 0, 6 * GIB)), ['memory']);
   assert.deepEqual(kinds(judge(measure({ memAvailable: MEMORY_MIN - 1 }), 0, null)), ['memory']);
 });
