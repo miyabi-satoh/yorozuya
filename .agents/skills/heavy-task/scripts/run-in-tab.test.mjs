@@ -420,8 +420,12 @@ test('列に並び、番が来たら始める。--expect は始まってから�
   } catch (error) {
     const failed = new Error(`${error.message}\n${record()}`, { cause: error });
     // 先の処理を外し、待つ側とタブの処理が残らないようにする。
-    queue.leave(ahead.id, { options });
     waiter.kill();
+    try {
+      queue.leave(ahead.id, { options });
+    } catch {
+      // 後片付けの失敗で、元の失敗の記録を隠さない。
+    }
     throw failed;
   }
 });
