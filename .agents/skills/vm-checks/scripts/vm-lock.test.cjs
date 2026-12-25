@@ -261,6 +261,10 @@ test('コマンド: 鍵を取る前に重い処理の列に並び、外すと列
   assert.equal(queue.read({ home: dir }).length, 1, '外の処理は残す');
   assert.equal(queue.read({ home: dir })[0].vmStopped, true, 'VM を止めたことを書く');
   assert.equal(queue.read({ home: dir })[0].vm, true, 'VM を使う処理であることは覚えたままにする');
+  // 次の VM を起動しようとして、ほかの VM の鍵を待つ間も、止めた後の印のままにする。
+  vmLock.acquire(opts(dir, { vm: 'z', kind: 'hyperv', pid: process.pid }));
+  assert.equal(run({ HEAVY_QUEUE_ID: build.id }, 'acquire', '--vm', 'x', '--pid', String(process.ppid), '--kind', 'hyperv', '--wait', '0').status, 3);
+  assert.equal(queue.read({ home: dir })[0].vmStopped, true);
 });
 
 test('コマンド: 見込みを過ぎて止めた VM の流し手は、列の枠も空ける', () => {

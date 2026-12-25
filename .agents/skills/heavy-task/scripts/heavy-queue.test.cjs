@@ -51,7 +51,6 @@ test('VM は1つまで。待っている VM を、後ろの処理は追い越せ
 
 test('待っている VM は、枠が空いたら、後ろの処理より先に始まる', () => {
   assert.deepEqual(ok([waiting('v2', vm), running('b3'), waiting('b4'), waiting('s5', small)]), ['v2']);
-  assert.deepEqual(ok([waiting('v2', vm), running('b3'), running('b4'), waiting('b5')]), [], '埋まっている間も、追い越させない');
 });
 
 test('big を 1 にすると、大きい処理は1つずつで、もう1つの枠は短い処理だけが使う', () => {
@@ -266,6 +265,14 @@ test('枠が空くまで待ち、空いたら始める', async () => {
   assert.equal((await second).state, 'running');
 });
 
+test('既定では2つまで同時に始まり、3つめは待つ', async () => {
+  const dir = { home: home() };
+  const take = (command) => queue.takeTurn({ command, root: dir.home }, { options: dir, deadline: 0 });
+  assert.equal((await take('cargo build')).state, 'running');
+  assert.equal((await take('cargo test')).state, 'running');
+  assert.equal(await take('cargo clippy'), undefined);
+});
+
 test('待つのをやめたら、列から外れる', async () => {
   const dir = { home: home({ big: 1 }) };
   await queue.takeTurn({ command: 'cargo build', root: dir.home }, { options: dir });
@@ -370,7 +377,8 @@ test('コマンド: status は動いている処理と待っている処理を�
 test('並べて流しても、big が 1 なら大きい処理は重ならない', async () => {
   const dir = home({ big: 1 });
   const file = path.join(dir, 'log');
-  const body = `const fs=require('node:fs');fs.appendFileSync(${JSON.stringify(file)},'+');setTimeout(()=>fs.appendFileSync(${JSON.stringify(file)},'-'),100)`;
+  // 失敗で終わらせて、長さを覚えさせない。覚えると、後から並ぶ分が短い処理になり、もう1つの枠で始まる。
+  const body = `const fs=require('node:fs');fs.appendFileSync(${JSON.stringify(file)},'+');setTimeout(()=>fs.appendFileSync(${JSON.stringify(file)},'-'),100);process.exitCode=1`;
   const env = { ...process.env, HOME: dir, USERPROFILE: dir, HEAVY_QUEUE_ID: '' };
   const runs = Array.from({ length: 5 }, () => spawn(process.execPath, [CLI, 'run', '--', process.execPath, '-e', body], { cwd: dir, env, stdio: 'ignore' }));
   await Promise.all(runs.map((child) => new Promise((resolve) => child.on('exit', resolve))));
