@@ -184,13 +184,13 @@ test('choose: 混んでいない最初のもの。とばしたものも行に残
   ]);
   assert.equal(chosen, 'host-c');
   assert.match(lines[0], /^host-a: とばした（つながっていない）$/);
-  assert.match(lines[1], /^host-b: CPU 90%（8 論理 CPU）・空きメモリ 8\.0 GiB（下限 4\.0 GiB）・セッション 0 → 混んでいる（CPU 90%）$/);
+  assert.match(lines[1], /^host-b: CPU 90%（8 論理 CPU）・空きメモリ 8\.0 GiB（下限 2\.0 GiB）・セッション 0 → 混んでいる（CPU 90%）$/);
   assert.match(lines[2], /→ 選んだ$/);
 });
 
 test('choose: どれも混んでいれば、メモリが足りている最初のもの', () => {
   const { chosen, lines } = choose([
-    { host: 'a', measure: measure({ memAvailable: 2 * GIB }), sessions: 0 },
+    { host: 'a', measure: measure({ memAvailable: MEMORY_MIN - 1 }), sessions: 0 },
     { host: 'b', measure: measure({ cpuRatio: 0.95 }), sessions: 0 },
     { host: 'c', measure: measure({ cpus: 4 }), sessions: 2 },
   ]);
@@ -202,11 +202,11 @@ test('choose: どれも混んでいれば、メモリが足りている最初の
 test('choose: 下限の低いマシンは、既定の下限を切っていても空いているとみなす', () => {
   const { chosen, lines } = choose([
     { host: 'a', skip: 'つながっていない' },
-    { host: 'mac', measure: measure({ cpus: 8, memAvailable: 3.9 * GIB }), sessions: 1, memoryMin: 2 * GIB },
+    { host: 'mac', measure: measure({ cpus: 8, memAvailable: 1.9 * GIB }), sessions: 1, memoryMin: 1.5 * GIB },
   ]);
   assert.equal(chosen, 'mac');
-  assert.match(lines[1], /空きメモリ 3\.9 GiB（下限 2\.0 GiB）・セッション 1 → 選んだ$/);
-  assert.equal(choose([{ host: 'mac', measure: measure({ memAvailable: 1.9 * GIB }), sessions: 0, memoryMin: 2 * GIB }]).chosen, null);
+  assert.match(lines[1], /空きメモリ 1\.9 GiB（下限 1\.5 GiB）・セッション 1 → 選んだ$/);
+  assert.equal(choose([{ host: 'mac', measure: measure({ memAvailable: 1.4 * GIB }), sessions: 0, memoryMin: 1.5 * GIB }]).chosen, null);
 });
 
 test('choose: どれもメモリが足りないか使えなければ選ばない', () => {
