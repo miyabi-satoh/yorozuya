@@ -20,7 +20,7 @@
 # 渡し、終わったら複製を消す。run の --staging は <VM>-staging から複製する。prepare・exec・put・get・screenshot・record は run の中で使う
 # prepare は、確認に要る分だけ、起動した複製を整える (日本語・通知を出さない・ホストの node を ~/bin/node に置く)
 # 画面を使う呼び出し (撮影・窓の一覧・画面の操作) が 60 秒 (record は録る秒数を足す。prepare・stage のスクリプトは 180 秒) で
-# 戻らなければ、VM の画面が止まったとみて、screenshot・record・prepare・stage は 124 で終わる。run は、起動の直後に撮影が戻らなければ、ホストのコマンドを流さずに 124 で終わる
+# 戻らなければ、VM の画面が止まったとみて、screenshot・record・prepare・stage は 124 で終わる。run は、起動の直後の撮影か画面の操作が戻らなければ、ホストのコマンドを流さずに 124 で終わる
 # put・get は大きなファイルを区切って運ぶ (tart exec の標準入出力は、一度に約 40MB を流すと Transport became inactive で切れる)
 set -euo pipefail
 
@@ -292,27 +292,30 @@ forget_windows() {
 quiet_desktop() {
   forget_windows
   allow_capture
-  desktop close-notifications || true
+  desktop close-notifications
 }
 # VM の中のデスクトップに出るものを片付ける (desktop.js)。画面収録の再確認 (macOS 15.1 から、screencapture のような
 # 古い撮り方に定期的に出る) は、はじめに撮ったときに出てフォーカスも取るので、ここで1度撮って出し、「許可」を押しておく。
 # replayd の記録に遠い先の日付を書く止め方は、macOS 27 ではファイルに書けない
+# 戻らなければ 124 で返す。ほかの失敗では止めない
 desktop() {
-  with_timeout "$CALL_LIMIT" "$TART" exec -i "$TART_NAME" osascript -l JavaScript - "$1" < "$HERE/desktop.js" >/dev/null 2>&1 || overdue $? "画面の操作 (desktop.js $1)"
+  local rc=0
+  with_timeout "$CALL_LIMIT" "$TART" exec -i "$TART_NAME" osascript -l JavaScript - "$1" < "$HERE/desktop.js" >/dev/null 2>&1 || overdue $? "画面の操作 (desktop.js $1)" || rc=$?
+  if (( rc == 124 )); then return 124; fi
 }
-# 撮影が戻らなければ 124 で返す。ほかの失敗では止めない
+# 撮影か「許可」を押す操作が戻らなければ 124 で返す。ほかの失敗では止めない
 allow_capture() {
   local rc=0
   with_timeout "$CALL_LIMIT" "$TART" exec "$TART_NAME" sh -c 'f=$(mktemp /tmp/vm-checks-allow.XXXXXX) && screencapture -x "$f.png"; rm -f "$f" "$f.png"' >/dev/null 2>&1 || overdue $? '起動の直後の撮影 (screencapture)' || rc=$?
   if (( rc == 124 )); then return 124; fi
-  desktop allow-capture || true
+  desktop allow-capture
 }
 # 撮影の回で、絵に写る余計なものを片付ける。26 の画像はログインのたびに Terminal とシステム設定を開くので閉じる。
 # ゲストエージェントの LaunchAgent を知らせる「App Background Activity」の通知は、きれいな状態で閉じてあるが、
 # 出ていれば閉じる
 tidy_staging() {
   guest killall Terminal "System Settings" >/dev/null 2>&1 || true
-  desktop close-notifications || true
+  desktop close-notifications
 }
 # 初めての起動で、パスワードの ssh からゲストエージェントを入れ、Gatekeeper を入れ直す
 bootstrap() {
@@ -511,8 +514,9 @@ run)
     echo 'デスクトップの起動が時間切れになりました' >&2; exit 1
   fi
   sleep "${VM_CHECKS_SETTLE:-5}"
-  allow_capture || { echo '画面が止まっているので、ホストのコマンドを流さずに終わります' >&2; exit 124; }
-  if (( staging )); then tidy_staging; fi
+  rc=0; allow_capture || rc=$?
+  if (( rc == 0 && staging )); then tidy_staging || rc=$?; fi
+  if (( rc )); then echo '画面が止まっているので、ホストのコマンドを流さずに終わります' >&2; exit "$rc"; fi
   export VM_NAME="$VM" VM_TART_NAME="$TART_NAME" VM_OUT_DIR="$out" VM_SH
   rc=0; run_host "$@" || rc=$?
   screenshot "$out/end.png" || echo '終了時の画面を撮れませんでした' >&2

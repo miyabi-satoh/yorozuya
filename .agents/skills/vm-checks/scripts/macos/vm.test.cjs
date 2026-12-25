@@ -36,8 +36,11 @@ case "$cmd" in
     # 起動を確かめる最初の true は、run の偽物が立ち上がるまで待って答える（答えないと、vm.sh が次に見るまで3秒空く）
     if [[ "$*" == true ]]; then for ((i = 0; i < 100; i++)); do [[ -f "$vms/$name/running" ]] && break; sleep 0.02; done; fi
     [[ -f "$vms/$name/running" ]] || exit 1
-    # frozen があれば、画面を使う呼び出しは戻らない
-    if [[ -e "$FAKE_TART_HOME/frozen" && "$*" =~ screencapture|osascript|^bash ]]; then exec sleep 60; fi
+    # frozen があれば、書いてある正規表現（空なら画面を使うものすべて）に当たる呼び出しは戻らない
+    if [[ -e "$FAKE_TART_HOME/frozen" ]]; then
+      pattern=$(cat "$FAKE_TART_HOME/frozen")
+      if [[ "$*" =~ \${pattern:-screencapture|osascript|^bash } ]]; then exec sleep 60; fi
+    fi
     case "$*" in
       'screencapture '*' -v '*) sleep 4;;
       'osascript -l JavaScript - '*) cat >> "$FAKE_TART_HOME/desktop";;
@@ -222,6 +225,18 @@ test('起動の直後に画面が止まっていれば、ホストのコマン�
   const result = await start({ ...f.env, VM_CHECKS_CALL_LIMIT: '1' }, ['run', 'm27', '--out', path.join(f.root, 'out'), '--', 'touch', marker]);
   assert.equal(result.code, 124, result.stderr);
   assert.match(result.stderr, /起動の直後の撮影 \(screencapture\) が時間内に戻りません/);
+  assert.equal(fs.existsSync(marker), false);
+  assert.deepEqual(f.vms(), ['m27']);
+  assert.equal(lockState(f.env), 'free');
+});
+
+test('起動の直後の撮影が戻っても、画面の操作が戻らなければ、ホストのコマンドを流さずに 124 で終わる', { skip }, async (t) => {
+  const f = fixture(t), marker = path.join(f.root, 'marker');
+  fs.writeFileSync(path.join(f.root, 'frozen'), 'allow-capture$');
+  // 撮影は戻るので、混んだマシンで過ぎない長さにする
+  const result = await start({ ...f.env, VM_CHECKS_CALL_LIMIT: '5' }, ['run', 'm27', '--out', path.join(f.root, 'out'), '--', 'touch', marker]);
+  assert.equal(result.code, 124, result.stderr);
+  assert.match(result.stderr, /画面の操作 \(desktop\.js allow-capture\) が時間内に戻りません/);
   assert.equal(fs.existsSync(marker), false);
   assert.deepEqual(f.vms(), ['m27']);
   assert.equal(lockState(f.env), 'free');
