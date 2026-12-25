@@ -396,21 +396,26 @@ test('列に並び、番が来たら始める。--expect は始まってから�
   queue.start(ahead.id, options);
   const dir = tmp();
   const file = path.join(state, '.claude', 'locks', 'heavy-queue.json');
-  const waiter = spawn('node', [script, '--dir', dir, '--label', 'CI', '--expect', '0.05', '--', shellCommand(`cat '${file}'; echo; node -e 0; echo "id=$HEAVY_QUEUE_ID"`, `Get-Content '${file}'; node -e 0; echo "id=$env:HEAVY_QUEUE_ID"`)], { env, stdio: 'ignore' });
-  const done = new Promise((resolve) => waiter.on('exit', resolve));
+  const waiter = spawn('node', [script, '--dir', dir, '--label', 'CI', '--expect', '0.05', '--', shellCommand(`cat '${file}'; echo; node -e 0; echo "id=$HEAVY_QUEUE_ID"`, `Get-Content '${file}'; node -e 0; echo "id=$env:HEAVY_QUEUE_ID"`)], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let said = '';
+  for (const stream of [waiter.stdout, waiter.stderr]) stream.setEncoding('utf8').on('data', (text) => (said += text));
+  // Windows でまれに失敗する。原因を後から見分けられるよう、待つ側の出力と、始まり・終わりの時刻を失敗の文に載せる。
+  const record = () => [said, ...['started.json', 'exit.json', 'output.log'].map((name) => `${name}: ${textOf(path.join(dir, name))}`)].join('\n');
+  const done = new Promise((resolve) => waiter.on('close', resolve));
   // 並んでから、見込み（3秒）より長く待たせても、待つ側は返らない。
   await until('列に並ばない', () => textOf(path.join(dir, 'output.log')).includes('大きい処理の枠が空くのを待っている'));
   await sleep(3500);
   assert.equal(waiter.exitCode, null);
   assert.equal(fs.existsSync(path.join(dir, 'started.json')), false);
   queue.leave(ahead.id, { options });
-  assert.equal(await done, 0);
+  const code = await done;
+  assert.equal(code, 0, `終了コード ${code}\n${record()}`);
   const log = fs.readFileSync(path.join(dir, 'output.log'), 'utf8');
   const [job] = JSON.parse(/^\{"jobs".*\}$/m.exec(log)?.[0] ?? assert.fail(log)).jobs;
   assert.equal(job.label, 'CI');
   assert.equal(job.state, 'running');
   assert.match(log, new RegExp(`^id=${job.id}$`, 'm'));
-  assert.ok(JSON.parse(fs.readFileSync(path.join(dir, 'exit.json'), 'utf8')).waitedSeconds >= 3);
+  assert.ok(JSON.parse(fs.readFileSync(path.join(dir, 'exit.json'), 'utf8')).waitedSeconds >= 3, record());
   assert.deepEqual(queue.read(options), []);
 });
 
