@@ -19,6 +19,8 @@
 # run はその回だけの複製 (<VM>-run-<pid>) を起動して、ホストのコマンドに VM_NAME・VM_TART_NAME・VM_OUT_DIR・VM_SH を
 # 渡し、終わったら複製を消す。run の --staging は <VM>-staging から複製する。prepare・exec・put・get・screenshot・record は run の中で使う
 # prepare は、確認に要る分だけ、起動した複製を整える (日本語・通知を出さない・ホストの node を ~/bin/node に置く)
+# 画面を使う呼び出し (撮影・窓の一覧・画面の操作) が 60 秒 (record は録る秒数を足す。prepare・stage のスクリプトは 180 秒) で
+# 戻らなければ、VM の画面が止まったとみて、screenshot・record・prepare・stage は 124 で終わる。run は、起動の直後の撮影か画面の操作が戻らなければ、ホストのコマンドを流さずに 124 で終わる
 # put・get は大きなファイルを区切って運ぶ (tart exec の標準入出力は、一度に約 40MB を流すと Transport became inactive で切れる)
 set -euo pipefail
 
@@ -39,19 +41,27 @@ STAGING_DISPLAY=2880x1800
 # vanilla の画像のアカウント (cirruslabs/macos-image-templates)
 GUEST_USER=admin
 GUEST_PASSWORD=admin
+# VM の画面を使う呼び出しを待つ上限の秒数。混んだホストでふつうにかかる時間より長くする。VM_CHECKS_CALL_LIMIT (秒) はテスト専用
+CALL_LIMIT=${VM_CHECKS_CALL_LIMIT:-60}
 locked=0 started=0 tart_pid= host_pid= clone= creating=
 STATE= VM= TART_NAME=
 
-# 時間を区切ってコマンドを動かす。過ぎたら止めて 124 で返す
+# 時間を区切ってコマンドを動かす。過ぎたら止めて 124 で返す。TERM は直に起動したプロセスにしか届かないので、シェルの関数を渡さない
+# 裏の処理の標準入力は、書かないと /dev/null になるので、呼ぶ側のものを渡す
 with_timeout() {
   local seconds=$1 pid i rc=0; shift
-  "$@" & pid=$!
+  "$@" <&0 & pid=$!
   for ((i = 0; i < seconds * 10; i++)); do
     kill -0 "$pid" 2>/dev/null || { wait "$pid" || rc=$?; return "$rc"; }
     sleep 0.1
   done
   kill -TERM "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true
   return 124
+}
+# with_timeout の終了コード $1 が時間切れなら、戻らなかったもの ($2) を出力に残す。終了コードはそのまま返す
+overdue() {
+  if (( $1 == 124 )); then echo "$2 が時間内に戻りません。VM の画面 (WindowServer) が止まったとみます。同じ VM でやり直しても通りません" >&2; fi
+  return "$1"
 }
 running() { [[ -n "$tart_pid" ]] && kill -0 "$tart_pid" 2>/dev/null; }
 # tart run を止める。TERM で VM を止めて終わり、終わらなければ KILL する
@@ -153,6 +163,11 @@ boot_ready() {
 guest() {
   if [[ "${1:-}" == -i ]]; then shift; "$TART" exec -i "$TART_NAME" "$@"; else "$TART" exec "$TART_NAME" "$@"; fi
 }
+# VM の中で整えるスクリプト $1 を流す。画面を使う所があるので上限を付ける。ほかの処理もあるので、画面だけの呼び出しの3倍にする
+guest_script() {
+  local file=$1; shift
+  with_timeout "$((CALL_LIMIT * 3))" "$TART" exec -i "$TART_NAME" bash -s "$@" < "$HERE/$file" || overdue $? "$file"
+}
 write_env() { printf 'TART_NAME=%q\ntart_pid=%q\n' "$TART_NAME" "$tart_pid" > "$STATE/env"; }
 load_env() {
   [[ -f "$STATE/env" ]] || { echo "$VM の run は動いていません" >&2; exit 1; }
@@ -162,7 +177,7 @@ load_env() {
 # 窓を探す。アプリの名前 (kCGWindowOwnerName) が同じ窓、なければ題にその文字を含む窓。通常の層 (0) の見えている窓だけ
 # 当てはまる窓が1つでなければ、窓の一覧を出して 1 で終わる。出力は「番号 x y 幅 高さ」(論理の座標)
 find_window() {
-  guest osascript -l JavaScript -e '
+  with_timeout "$CALL_LIMIT" "$TART" exec "$TART_NAME" osascript -l JavaScript -e '
 ObjC.import("CoreGraphics");
 function run(argv) {
   const match = argv[0];
@@ -183,7 +198,7 @@ function run(argv) {
   }
   const b = hits[0].kCGWindowBounds;
   return `${hits[0].kCGWindowNumber} ${b.X} ${b.Y} ${b.Width} ${b.Height}`;
-}' "$1"
+}' "$1" || overdue $? '窓の一覧の問い合わせ'
 }
 # tart exec の1回で運ぶ大きさ (20MB は通り、43MB は切れた)
 CHUNK_MB=16
@@ -223,28 +238,30 @@ get() {
 screenshot() {
   local file=$1 match=${2:-} win args=(-x)
   if [[ -n "$match" ]]; then
-    win=$(find_window "$match") || return 1
+    win=$(find_window "$match") || return
     args+=(-o -l "${win%% *}")
   fi
-  capture "$file" png "${args[@]}"
+  capture "$file" png 0 "${args[@]}"
 }
-# VM の中で screencapture を流し、できたファイルを持ち帰って消す。$2 は拡張子
+# VM の中で screencapture を流し、できたファイルを持ち帰って消す。$2 は拡張子、$3 は録る秒数 (静止画は 0)
 capture() {
-  local file=$1 ext=$2 guest_file rc=0; shift 2
+  local file=$1 ext=$2 seconds=$3 guest_file rc=0; shift 3
   guest_file=$(guest mktemp "/tmp/vm-checks-capture.XXXXXX") || return 1
-  guest screencapture "$@" "$guest_file.$ext" && get "$guest_file.$ext" "$file" || rc=1
+  with_timeout "$((CALL_LIMIT + seconds))" "$TART" exec "$TART_NAME" screencapture "$@" "$guest_file.$ext" || overdue $? '画面の撮影 (screencapture)' || rc=$?
+  if (( rc == 0 )); then get "$guest_file.$ext" "$file" || rc=1; fi
   guest rm -f "$guest_file" "$guest_file.$ext" || true
   return "$rc"
 }
 # VM の中の screencapture -v で、画面か窓の範囲を録って持ち帰る
 record() {
-  local file=$1 seconds=$2 match=${3:-} win args=(-x -v -V "$seconds")
+  local file=$1 seconds=$2 match=${3:-} win args
+  args=(-x -v -V "$seconds")  # 同じ local の中では、seconds をまだ読めない
   if [[ -n "$match" ]]; then
-    win=$(find_window "$match") || return 1
+    win=$(find_window "$match") || return
     read -r _ x y w h <<<"$win"
     args+=(-R "$x,$y,$w,$h")
   fi
-  capture "$file" mov "${args[@]}"
+  capture "$file" mov "$seconds" "${args[@]}"
 }
 # 画面と入力を使う許可が、ゲストエージェントから動くコマンドにあるか。無い許可の名前を出して 1 で返す
 check_permissions() {
@@ -275,22 +292,30 @@ forget_windows() {
 quiet_desktop() {
   forget_windows
   allow_capture
-  desktop close-notifications >/dev/null 2>&1 || true
+  desktop close-notifications
 }
 # VM の中のデスクトップに出るものを片付ける (desktop.js)。画面収録の再確認 (macOS 15.1 から、screencapture のような
 # 古い撮り方に定期的に出る) は、はじめに撮ったときに出てフォーカスも取るので、ここで1度撮って出し、「許可」を押しておく。
 # replayd の記録に遠い先の日付を書く止め方は、macOS 27 ではファイルに書けない
-desktop() { guest -i osascript -l JavaScript - "$1" < "$HERE/desktop.js"; }
+# 戻らなければ 124 で返す。ほかの失敗では止めない
+desktop() {
+  local rc=0
+  with_timeout "$CALL_LIMIT" "$TART" exec -i "$TART_NAME" osascript -l JavaScript - "$1" < "$HERE/desktop.js" >/dev/null 2>&1 || overdue $? "画面の操作 (desktop.js $1)" || rc=$?
+  if (( rc == 124 )); then return 124; fi
+}
+# 撮影か「許可」を押す操作が戻らなければ 124 で返す。ほかの失敗では止めない
 allow_capture() {
-  guest sh -c 'f=$(mktemp /tmp/vm-checks-allow.XXXXXX) && screencapture -x "$f.png"; rm -f "$f" "$f.png"' >/dev/null 2>&1 || true
-  desktop allow-capture >/dev/null 2>&1 || true
+  local rc=0
+  with_timeout "$CALL_LIMIT" "$TART" exec "$TART_NAME" sh -c 'f=$(mktemp /tmp/vm-checks-allow.XXXXXX) && screencapture -x "$f.png"; rm -f "$f" "$f.png"' >/dev/null 2>&1 || overdue $? '起動の直後の撮影 (screencapture)' || rc=$?
+  if (( rc == 124 )); then return 124; fi
+  desktop allow-capture
 }
 # 撮影の回で、絵に写る余計なものを片付ける。26 の画像はログインのたびに Terminal とシステム設定を開くので閉じる。
 # ゲストエージェントの LaunchAgent を知らせる「App Background Activity」の通知は、きれいな状態で閉じてあるが、
 # 出ていれば閉じる
 tidy_staging() {
   guest killall Terminal "System Settings" >/dev/null 2>&1 || true
-  desktop close-notifications >/dev/null 2>&1 || true
+  desktop close-notifications
 }
 # 初めての起動で、パスワードの ssh からゲストエージェントを入れ、Gatekeeper を入れ直す
 bootstrap() {
@@ -360,7 +385,7 @@ prepare)
     case "$option" in --japanese|--no-notifications) items+=("${option#--}");; --node) node=1;; *) bad;; esac
   done
   load_env
-  if (( ${#items[@]} )); then guest -i bash -s -- "${items[@]}" < "$HERE/prepare-macos.sh" || exit 1; fi
+  if (( ${#items[@]} )); then guest_script prepare-macos.sh -- "${items[@]}" || exit; fi
   if (( node )); then put_node || exit 1; fi
   exit 0;;
 exec)
@@ -467,12 +492,12 @@ stage)
   "$TART" clone "$VM" "$TART_NAME"
   "$TART" set "$TART_NAME" --display "${display}px@144" --no-display-refit
   boot_ready "$STATE/stage.log" --no-graphics
-  guest -i bash -s "$display" < "$HERE/stage-macos.sh"
+  guest_script stage-macos.sh "$display"
   # 言語と見た目は、ログインし直すと効く (自動でログインする)
   shutdown_vm || exit 1
   boot_ready "$STATE/stage-check.log" --no-graphics
   sleep "${VM_CHECKS_SETTLE:-10}"
-  guest -i bash -s check "$display" < "$HERE/stage-macos.sh"
+  guest_script stage-macos.sh check "$display"
   shutdown_vm || exit 1
   # 前の撮影の VM は、新しいものに替わってから消す
   if exists "$VM-staging"; then "$TART" rename "$VM-staging" "$VM-staging-old"; fi
@@ -489,8 +514,9 @@ run)
     echo 'デスクトップの起動が時間切れになりました' >&2; exit 1
   fi
   sleep "${VM_CHECKS_SETTLE:-5}"
-  allow_capture
-  if (( staging )); then tidy_staging; fi
+  rc=0; allow_capture || rc=$?
+  if (( rc == 0 && staging )); then tidy_staging || rc=$?; fi
+  if (( rc )); then echo '画面が止まっているので、ホストのコマンドを流さずに終わります' >&2; exit "$rc"; fi
   export VM_NAME="$VM" VM_TART_NAME="$TART_NAME" VM_OUT_DIR="$out" VM_SH
   rc=0; run_host "$@" || rc=$?
   screenshot "$out/end.png" || echo '終了時の画面を撮れませんでした' >&2

@@ -96,7 +96,7 @@ vm.sh status
 - `create` は、画像を複製し、メモリ 4GB・CPU 4（`VM_CHECKS_MEM_MB`・`VM_CHECKS_CPUS`）にして起動し、パスワードの ssh（アカウントは画像の `admin`）で、ゲストエージェント（Cirrus Labs の Developer ID で署名した [tart-guest-agent](https://github.com/openai/tart-guest-agent)。ハッシュを確認する）を LaunchAgent として入れる。vanilla の画像が切っている Gatekeeper を入れ直し、更新の自動の確認を止め、ログインのたびに窓を開き直さないようにする（画像を作ったときの Terminal の窓が開き直して写るため）。ssh はこのときだけで、後は `tart exec` を使う
   - ssh は VM の私的な IP（192.168.64.x）へつなぐので、macOS のローカルネットワークの許可が要る。許可は、コマンドを起動したアプリ（Terminal.app から起動したコマンドは要らない。ほかの端末のアプリでは、そのアプリ）に付く。許可が無いと `No route to host` で断られる
 - `setup` は、画面と入力を使う許可（画面収録・アクセシビリティ（macOS 27.3 からは「システムとアプリの保護の上書き」）・System Events のオートメーション）と、アプリのデータを読み書きする許可（フルディスクアクセス）を、ゲストエージェントに与える。macOS は SIP の下でこれらの許可を画面の操作でしか与えられないので、VM の窓を出し、ユーザーが VM の中の「システム設定」で `/usr/local/bin/tart-guest-agent` を追加するのを待つ。そろったら、出ている通知と画面収録の再確認を消して VM を止め、窓を出さずに起動し直して、許可が残ったかを確認する。許可がそろっていれば窓を出さずに完了する。VM ごとに1回でよい（`run` の複製と撮影の VM に引き継がれる）
-- `run` は、ゲストエージェントが答える（ログインしたデスクトップが上がった）まで待ってから、ホストのコマンドに `VM_NAME`・`VM_TART_NAME`（複製の名前）・`VM_OUT_DIR`・`VM_SH` を渡して実行する。終了コードはそのコマンドのもの。終わった時の画面 `end.png` を `VM_OUT_DIR` に置く
+- `run` は、ゲストエージェントが答える（ログインしたデスクトップが上がった）まで待ってから、ホストのコマンドに `VM_NAME`・`VM_TART_NAME`（複製の名前）・`VM_OUT_DIR`・`VM_SH` を渡して実行する。ホストのコマンドを流した回の終了コードは、そのコマンドのもの。終わった時の画面 `end.png` を `VM_OUT_DIR` に置く
 - `run` は、ホストのコマンドの前に1度撮り、画面収録の再確認（macOS 15.1 から、`screencapture` のような古い撮り方に定期的に出る。フォーカスも取る）が出れば VM の中で「許可」を押す。replayd の記録に遠い先の日付を書いて止める方法は、macOS 27 ではファイルに書けず使えない。撮影の回では、ゲストエージェントを知らせる通知と、26 の画像がログインのたびに開く Terminal・システム設定も閉じる（`scripts/macos/desktop.js`）
 - フルディスクアクセスは、「プライバシーとセキュリティ」の「フルディスクアクセス」で与える。26 では `tart-guest-agent` が一覧に出ていて、スイッチを入れてパスワード（`admin`）を打つ。27 では「+」→ Command+Shift+G で `/usr/local/bin/tart-guest-agent` → 「追加」→ システムの保護を飛ばすボタン（英語では「Bypass System Protections」）→ 内訳をすべて確認 →「オンにする」→ パスワード。無いと、サンドボックスのアプリのコンテナ（`~/Library/Containers/<識別子>`）の読み書きが `Operation not permitted`（EPERM）になる。27 ではダイアログも出ず、「Data Access Blocked」の通知だけが出る
 - `prepare` は、`run` の中で、その回の複製だけを整える（`scripts/macos/prepare-macos.sh`）
@@ -105,6 +105,10 @@ vm.sh status
   - `--node`: ホストの `node` を VM の `~/bin/node` に置く。1つの実行ファイルで動く配布物（公式のもの）だけが使える
 - `put`・`get` は、16MB ずつ区切って運ぶ。`tart exec` の標準入出力は、一度に約 40MB を流すと `Transport became inactive` で切れる（20MB は通った）
 - `stage` は、きれいな状態の VM を複製し、画面を 2880×1800（144ppi。`--display` で変更可能）にし、VM の中で 2倍のモードを選び、言語・地域・時刻を日本にし、日本語入力を追加し（選ぶのは英字の配列のまま）、外観をライトにし、デスクトップのアイコンとウィジェットを消し、Dock を Finder・実行中のアプリ・ゴミ箱だけにする（`scripts/macos/stage-macos.sh`）。起動し直して、画面の画素と論理の大きさ・言語・外観を確認してから `<VM>-staging` に置き換える。前に選んだ画面のモードを覚えている VM（26 の画像）は、2倍のモードを一覧に出さないので、覚えた設定を消してから起動し直して選ぶ
+- VM の画面を描く WindowServer は、仮想の GPU のドライバーの呼び出しから戻らなくなることがある。そうなると、`screencapture` と窓の一覧の問い合わせも戻らず、同じ VM ではやり直しても通らない。流し手は、撮影・窓の一覧の問い合わせ・`desktop.js` を 60 秒（`record` の撮影は、録る秒数を足す）、`prepare`・`stage` が VM の中で流すスクリプトを 180 秒で打ち切り、戻らなかったものを標準エラー出力に残す
+  - `screenshot`・`record`・`prepare` は 124 で終わる。窓が見つからないなどのほかの失敗は、124 以外で終わる。ホストのコマンドで試し直すときは、124 なら試し直さず、確認の全体を失敗で終わらせ、`run` から流し直す
+  - `run` は、起動の直後の撮影か `desktop.js` が戻らなければ、ホストのコマンドを流さずに 124 で終わる。終わりの `end.png` が戻らないときは、撮れなかったと出力し、ホストのコマンドの終了コードで終わる。`stage` と、`setup` の終わりの片付けも、戻らなければ 124 で終わる
+  - ホストのコマンドが VM の中で直に流すもの（`exec` で動かす `screencapture`・`osascript` など）には上限が付かないので、確認の側で付ける
 - 失敗や中断でも、VM を止め、複製を消して鍵を外す
 
 ### macOS の確認を移すときに当たること
@@ -194,7 +198,7 @@ vm.ps1 status
 | `scripts/macos/stage-macos.sh` | 撮影の見た目を VM の中で当てる・確認する（`vm.sh stage` が呼ぶ） |
 | `scripts/macos/prepare-macos.sh` | 確認の前に、使い捨ての複製を整える（`vm.sh prepare` が呼ぶ） |
 | `scripts/macos/desktop.js` | VM の中で、画面収録の再確認の「許可」を押す・通知を閉じる（アクセシビリティ。`vm.sh` が `tart exec` で流す） |
-| `scripts/macos/vm.test.cjs` | tart を偽物に置き換えた流し手のテスト。鍵・重い処理の列・複製の作成と後片付け・撮影の VM の扱いを見る（`node --test scripts/macos/vm.test.cjs`） |
+| `scripts/macos/vm.test.cjs` | tart を偽物に置き換えた流し手のテスト。鍵・重い処理の列・複製の作成と後片付け・撮影の VM の扱い・画面が止まったときの打ち切りを見る（`node --test scripts/macos/vm.test.cjs`） |
 | `scripts/linux/vm.sh` | Linux の流し手（qemu） |
 | `scripts/linux/user-data-*.yaml` | 共通のイメージの cloud-init の設定 |
 | `scripts/linux/stage-ubuntu.sh` | 撮影の見た目を VM の中で当てる（`vm.sh stage` が呼ぶ） |
