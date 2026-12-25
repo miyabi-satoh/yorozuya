@@ -19,8 +19,8 @@
 # run はその回だけの複製 (<VM>-run-<pid>) を起動して、ホストのコマンドに VM_NAME・VM_TART_NAME・VM_OUT_DIR・VM_SH を
 # 渡し、終わったら複製を消す。run の --staging は <VM>-staging から複製する。prepare・exec・put・get・screenshot・record は run の中で使う
 # prepare は、確認に要る分だけ、起動した複製を整える (日本語・通知を出さない・ホストの node を ~/bin/node に置く)
-# 画面を使う呼び出し (撮影・窓の一覧・画面の操作) が 60 秒 (record は録る秒数を足す) で戻らなければ、VM の画面が止まったとみて、
-# screenshot・record は 124 で返す。run は、起動の直後に撮影が戻らなければ、ホストのコマンドを流さずに 124 で終わる
+# 画面を使う呼び出し (撮影・窓の一覧・画面の操作) が 60 秒 (record は録る秒数を足す。prepare・stage のスクリプトは 180 秒) で
+# 戻らなければ、VM の画面が止まったとみて、screenshot・record・prepare・stage は 124 で終わる。run は、起動の直後に撮影が戻らなければ、ホストのコマンドを流さずに 124 で終わる
 # put・get は大きなファイルを区切って運ぶ (tart exec の標準入出力は、一度に約 40MB を流すと Transport became inactive で切れる)
 set -euo pipefail
 
@@ -162,6 +162,11 @@ boot_ready() {
 }
 guest() {
   if [[ "${1:-}" == -i ]]; then shift; "$TART" exec -i "$TART_NAME" "$@"; else "$TART" exec "$TART_NAME" "$@"; fi
+}
+# VM の中で整えるスクリプト $1 を流す。画面を使う所があるので上限を付ける。ほかの処理もあるので、画面だけの呼び出しの3倍にする
+guest_script() {
+  local file=$1; shift
+  with_timeout "$((CALL_LIMIT * 3))" "$TART" exec -i "$TART_NAME" bash -s "$@" < "$HERE/$file" || overdue $? "$file"
 }
 write_env() { printf 'TART_NAME=%q\ntart_pid=%q\n' "$TART_NAME" "$tart_pid" > "$STATE/env"; }
 load_env() {
@@ -376,7 +381,7 @@ prepare)
     case "$option" in --japanese|--no-notifications) items+=("${option#--}");; --node) node=1;; *) bad;; esac
   done
   load_env
-  if (( ${#items[@]} )); then guest -i bash -s -- "${items[@]}" < "$HERE/prepare-macos.sh" || exit 1; fi
+  if (( ${#items[@]} )); then guest_script prepare-macos.sh -- "${items[@]}" || exit; fi
   if (( node )); then put_node || exit 1; fi
   exit 0;;
 exec)
@@ -483,12 +488,12 @@ stage)
   "$TART" clone "$VM" "$TART_NAME"
   "$TART" set "$TART_NAME" --display "${display}px@144" --no-display-refit
   boot_ready "$STATE/stage.log" --no-graphics
-  guest -i bash -s "$display" < "$HERE/stage-macos.sh"
+  guest_script stage-macos.sh "$display"
   # 言語と見た目は、ログインし直すと効く (自動でログインする)
   shutdown_vm || exit 1
   boot_ready "$STATE/stage-check.log" --no-graphics
   sleep "${VM_CHECKS_SETTLE:-10}"
-  guest -i bash -s check "$display" < "$HERE/stage-macos.sh"
+  guest_script stage-macos.sh check "$display"
   shutdown_vm || exit 1
   # 前の撮影の VM は、新しいものに替わってから消す
   if exists "$VM-staging"; then "$TART" rename "$VM-staging" "$VM-staging-old"; fi

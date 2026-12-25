@@ -37,9 +37,9 @@ case "$cmd" in
     if [[ "$*" == true ]]; then for ((i = 0; i < 100; i++)); do [[ -f "$vms/$name/running" ]] && break; sleep 0.02; done; fi
     [[ -f "$vms/$name/running" ]] || exit 1
     # frozen があれば、画面を使う呼び出しは戻らない
-    if [[ -e "$FAKE_TART_HOME/frozen" && "$*" =~ screencapture|osascript ]]; then exec sleep 60; fi
+    if [[ -e "$FAKE_TART_HOME/frozen" && "$*" =~ screencapture|osascript|^bash ]]; then exec sleep 60; fi
     case "$*" in
-      'screencapture '*' -v '*) sleep 1.5;;
+      'screencapture '*' -v '*) sleep 4;;
       'osascript -l JavaScript - '*) cat >> "$FAKE_TART_HOME/desktop";;
       *shutdown*) kill "$(cat "$vms/$name/running")";;
       'mktemp '*) echo /tmp/vm-checks-capture.x;;
@@ -200,14 +200,15 @@ test('prepare は、選んだ項目だけを VM の中で整える', { skip }, a
 // 上限は、戻らないと決まっている呼び出しにだけ短く渡す。流し手の側は、混んだマシンで偽物の tart が遅れても過ぎない長さにする
 test('画面が止まると、撮影は上限で 124 を返し、流し手は VM と鍵を片付けて終わる', { skip }, async (t) => {
   const f = fixture(t), out = path.join(f.root, 'out'), codes = path.join(f.root, 'codes');
-  const result = await start({ ...f.env, VM_CHECKS_CALL_LIMIT: '5' }, ['run', 'm27', '--out', out, '--', 'sh', '-c',
+  const result = await start({ ...f.env, VM_CHECKS_CALL_LIMIT: '10' }, ['run', 'm27', '--out', out, '--', 'sh', '-c',
     `touch "$FAKE_TART_HOME/frozen"; export VM_CHECKS_CALL_LIMIT=1
     "$VM_SH" screenshot "$VM_NAME" "$VM_OUT_DIR/a.png"; echo "screenshot=$?" >> "$1"
     "$VM_SH" screenshot "$VM_NAME" "$VM_OUT_DIR/a.png" --window App; echo "window=$?" >> "$1"
     "$VM_SH" record "$VM_NAME" "$VM_OUT_DIR/a.mov" --seconds 1; echo "record=$?" >> "$1"
+    "$VM_SH" prepare "$VM_NAME" --japanese; echo "prepare=$?" >> "$1"
     exit 7`, 'sh', codes]);
   assert.equal(result.code, 7, result.stderr);
-  assert.equal(fs.readFileSync(codes, 'utf8'), 'screenshot=124\nwindow=124\nrecord=124\n', result.stderr);
+  assert.equal(fs.readFileSync(codes, 'utf8'), 'screenshot=124\nwindow=124\nrecord=124\nprepare=124\n', result.stderr);
   assert.match(result.stderr, /画面の撮影 \(screencapture\) が時間内に戻りません/);
   assert.match(result.stderr, /窓の一覧の問い合わせ が時間内に戻りません/);
   assert.match(result.stderr, /終了時の画面を撮れませんでした/);
@@ -228,7 +229,7 @@ test('起動の直後に画面が止まっていれば、ホストのコマン�
 
 test('録画の上限には、録る秒数を足す', { skip }, async (t) => {
   const f = fixture(t), out = path.join(f.root, 'out');
-  // 偽物の録画は 1.5 秒かかる。上限の 1 秒だけなら過ぎ、録る 10 秒を足せば収まる
+  // 偽物の録画は 4 秒かかる。上限の 1 秒だけなら過ぎ、録る 10 秒を足せば収まる
   const result = await start(f.env, ['run', 'm27', '--out', out, '--', 'sh', '-c',
     'VM_CHECKS_CALL_LIMIT=1 "$VM_SH" record "$VM_NAME" "$VM_OUT_DIR/a.mov" --seconds 10']);
   assert.equal(result.code, 0, result.stderr);
