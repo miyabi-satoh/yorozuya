@@ -81,6 +81,19 @@ test('立て直しで行は新しい端末へ移り、新しいセッションID
   });
 });
 
+test('whoami は親をたどった先頭の行も返す', () => {
+  withDb((db) => {
+    applyOp(db, 'register', { ...mac('t2', 'a'), title: 'x', parent: mac('t1', 'hub') });
+    applyOp(db, 'register', { ...mac('t3', 'b'), title: 'y', parent: mac('t2', 'a') });
+    const child = applyOp(db, 'whoami', mac('t3', 'b'));
+    assert.equal(child.parent.terminal, 't2');
+    assert.equal(child.root.terminal, 't1');
+    const top = applyOp(db, 'whoami', mac('t1', 'hub'));
+    assert.equal(top.root.id, top.self.id);
+    assert.deepEqual(applyOp(db, 'whoami', mac('t8', 'z')), { self: null, parent: null, root: null });
+  });
+});
+
 test('最終報告は行に残り、一覧に無いセッションの報告は親をユーザーとして足す', () => {
   withDb((db) => {
     const { id } = applyOp(db, 'register', { ...mac('t2', 'a'), title: 'x', parent: mac('t1', 'hub') });

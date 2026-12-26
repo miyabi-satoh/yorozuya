@@ -10,12 +10,16 @@
 //   {"kind":"unknown"}（自分が一覧に無い。依頼文に宛名があればそこへ返す）
 //   {"kind":"session","name":"my-mac-local-quiet-comet","live":true,"title":…,"sid":…}（name は SendMessage の宛名。live が false で unreachable が無ければ、親は終わっている）
 //   {"kind":"session","name":"","live":false,"unreachable":true,…}（親の行は開いているが、親のマシンがつながっていない。生死は分からない）
+// `hub` も同じ形で、親をたどった先頭が相談役（hub）のとき、その宛名を返す。artifact を見て答えてもらう問いを送る先を引くのに使う（sessions.md「artifact を見て答える問いを hub に送る」）。
+//   {"kind":"none"}（たどった先が hub でない。自分が hub のときも）。ほかは parent と同じ。
 // `claim <12桁>`・`release <12桁>`・`claims` は、着手の印を付ける・外す・並べる（sessions.md「着手のマーク」）。呼び出し元の端末から自分の行を引いて渡す。
 // 結果は JSON を標準出力に1行で出す。失敗は SKIP で終了コード 1。届かずに溜めた書き込みは {"queued":true} で終了コード 0。
 //
 // --rpc は一覧のマシンでだけ受ける（ほかのマシンで受けると、溜める・送るがその先でまた起きて輪になる）。
 
 import { reporter, unknownFlag } from './lib/cli.mjs';
+import { loadHubCwd } from './lib/config.mjs';
+import { isHubRow } from './lib/exit.mjs';
 import { addressOf, machineMap, peerName, refOf, selfWho } from './lib/fleet.mjs';
 import { isClaude, noMachinesMessage, selfId, terminalInfo } from './lib/hc.mjs';
 import { callRegistryLogged, localHost, REFUSED, registryConfig, stopUnlessUsable } from './lib/registry-client.mjs';
@@ -142,15 +146,31 @@ if (op === 'claims') {
   stopUnlessUsable(skip, outcome, { disabled: '着手の印を読めない' });
   await finish(`${JSON.stringify(outcome.result)}\n`);
 }
-if (op === 'parent') {
+// 行のセッションの宛名と生死を、parent・hub の結果の形で返す。
+function sessionResult(row, map) {
+  const base = { title: row.title, sid: row.sid, machine: row.machine };
+  // 行が開いていて、そのマシンがつながっていない（眠っているなど）: 端末を読めないので生死は分からない。
+  // 終わったと答えると子は送らずに終わり、起きた親は届かない結果を待ち続ける。SendMessage はつながったときに届くので、送らせる。
+  if (isOpenRow(row) && row.machine !== map.local && !map.connected.has(row.machine)) {
+    return { kind: 'session', name: '', live: false, unreachable: true, ...base };
+  }
+  const found = agentName(row, map);
+  const live = found.claude && isOpenRow(row);
+  return { kind: 'session', name: live ? found.name : '', live, ...base };
+}
+
+if (op === 'parent' || op === 'hub') {
   const map = machineMap();
   if (!map) skip(noMachinesMessage());
   const me = selfWho(map);
   if (!me) skip('自分の端末で claude が動いていない（HC_TERMINAL_ID の端末を引けない）');
   const outcome = callRegistryLogged(log, 'whoami', refOf(me));
   stopUnlessUsable(skip, outcome, {
-    disabled: '一覧から親を引けない。依頼文に書かれた宛名に返す',
-    failed: (reason) => `一覧から親を引けない（${reason}）。依頼文に書かれた宛名に返すか、無ければ要約の 残り: に「返信は未達」と書く`,
+    disabled: op === 'hub' ? '一覧から相談役（hub）を引けない。問いはこのペインで聞く' : '一覧から親を引けない。依頼文に書かれた宛名に返す',
+    failed: (reason) =>
+      op === 'hub'
+        ? `一覧から相談役（hub）を引けない（${reason}）。問いはこのペインで聞く`
+        : `一覧から親を引けない（${reason}）。依頼文に書かれた宛名に返すか、無ければ要約の 残り: に「返信は未達」と書く`,
   });
   // 自分の行が無い、または launch.mjs で起動した（task のラベルがある）のに題が無い: 起動の記録がまだ届いておらず（溜めたまま）、
   // 突き合わせが親をユーザーとして足しただけかもしれない。親がユーザーとは限らない。
@@ -158,19 +178,16 @@ if (op === 'parent') {
   if (!self || (self.parent == null && !self.title && me.info.labels?.task)) {
     await finish('{"kind":"unknown"}\n');
   }
+  if (op === 'hub') {
+    const { root } = outcome.result;
+    const { hubCwd, error } = loadHubCwd();
+    if (error) skip(`相談役（hub）の場所が分からない（${error}）。問いはこのペインで聞く`);
+    // root が無いのは、一覧のマシンの sessions.mjs が古いとき。
+    const underHub = root && root.id !== self.id && isHubRow(root, { local: map.local, hubCwd });
+    await finish(`${JSON.stringify(underHub ? sessionResult(root, map) : { kind: 'none' })}\n`);
+  }
   const parent = outcome.result.parent;
-  if (!parent) {
-    await finish('{"kind":"user"}\n');
-  }
-  // 親の行が開いていて、親のマシンがつながっていない（眠っているなど）: 端末を読めないので生死は分からない。
-  // 終わったと答えると子は送らずに終わり、起きた親は届かない結果を待ち続ける。SendMessage はつながったときに届くので、送らせる。
-  if (isOpenRow(parent) && parent.machine !== map.local && !map.connected.has(parent.machine)) {
-    await finish(`${JSON.stringify({ kind: 'session', name: '', live: false, unreachable: true, title: parent.title, sid: parent.sid, machine: parent.machine })}\n`);
-  }
-  const found = agentName(parent, map);
-  const live = found.claude && isOpenRow(parent);
-  const name = live ? found.name : '';
-  await finish(`${JSON.stringify({ kind: 'session', name, live, title: parent.title, sid: parent.sid, machine: parent.machine })}\n`);
+  await finish(`${JSON.stringify(parent ? sessionResult(parent, map) : { kind: 'user' })}\n`);
 }
 if (!op) skip("usage: sessions.mjs <操作> ['<引数の JSON>']");
 const outcome = callRegistryLogged(log, op, json ? readArgs(json) : {});

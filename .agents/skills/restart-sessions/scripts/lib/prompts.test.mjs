@@ -101,10 +101,12 @@ test('子への依頼の末尾に、共通の決まりと、起動先のホー�
   assert.ok(win.includes('node "C:/Users/me/.claude/skills/restart-sessions/scripts/sessions.mjs" parent'));
   assert.ok(win.includes('node "C:/Users/me/.claude/skills/restart-sessions/scripts/exit-self.mjs" <要約>'));
   const posix = withChildGuide('作業して。\n', { home: '/home/me/' });
-  assert.ok(posix.startsWith('作業して。 途中経過は送らない。問いはこのペインで聞き、答えを待つ。終わるときは "/home/me/.claude/skills/restart-sessions/exit-self.md"'));
+  assert.ok(posix.startsWith('作業して。 途中経過は送らない。問いはこのペインで聞き、答えを待つ。ただし、artifact を見て'));
+  assert.ok(posix.includes('"/home/me/.claude/skills/restart-sessions/sessions.md"'));
+  assert.ok(posix.includes('終わるときは "/home/me/.claude/skills/restart-sessions/exit-self.md"'));
 });
 
-test('起動先のホームが分からなければ、終わり方の置き場だけを足さない', () => {
+test('起動先のホームが分からなければ、artifact の問いと終わり方の決まりだけを足さない', () => {
   const rules = '作業して。 途中経過は送らない。問いはこのペインで聞き、答えを待つ。';
   assert.equal(withChildGuide('作業して。', { home: null }), rules);
   assert.equal(withChildGuide('作業して。'), rules);

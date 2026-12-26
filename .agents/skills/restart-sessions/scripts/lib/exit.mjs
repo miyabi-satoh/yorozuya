@@ -57,6 +57,17 @@ export function isHubCwd(cwd, home = homedir(), hubCwd = '') {
   return target === hub || target.startsWith(`${hub}${path.sep}`);
 }
 
+// 一覧の行が相談役（hub）か。ほかのマシンの行は、そのマシンのファイルを見られず、ホームの場所も違うので、ホームからの相対の文字で比べる。
+export function isHubRow(row, { local, home = homedir(), hubCwd = '' }) {
+  if (!row?.cwd) return false;
+  if (row.machine === local) return isHubCwd(row.cwd, home, hubCwd);
+  const fromHome = (p) => p.replaceAll('\\', '/').replace(/^(?:[a-z]:)?\/(?:users|home)\/[^/]+(?=\/|$)/i, '~').replace(/\/+$/, '');
+  const setting = hubCwd || '~/Projects/hub';
+  const hub = fromHome(setting.startsWith(`${home}${path.sep}`) ? `~/${setting.slice(home.length + 1)}` : setting);
+  const target = fromHome(row.cwd);
+  return target === hub || target.startsWith(`${hub}/`);
+}
+
 // 自分の端末を、自分から切り離したプロセスに閉じさせる。端末を kill すると自分も終わるので、
 // 新しいセッション（setsid）・stdio なし・unref の別プロセスに、少し待ってから kill と rm をさせる。
 // /exit を送らないので、終了の確認画面が出ない。

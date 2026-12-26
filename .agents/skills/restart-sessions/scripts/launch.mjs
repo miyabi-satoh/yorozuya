@@ -10,8 +10,8 @@
 //    hc run は cwd が無いと「cannot start "claude"」と program が無いような文で落ち、読み違えるため（2026-12-09 に実際に起きた）。
 // 1. 同じリポジトリ（worktree も含む）で動いている claude のセッションを、全マシン分並べる。あれば起動せずに SKIP する。
 //    渡す・新しく起動する・todo にするは、呼び出し元のセッションが決める（判断はセッションが持つ）。起動すると決めたら --alongside で流し直す。
-// 1a. 依頼（program の最後の引数）の末尾に、どの依頼にも共通の決まり（途中経過を送らない・問いはそのペインで聞く・終わり方）を足す（lib/prompts.mjs の appendChildGuide）。
-//    終わり方は、起動先のマシンの形で exit-self.md などの絶対パスを書く。起動先のホームを引けなければ、終わり方だけを足さない。
+// 1a. 依頼（program の最後の引数）の末尾に、どの依頼にも共通の決まり（途中経過を送らない・問いを聞く場所・終わり方）を足す（lib/prompts.mjs の appendChildGuide）。
+//    artifact の問いと終わり方は、起動先のマシンの形で sessions.md・exit-self.md などの絶対パスを書く。起動先のホームを引けなければ、この2つだけを足さない。
 // 1b. placement の表の「同じマシンに並べてよいリポジトリ」に無いリポジトリは、同じマシンに2つめを起動しない（--alongside でも SKIP。--on auto はそのマシンを外す）。
 //    worktree ごとのビルドの成果物で、ディスクの空きがすぐ尽きるため。同じマシンにいるのが呼び出し元だけなら、--alongside で通す（--on auto では通さない）。
 // 2. 起動は `hc run --bg --no-parent`。--no-parent は、呼び出し元の program が終わっても道連れにしないため（親が先に終わることもある）。
@@ -90,7 +90,7 @@ if (running.length && !opts.alongside) {
 
 // --on auto で選んだときは、ホームの読み替えとフォルダーの確かめが済んでいる。
 let picked = null;
-// 起動先のホーム。引けなければ null のままにし、依頼に終わり方の置き場を足さない（上の 1a）。
+// 起動先のホーム。引けなければ null のままにし、依頼に artifact の問いと終わり方の決まりを足さない（上の 1a）。
 let targetHomeDir = null;
 if (auto) {
   picked = pickMachine(map);
@@ -109,7 +109,7 @@ if (picked) {
 } else if (opts.on) {
   // ホームを引けなければ（時間切れなど）、読み替えも確かめもせずに起動する。前は引かずに起動していて、相手の形で渡されたパスなら通るため。
   const target = machineHome(opts.on);
-  if (!target) log(`${opts.on} のホームを引けない（${hcError()}）。--cwd を読み替えず、依頼に終わり方の置き場を足さずに起動する`);
+  if (!target) log(`${opts.on} のホームを引けない（${hcError()}）。--cwd を読み替えず、依頼に artifact の問いと終わり方の決まりを足さずに起動する`);
   else {
     targetHomeDir = target.home;
     const cwd = cwdOn(target);
