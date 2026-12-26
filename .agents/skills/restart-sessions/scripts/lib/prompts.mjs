@@ -38,19 +38,20 @@ export const SKILL_DIR = dirname(GUIDE).replaceAll('\\', '/');
 // 進め方の文に書いた `<skill-dir>` を、このスキルの置き場の絶対パスにする。
 const withSkillDir = (text) => text.replaceAll('<skill-dir>', SKILL_DIR);
 
-// どの子への依頼にも足す、終わり方のほかの決まり。
+// どの子への依頼にも足す、終わり方のほかの決まり。artifact を見て答える問いだけは相談役（hub）に送る（sessions.md「artifact を見て答える問いを hub に送る」）。
+// その送り先を引くスクリプトの置き場が要るので、起動先のホームを引けなければ足さない。
 const CHILD_RULES = '途中経過は送らない。問いはこのペインで聞き、答えを待つ。';
 
-// launch.mjs が起動する子への依頼の末尾に、どの依頼にも共通の決まり（途中経過を送らない・問いはそのペインで聞く・終わり方）を足す。
+// launch.mjs が起動する子への依頼の末尾に、どの依頼にも共通の決まり（途中経過を送らない・問いを聞く場所・終わり方）を足す。
 // 呼び出し元が依頼のたびに書かずに済むようにするため。
-// 終わり方の置き場は、起動先のマシンの絶対パスで書く。home は起動先のホームで、引けなければ終わり方だけを足さない。
+// 終わり方の置き場は、起動先のマシンの絶対パスで書く。home は起動先のホームで、引けなければ、ファイルの場所が要る決まり（artifact の問い・終わり方）だけを足さない。
 // skill のフォルダーは symlink で、`find` は辿らず、置き場を推すと外れるので、子が探さずに読めるようにする（2026-12-15 に Windows で2つのセッションが見つけられず、1つは親へ返さなかった）。
 // 区切りは上と同じ理由で `/` にそろえる。1行の依頼を複数行にしないよう、空白でつなぐ（複数行は貼り付けとして囲まれる。上の注）。
 export function withChildGuide(request, { home } = {}) {
   const guided = `${request.trimEnd()} ${CHILD_RULES}`;
   if (!home) return guided;
   const dir = `${String(home).replaceAll('\\', '/').replace(/\/+$/, '')}/.claude/skills/restart-sessions`;
-  return `${guided}終わるときは "${dir}/exit-self.md" に従う。親の宛名は「node "${dir}/scripts/sessions.mjs" parent」で引き、終わるのは「node "${dir}/scripts/exit-self.mjs" <要約>」。`;
+  return `${guided}ただし、artifact を見て案を選んでもらう・指摘してもらう問いは、ダイアログを出さずに "${dir}/sessions.md" の「artifact を見て答える問いを hub に送る」に従う。終わるときは "${dir}/exit-self.md" に従う。親の宛名は「node "${dir}/scripts/sessions.mjs" parent」で引き、終わるのは「node "${dir}/scripts/exit-self.mjs" <要約>」。`;
 }
 
 // launch.mjs の `-- claude [引数] "<依頼>"` の依頼に withChildGuide を当てた、新しい引数の並びを返す。

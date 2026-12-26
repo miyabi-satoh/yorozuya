@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { isHubCwd, parseExitArgs, sendMessageProblem } from './exit.mjs';
+import { isHubCwd, isHubRow, parseExitArgs, sendMessageProblem } from './exit.mjs';
 
 test('引数は --allow-background・--to-user と要約。印の順は問わず、要約が空なら null', () => {
   assert.deepEqual(parseExitArgs(['PR #12 をマージ', '済み']), { allowBackground: false, toUser: false, summary: 'PR #12 をマージ 済み' });
@@ -133,4 +133,22 @@ test('手番は message.id が両方あるときだけ分ける。同じ手番�
   assert.match(sendMessageProblem([use('s1', 'a', 'm1'), noId], '返信は未達'), /結果がまだ会話ログに無い/);
   const lines = [use('s1', 'a', 'm1'), result('s1', { success: true, message: 'sent' }), use('s2', 'b', 'm1'), bash('m1')];
   assert.match(sendMessageProblem(lines, '返信は未達'), /宛先 b）の結果がまだ会話ログに無い/);
+});
+
+test('ほかのマシンの行は、ホームの場所の違いを越えて hub か見分ける', () => {
+  const at = (cwd, hubCwd) => isHubRow({ machine: 'my-mac', cwd }, { local: 'my-linux', home: '/home/me', hubCwd });
+  assert.equal(at('/Users/me/Projects/hub'), true);
+  assert.equal(at('/Users/me/Projects/hub/sub'), true);
+  assert.equal(at('C:\\Users\\me\\Projects\\hub'), true);
+  assert.equal(at('/Users/me/Projects/hub2'), false);
+  assert.equal(at('/Users/me/Projects/app-a'), false);
+  assert.equal(at(''), false);
+  assert.equal(at('/Users/me/desk', '~/desk'), true);
+  assert.equal(at('/Users/me/Projects/hub', '~/desk'), false);
+  assert.equal(isHubRow(null, { local: 'my-linux' }), false);
+  // 設定がホームの下の絶対パスでも、ほかのマシンの行と比べられる。同じマシンの行は isHubCwd で見る。
+  const home = path.join(path.sep, 'home', 'me');
+  assert.equal(isHubRow({ machine: 'my-mac', cwd: '/Users/me/desk' }, { local: 'my-linux', home, hubCwd: path.join(home, 'desk') }), true);
+  assert.equal(isHubRow({ machine: 'my-linux', cwd: path.join(home, 'Projects', 'hub') }, { local: 'my-linux', home }), true);
+  assert.equal(isHubRow({ machine: 'my-linux', cwd: path.join(home, 'Projects', 'app-a') }, { local: 'my-linux', home }), false);
 });

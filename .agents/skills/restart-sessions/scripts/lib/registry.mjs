@@ -345,12 +345,19 @@ const OPS = {
     recordStop(db, row.id, by?.id ?? null);
     return { id: row.id, by: by?.id ?? null };
   },
-  // 自分の行と親の行。行が無ければ両方 null（親はユーザーとして扱う）。
+  // 自分の行・親の行・親をたどった先頭の行（root。自分に親が無ければ自分）。行が無ければどれも null（親はユーザーとして扱う）。
   whoami(db, args) {
     const row = findRow(db, who(args));
     if (row && args.sid) syncSid(db, row.id, args.sid);
     const self = row ? getRow(db, row.id) : null;
-    return { self, parent: self?.parent != null ? getRow(db, self.parent) : null };
+    const parent = self?.parent != null ? getRow(db, self.parent) : null;
+    let root = self;
+    const visited = new Set();
+    while (root?.parent != null && !visited.has(root.id)) {
+      visited.add(root.id);
+      root = getRow(db, root.parent);
+    }
+    return { self, parent, root };
   },
   children(db, args) {
     const row = findRow(db, who(args));
