@@ -15,7 +15,7 @@
 // 待つ側はタブを残して 0 で返る。
 //
 // 待つ側はタブの中の処理と別のプロセスなので、待つ側が打ち切られてもタブの処理は続く。
-// 置き場には job.json・output.log・started.json（始まった時刻）・exit.json ができる。
+// 置き場には job.json・output.log・started.json（始まった時刻）・exit.json ができる。開発サーバーでは settled.json（待つ側が返ってよい印）も。
 import { execFileSync, spawn } from 'node:child_process';
 import { shellFor } from './shell-choice.mjs';
 import fs from 'node:fs';
@@ -26,7 +26,7 @@ import { createRequire } from 'node:module';
 import { parseArgs } from 'node:util';
 
 const require = createRequire(import.meta.url);
-const { fromGitBashPath } = require('./commands.cjs');
+const { fromGitBashPath, tabTool } = require('./commands.cjs');
 const queue = require('./heavy-queue.cjs');
 const { INTERRUPT_GRACE_MS, readJson } = queue;
 
@@ -76,10 +76,6 @@ function hc(...args) {
     throw new Error(`hc ${args[0]}: 出力を JSON として読めない: ${String(out).trim().slice(0, 200)}`);
   }
 }
-// hc を一番先に見る。hc の端末は core を起動した環境の HERDR_ENV=1 を引き継ぐことがある
-// （restart-sessions の scripts/lib/mux.mjs と同じ見分け方）。
-const inHc = () => Boolean(process.env.HC_TERMINAL_ID);
-const inHerdr = () => !inHc() && process.env.HERDR_ENV === '1';
 const jobFile = (dir) => path.join(dir, 'job.json');
 const logFile = (dir) => path.join(dir, 'output.log');
 const exitFile = (dir) => path.join(dir, 'exit.json');
@@ -404,7 +400,7 @@ function defaultDir(label) {
 // FIX: ~/.claude/sessions/<pid>.json の name は、版によって title と関係のない `<ホスト名>-<語>-<語>` になる（2.1.352 で確認した）。
 // title を読めないとき（Herdr など）は、name が前の形（`<リポジトリ>-XX`）なら使い、違えばリポジトリの名前にする。
 function ownerName(cwd) {
-  if (inHc()) {
+  if (tabTool() === 'hc') {
     try {
       const self = hc('get', process.env.HC_TERMINAL_ID);
       const name = self.status?.app === 'claude-code' && /^([^/\s]+)\/[^/\s]+$/.exec(self.title ?? '')?.[1];
@@ -456,11 +452,11 @@ function start({ command, label, cwd, dir, expect }) {
   const bash = callerBash();
   const queueFields = { queued: true, session: process.env.CLAUDE_CODE_SESSION_ID, owner, purpose: name, expect, ticket: parentTicket() };
   const runCommand = `node "${fileURLToPath(import.meta.url)}" --runner "${jobDir}"`;
-  if (inHc()) return startInHc(jobDir, { command, cwd: jobCwd, label: tabName, bash, ...queueFields });
+  if (tabTool() === 'hc') return startInHc(jobDir, { command, cwd: jobCwd, label: tabName, bash, ...queueFields });
   const workspace = process.env.HERDR_WORKSPACE_ID ? ['--workspace', process.env.HERDR_WORKSPACE_ID] : [];
   const created = JSON.parse(herdr('tab', 'create', ...workspace, '--cwd', jobCwd, '--label', tabName, '--no-focus')).result;
   const job = { command, cwd: jobCwd, label: tabName, bash, ...queueFields, pane: created.root_pane.pane_id, tab: created.tab.tab_id };
-  fs.writeFileSync(jobFile(jobDir), JSON.stringify(job, null, 2));
+  writeJob(jobDir, job);
   // 待つ側が打ち切られても待ち直せるよう、始めにここへ出す。
   console.log(`タブ: ${tabName}（${job.tab}）\n置き場: ${jobDir}`);
   // herdr は引数を空白でつなぐので、空白を含むパスは引用したまま1つの文字列で渡す。
@@ -545,7 +541,7 @@ async function main() {
     await runner(options.runner);
     return null;
   }
-  if (!inHc() && !inHerdr()) {
+  if (!tabTool()) {
     console.error('hc の端末でも Herdr の中でもないので、タブで流せません（HC_TERMINAL_ID が無く、HERDR_ENV=1 でもない）。');
     return 2;
   }

@@ -11,7 +11,7 @@
 //   そのときは名前が空かないので、lib/hc.mjs の successorName の名前にする。
 // - 新しい端末は呼び出し元の子にしない（--no-parent）。子にすると、呼び出し元が終わったときに一緒に終わる。
 
-import { backgroundStopMessage, dialogOpen, draftPresentMessage, draftUnreadableMessage } from './lib/screen.mjs';
+import { DIALOG_STOP_MESSAGE, backgroundStopMessage, dialogOpen, draftPresentMessage, draftUnreadableMessage } from './lib/screen.mjs';
 import { existsSync } from 'node:fs';
 import { reporter } from './lib/cli.mjs';
 import { handoffProblem, restartArgs } from './lib/handoff.mjs';
@@ -85,7 +85,7 @@ if (!sid) skip(`${noSessionMessage(`端末 ${target}`)}。resume の手がかり
 const cwd = cwdOf(info);
 if (!cwd) skip(`端末 ${target} の cwd を hc から取れない。新しい端末をどこで起動するか決められないので止まる`);
 
-if (dialogOpen(readScreen(target))) skip('選択式の問い（確認画面）が開いている');
+if (dialogOpen(readScreen(target))) skip(DIALOG_STOP_MESSAGE);
 
 if (!existsSync(cwd)) skip(`端末 ${target} の cwd が無い: ${cwd}`);
 

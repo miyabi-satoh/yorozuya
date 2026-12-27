@@ -5,9 +5,9 @@
 ## 読む前に
 
 - **この skill だけでは、何も止まらない。** 鍵を見て操作を止めるのは、資源ごとの方針を持つ skill の mod と hook。鍵を置くかどうか・承認を取るか・何を止めるかも、そちらで決める
-- **input-takeover と heavy-task は、この skill を隣のフォルダーから読む。** 3つとも同じ clone への symlink で置く。コピーするなら、3つを同じ親のフォルダーに並べる
+- **input-takeover・heavy-task・vm-checks は、この skill を隣のフォルダーから読む。** 4つとも同じ clone への symlink で置く。コピーするなら、4つを同じ親のフォルダーに並べる
 - **持ち主が落ちたかを見るのは、Claude Code のセッションと、`--pid` で持ち主にしたプロセスだけ。** Claude Code の内部のファイル（`~/.claude/sessions/<pid>.json`）からセッションのプロセスを引く。公開された API ではないので、バージョンによって読めなくなりうる。読めなければ、見込みの時刻だけで外れる
-- **実物で通したのは macOS（Claude Code 2.1.332・Node.js）だけ。** 取り合いはファイルを排他で作成できるか（`O_EXCL`）で決めるので、Windows・Linux でも同じに動くはずだが、試していない
+- **セッションの鍵を実物で確認したのは macOS（Claude Code 2.1.332・Node.js）だけ。** 取り合いはファイルを排他で作成できるか（`O_EXCL`）で決め、Linux と Windows 11 ではテストで確認した。プロセスが持つ鍵（vm-checks）と重い処理の列（heavy-task）は、3つの OS の実物で確認した
 
 ## できること
 

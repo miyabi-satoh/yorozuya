@@ -60,6 +60,21 @@ async function until(what, done) {
   }
 }
 const textOf = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '');
+const writeJob = (dir, job) => fs.writeFileSync(path.join(dir, 'job.json'), JSON.stringify(job));
+const readJson = (dir, name) => JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
+// 大きい処理を1つずつにする設定を、列のホームに置く。
+function oneBigAtATime(home) {
+  fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.claude', 'heavy-queue.json'), JSON.stringify({ big: 1 }));
+}
+// 名前 name のセッション（pid 999）の記録を置いたホームと、そのセッションから呼ぶ環境。
+function homeWithSession(name) {
+  const home = tmp();
+  fs.mkdirSync(path.join(home, '.claude', 'sessions'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.claude', 'sessions', '999.json'), JSON.stringify({ name }));
+  return home;
+}
+const asSession = (env, home) => ({ ...env, HOME: home, USERPROFILE: home, CLAUDE_PID: '999' });
 
 // 偽物の hc・herdr を置いた bin と、偽物が書き残す state。中身は run-in-tab.fake-tools.cjs。
 // bin は道具ごとに1つを使い回す（node を写すと1つ 100MB を超え、テストごとに作ると /tmp の割り当てを使い切る）。
@@ -126,7 +141,7 @@ test('出力と終了コードを残し、終わったらタブを閉じる', ()
   assert.match(log, /\$ echo out/);
   assert.match(log, /^out$/m);
   assert.match(log, /^err$/m);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'exit.json'), 'utf8')).code, 3);
+  assert.equal(readJson(dir, 'exit.json').code, 3);
   assert.equal(fs.existsSync(path.join(state, 'closed')), true);
 });
 
@@ -140,25 +155,25 @@ test('シグナルで落ちた処理は、シグナルの名前を残す', posix
 
 test('タブの側が止められたら、受けたシグナルを残す', posixSignals, async () => {
   const dir = tmp();
-  fs.writeFileSync(path.join(dir, 'job.json'), JSON.stringify({ command: 'sleep 30', cwd: dir }));
+  writeJob(dir, { command: 'sleep 30', cwd: dir });
   const child = spawn('node', [script, '--runner', dir], { stdio: 'ignore', env: { ...process.env, SHELL: '/bin/sh' } });
   // runner は、コマンドをログに書いてすぐ起動する。
   await until('コマンドが始まらない', () => textOf(path.join(dir, 'output.log')).includes('$ sleep 30'));
   child.kill('SIGHUP');
   await new Promise((resolve) => child.on('exit', resolve));
-  const result = JSON.parse(fs.readFileSync(path.join(dir, 'exit.json'), 'utf8'));
+  const result = readJson(dir, 'exit.json');
   assert.equal(result.interruptedBy, 'SIGHUP');
   assert.equal(result.signal, 'SIGHUP');
 });
 
 test('止める知らせを無視する処理でも、理由を残して終わる', posixSignals, async () => {
   const dir = tmp();
-  fs.writeFileSync(path.join(dir, 'job.json'), JSON.stringify({ command: "trap '' HUP; sleep 30 & echo $! > pid; wait", cwd: dir }));
+  writeJob(dir, { command: "trap '' HUP; sleep 30 & echo $! > pid; wait", cwd: dir });
   const child = spawn('node', [script, '--runner', dir], { stdio: 'ignore', env: { ...process.env, SHELL: '/bin/sh' } });
   await until('コマンドが始まらない', () => textOf(path.join(dir, 'pid')).trim());
   child.kill('SIGHUP');
   await new Promise((resolve) => child.on('exit', resolve));
-  const result = JSON.parse(fs.readFileSync(path.join(dir, 'exit.json'), 'utf8'));
+  const result = readJson(dir, 'exit.json');
   assert.equal(result.interruptedBy, 'SIGHUP');
   assert.equal(result.signal, 'SIGKILL');
   const grandchild = Number(fs.readFileSync(path.join(dir, 'pid'), 'utf8'));
@@ -178,7 +193,7 @@ test('止める知らせを無視する処理でも、理由を残して終わ�
 test('待ち直すと、終わった処理の結果を読める', () => {
   const { env } = fakeHerdr();
   const dir = tmp();
-  fs.writeFileSync(path.join(dir, 'job.json'), JSON.stringify({ pane: 'w1:p1', tab: 'w1:t1' }));
+  writeJob(dir, { pane: 'w1:p1', tab: 'w1:t1' });
   fs.writeFileSync(path.join(dir, 'output.log'), 'done\n');
   fs.writeFileSync(path.join(dir, 'exit.json'), JSON.stringify({ code: 0, signal: null, seconds: 1 }));
   const result = run(env, '--attach', dir);
@@ -214,7 +229,7 @@ test('終わりを記録しないままタブが閉じられたら、そう報�
   const { env, state } = fakeHerdr();
   fs.writeFileSync(path.join(state, 'gone'), '');
   const dir = tmp();
-  fs.writeFileSync(path.join(dir, 'job.json'), JSON.stringify({ pane: 'w1:p1', tab: 'w1:t1' }));
+  writeJob(dir, { pane: 'w1:p1', tab: 'w1:t1' });
   const result = run(env, '--attach', dir);
   assert.equal(result.status, 125);
   assert.match(result.stdout, /タブが閉じられました/);
@@ -222,10 +237,8 @@ test('終わりを記録しないままタブが閉じられたら、そう報�
 
 test('タブ名の頭に、作ったセッションの名前を付ける', () => {
   const { env, state } = fakeHerdr();
-  const home = tmp();
-  fs.mkdirSync(path.join(home, '.claude', 'sessions'), { recursive: true });
-  fs.writeFileSync(path.join(home, '.claude', 'sessions', '999.json'), JSON.stringify({ name: 'repo-ab' }));
-  assert.equal(run({ ...env, HOME: home, USERPROFILE: home, CLAUDE_PID: '999' }, '--label', '検査', '--', 'exit 0').status, 0);
+  const home = homeWithSession('repo-ab');
+  assert.equal(run(asSession(env, home), '--label', '検査', '--', 'exit 0').status, 0);
   assert.match(fs.readFileSync(path.join(state, 'create-args'), 'utf8'), /^repo-ab: 検査$/m);
 });
 
@@ -241,14 +254,12 @@ test('セッションの名前が無ければ、リポジトリの名前を付�
 // self は呼び出し元の端末（hc get の結果）、name は ~/.claude/sessions/<pid>.json の名前。
 function hcTabLabel({ self, name }) {
   const { env, state, calls } = fakeHc();
-  const home = tmp();
+  const home = homeWithSession(name);
   const repo = path.join(tmp(), 'my-repo');
   fs.mkdirSync(repo);
   spawnSync('git', ['init', '-q'], { cwd: repo });
-  fs.mkdirSync(path.join(home, '.claude', 'sessions'), { recursive: true });
-  fs.writeFileSync(path.join(home, '.claude', 'sessions', '999.json'), JSON.stringify({ name }));
   if (self) fs.writeFileSync(path.join(state, 'self'), JSON.stringify(self));
-  const result = run({ ...env, HOME: home, USERPROFILE: home, CLAUDE_PID: '999' }, '--cwd', repo, '--label', 'build', '--', 'exit 0');
+  const result = run(asSession(env, home), '--cwd', repo, '--label', 'build', '--', 'exit 0');
   assert.equal(result.status, 0, result.stderr);
   return / --label run_in_tab=(.*?) -- /.exec(calls().find((line) => line.startsWith('run ')))[1];
 }
@@ -290,7 +301,7 @@ test('hc の端末でも Herdr の中でもなければ流さない', () => {
 
 test('Herdr のタブでは、置き場にログがあっても続けて流す', () => {
   const dir = tmp();
-  fs.writeFileSync(path.join(dir, 'job.json'), JSON.stringify({ command: 'echo again', cwd: dir, pane: 'w1:p1', tab: 'w1:t1' }));
+  writeJob(dir, { command: 'echo again', cwd: dir, pane: 'w1:p1', tab: 'w1:t1' });
   fs.writeFileSync(path.join(dir, 'output.log'), 'first\n');
   const result = spawnSync('node', [script, '--runner', dir], { encoding: 'utf8', env: { ...process.env, SHELL: '/bin/sh' } });
   assert.equal(result.status, 0);
@@ -303,7 +314,7 @@ test('hc の端末では、HERDR_ENV=1 があっても hc の新しい端末で 
   const result = run({ ...env, CLAUDE_PID: '' }, '--dir', dir, '--label', 'dev-server', '--cwd', dir, '--', 'echo out; exit 4');
   assert.equal(result.status, 4);
   assert.match(fs.readFileSync(path.join(dir, 'output.log'), 'utf8'), /^out$/m);
-  const job = JSON.parse(fs.readFileSync(path.join(dir, 'job.json'), 'utf8'));
+  const job = readJson(dir, 'job.json');
   assert.equal(job.hc, 't9');
   const started = calls().find((line) => line.startsWith('run '));
   // runner はシェルを挟まず端末のプログラムにする。呼び出し元が終わっても止めず、終わりの知らせは打ち込ませない。
@@ -317,18 +328,16 @@ test('Windows では、呼び出し元の環境で見つけた Git Bash を job.
   const [found] = shellFor('', process.platform, process.env, fs.existsSync);
   const result = run({ ...env, CLAUDE_PID: '' }, '--dir', dir, '--cwd', dir, '--', 'exit 0');
   assert.equal(result.status, 0);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'job.json'), 'utf8')).bash, windows && found !== 'pwsh' ? found : undefined);
+  assert.equal(readJson(dir, 'job.json').bash, windows && found !== 'pwsh' ? found : undefined);
 });
 
 test('hc の端末を作れなければ、job.json を残さない（同じ置き場で流し直せる）', () => {
   const { env, state } = fakeHc();
   const dir = tmp();
-  const home = tmp();
-  fs.mkdirSync(path.join(home, '.claude', 'sessions'), { recursive: true });
-  fs.writeFileSync(path.join(home, '.claude', 'sessions', '999.json'), JSON.stringify({ name: 'repo-ab' }));
+  const home = homeWithSession('repo-ab');
   // 試す名前（repo-ab, repo-ab-2 … repo-ab-20）を全部使用中にする。
   for (let n = 1; n <= 20; n += 1) fs.writeFileSync(path.join(state, `taken-repo-ab${n === 1 ? '' : `-${n}`}`), '');
-  const result = run({ ...env, HOME: home, USERPROFILE: home, CLAUDE_PID: '999' }, '--dir', dir, '--label', '検査', '--', 'exit 0');
+  const result = run(asSession(env, home), '--dir', dir, '--label', '検査', '--', 'exit 0');
   assert.notEqual(result.status, 0);
   assert.equal(fs.existsSync(path.join(dir, 'job.json')), false);
 });
@@ -337,7 +346,7 @@ test('runner は job.json の bash で流し、使ったシェルをログに残
   const [bash] = shellFor('', process.platform, process.env, fs.existsSync);
   if (bash === 'pwsh') return t.skip('Git Bash が無い');
   const dir = tmp();
-  fs.writeFileSync(path.join(dir, 'job.json'), JSON.stringify({ command: 'echo $((1+2))', cwd: dir, bash }));
+  writeJob(dir, { command: 'echo $((1+2))', cwd: dir, bash });
   // タブの側では PATH と ProgramFiles から Git Bash を見つけられない環境にする（Windows の環境変数は大文字小文字を区別しないので、PATH の綴りを1つにする）。
   const tabEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(path|programfiles|claude_code_git_bash_path)$/i.test(key)));
   const result = spawnSync(process.execPath, [script, '--runner', dir], { encoding: 'utf8', env: { ...tabEnv, PATH: path.dirname(process.execPath), ProgramFiles: path.join(dir, 'none') } });
@@ -349,12 +358,10 @@ test('runner は job.json の bash で流し、使ったシェルをログに残
 
 test('hc の名前が使われていれば、-2 を付けて作り直す', () => {
   const { env, state, calls } = fakeHc();
-  const home = tmp();
-  fs.mkdirSync(path.join(home, '.claude', 'sessions'), { recursive: true });
-  fs.writeFileSync(path.join(home, '.claude', 'sessions', '999.json'), JSON.stringify({ name: 'repo-ab' }));
+  const home = homeWithSession('repo-ab');
   // タブ名「repo-ab: 検査」は、日本語が落ちて repo-ab になる。
   fs.writeFileSync(path.join(state, 'taken-repo-ab'), '');
-  const result = run({ ...env, HOME: home, USERPROFILE: home, CLAUDE_PID: '999' }, '--label', '検査', '--', 'exit 0');
+  const result = run(asSession(env, home), '--label', '検査', '--', 'exit 0');
   assert.equal(result.status, 0);
   const names = calls()
     .filter((line) => line.startsWith('run '))
@@ -380,7 +387,7 @@ test('hc の端末が終わりを記録しないまま終わった・消えた�
     const { env, state } = fakeHc();
     fs.writeFileSync(path.join(state, mark), '');
     const dir = tmp();
-    fs.writeFileSync(path.join(dir, 'job.json'), JSON.stringify({ hc: 't9' }));
+    writeJob(dir, { hc: 't9' });
     const result = run(env, '--attach', dir);
     assert.equal(result.status, 125);
     assert.match(result.stdout, /タブが閉じられました/);
@@ -390,7 +397,7 @@ test('hc の端末が終わりを記録しないまま終わった・消えた�
 test('hc に端末の状態を聞いている間に処理が終わり、答えが遅れても、終わりの記録を読む', () => {
   const { env, state } = fakeHc();
   const dir = tmp();
-  fs.writeFileSync(path.join(dir, 'job.json'), JSON.stringify({ hc: 't9' }));
+  writeJob(dir, { hc: 't9' });
   fs.writeFileSync(path.join(state, 'finish-during-get'), path.join(dir, 'exit.json'));
   const result = run(env, '--attach', dir);
   assert.equal(result.status, 0, result.stdout);
@@ -399,8 +406,7 @@ test('hc に端末の状態を聞いている間に処理が終わり、答え�
 test('列に並び、番が来たら始める。--expect は始まってから数え、終われば列から外れる', async () => {
   const { env, state } = fakeHc();
   const options = { home: state };
-  fs.mkdirSync(path.join(state, '.claude'), { recursive: true });
-  fs.writeFileSync(path.join(state, '.claude', 'heavy-queue.json'), JSON.stringify({ big: 1 }));
+  oneBigAtATime(state);
   const ahead = queue.join({ process: process.pid, size: 'big', what: '先の処理' }, options);
   queue.start(ahead.id, options);
   const dir = tmp();
@@ -430,7 +436,7 @@ test('列に並び、番が来たら始める。--expect は始まってから�
     assert.equal(job.label, 'CI');
     assert.equal(job.state, 'running');
     assert.match(log, new RegExp(`^id=${job.id}$`, 'm'));
-    assert.ok(JSON.parse(fs.readFileSync(path.join(dir, 'exit.json'), 'utf8')).waitedSeconds >= 3);
+    assert.ok(readJson(dir, 'exit.json').waitedSeconds >= 3);
     assert.deepEqual(queue.read(options), []);
   } catch (error) {
     const failed = new Error(`${error.message}\n${record()}`, { cause: error });
@@ -453,23 +459,22 @@ test('並んだ処理の中から作ったタブは、その枠で流す', () =>
   const dir = tmp();
   const result = run({ ...env, HEAVY_QUEUE_ID: outer.id }, '--dir', dir, '--', 'node -e 0');
   assert.equal(result.status, 0, result.stdout);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'job.json'), 'utf8')).ticket, outer.id);
+  assert.equal(readJson(dir, 'job.json').ticket, outer.id);
   assert.deepEqual(queue.read(options).map((job) => job.id), [outer.id]);
 });
 
 test('順番を待っている間に止められたら、流さずに理由を残す', posixSignals, async () => {
   const home = tmp();
   const options = { home };
-  fs.mkdirSync(path.join(home, '.claude'));
-  fs.writeFileSync(path.join(home, '.claude', 'heavy-queue.json'), JSON.stringify({ big: 1 }));
+  oneBigAtATime(home);
   queue.start(queue.join({ process: process.pid, size: 'big' }, options).id, options);
   const dir = tmp();
-  fs.writeFileSync(path.join(dir, 'job.json'), JSON.stringify({ command: 'node -e 0', cwd: dir }));
+  writeJob(dir, { command: 'node -e 0', cwd: dir });
   const child = spawn('node', [script, '--runner', dir], { stdio: 'ignore', env: { ...process.env, HOME: home, SHELL: '/bin/sh' } });
   await until('列に並ばない', () => queue.read(options).length === 2);
   child.kill('SIGHUP');
   await new Promise((resolve) => child.on('exit', resolve));
-  const result = JSON.parse(fs.readFileSync(path.join(dir, 'exit.json'), 'utf8'));
+  const result = readJson(dir, 'exit.json');
   assert.equal(result.interruptedBy, 'SIGHUP');
   assert.match(result.error, /順番を待っている間/);
   assert.equal(queue.read(options).length, 1);
@@ -483,8 +488,7 @@ test('動き続けるものは、大きい処理が動いていても始まり�
   fs.writeFileSync(path.join(cwd, 'serve.cjs'), "setInterval(() => require('node:fs').existsSync('go') && process.exit(), 50); setTimeout(() => process.exit(), 20000);");
   spawnSync('git', ['init', '-q'], { cwd });
   const dir = tmp();
-  fs.mkdirSync(path.join(state, '.claude'), { recursive: true });
-  fs.writeFileSync(path.join(state, '.claude', 'heavy-queue.json'), JSON.stringify({ big: 1 }));
+  oneBigAtATime(state);
   const busy = queue.join({ process: process.pid, size: 'big', what: 'build' }, { home: state });
   queue.start(busy.id, { home: state });
   // 並んでしまったら終わらないので、時間を切る。

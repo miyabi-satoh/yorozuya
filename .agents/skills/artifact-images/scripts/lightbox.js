@@ -51,6 +51,7 @@
   let full = false;
   let restore = null;
 
+  const isPress = (event) => event.key === 'Enter' || event.key === ' ';
   const canZoom = (el) => el instanceof HTMLImageElement && el.matches(SELECTOR) && !el.closest(EXCLUDED);
 
   function captionOf(el) {
@@ -200,7 +201,7 @@
   }, true);
   window.addEventListener('keydown', (event) => {
     if (!dialog.open) {
-      if ((event.key === 'Enter' || event.key === ' ') && canZoom(event.target)) {
+      if (isPress(event) && canZoom(event.target)) {
         event.preventDefault();
         event.stopPropagation();
         if (!event.repeat) open(event.target);
@@ -209,7 +210,7 @@
     }
     event.stopPropagation();
     // 画像を開いた Enter を押し続けても、フォーカスの移った「閉じる」を押さない。
-    if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
+    if (event.repeat && isPress(event)) event.preventDefault();
     const [dx, dy] = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key] ?? [0, 0];
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !(dx || dy)) return;
     // 実際のサイズで画像の所にフォーカスがあれば、矢印キーはスクロールに使う。ブラウザーに任せると、動かないもの（WebKit）がある。

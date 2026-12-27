@@ -16,10 +16,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { CONFIG_PATH, commandSegments, hasPrePushHookAt, heavySegments, isPlaceholder, loadConfig, segmentContext } = require('./commands.cjs');
+const { CONFIG_PATH, QUEUED, commandSegments, hasPrePushHookAt, heavySegments, isPlaceholder, loadConfig, segmentContext, tabTool } = require('./commands.cjs');
 const queue = require('./heavy-queue.cjs');
-
-const QUEUED = new Set(['tab', 'queue']);
 
 // 重い処理が含まれるか（別の端末や列に並ぶ形で流すものも含む）。ship-to-main のマージのスクリプトも使う。
 function isHeavy(input, config, prePush, context) {
@@ -29,14 +27,6 @@ function isHeavy(input, config, prePush, context) {
 
 function output(hookSpecificOutput) {
   process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...hookSpecificOutput } }));
-}
-
-// 重い処理を流す別の端末の道具。hc を一番先に見る (hc の端末は core を起動した環境の HERDR_ENV=1 を引き継ぐことがある。
-// restart-sessions の scripts/lib/mux.mjs と同じ見分け方)。
-function tabTool() {
-  if (process.env.HC_TERMINAL_ID) return 'hc';
-  if (process.env.HERDR_ENV === '1') return 'Herdr';
-  return null;
 }
 
 const scriptPath = (name, dir = __dirname) => path.join(dir, name).replace(/\\/g, '/');

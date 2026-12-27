@@ -14,9 +14,10 @@ process.env.HEAVY_QUEUE_DISK_GB = '100';
 const queue = require('./heavy-queue.cjs');
 
 const CLI = path.join(__dirname, 'heavy-queue.cjs');
-const MINUTE = 60_000;
+const { MINUTE } = queue;
 const CONFIG = { big: 2, diskFloorGB: 5 };
 const ONE = { ...CONFIG, big: 1 };
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const dirs = [];
 after(() => dirs.forEach((dir) => fs.rmSync(dir, { recursive: true, force: true })));
@@ -67,7 +68,7 @@ test('ディスクを待った後に枠を待つことになったら、待っ�
   const turn = queue.takeTurn({ command: 'cargo test', root: dir.home }, { options: dir, signal: abort.signal });
   const second = () => queue.read(dir).find(({ id }) => id !== first.id);
   queue.update(second().id, { note: 'x' }, dir);
-  for (let i = 0; i < 250 && second().note; i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+  for (let i = 0; i < 250 && second().note; i += 1) await sleep(20);
   const { note } = second();
   abort.abort(new Error('止めた'));
   await assert.rejects(turn, /止めた/);
@@ -278,7 +279,7 @@ test('枠が空くまで待ち、空いたら始める', async () => {
   assert.equal(first.state, 'running');
   const said = [];
   const second = queue.takeTurn({ command: 'cargo test', root: dir.home }, { options: dir, say: (text) => said.push(text) });
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  await sleep(200);
   assert.equal(queue.read(dir).filter((job) => job.state === 'running').length, 1);
   assert.match(said[0], /大きい処理の枠が空くのを待っている/);
   assert.equal(said.length, 1, '同じことを繰り返し言わない');
@@ -310,7 +311,7 @@ test('ディスクの空きが戻るまで待ち、戻ったら始める', async
   process.env.HEAVY_QUEUE_DISK_GB = '1';
   try {
     const turn = queue.takeTurn({ command: 'cargo build', root: dir.home }, { options: dir });
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await sleep(100);
     assert.match(queue.read(dir)[0].note, /ディスクの空き/);
     process.env.HEAVY_QUEUE_DISK_GB = '100';
     assert.equal((await turn).note, undefined);
@@ -335,7 +336,7 @@ test('列のファイルが消されても、並び直して始まる', async ()
   const dir = { home: home({ big: 1 }) };
   await queue.takeTurn({ command: 'cargo build', root: dir.home }, { options: dir });
   const second = queue.takeTurn({ command: 'cargo test', root: dir.home }, { options: dir });
-  await new Promise((resolve) => setTimeout(resolve, 60));
+  await sleep(60);
   fs.rmSync(path.join(dir.home, '.claude', 'locks', 'heavy-queue.json'));
   assert.equal((await second).state, 'running');
 });
@@ -362,7 +363,7 @@ test('コマンド: run は、動き続けるものを並ばせずに流し、�
   const busy = queue.join({ process: process.pid, size: 'big', what: 'build' }, { home: dir });
   queue.start(busy.id, { home: dir });
   const child = spawn(process.execPath, [CLI, 'run', '--', 'sh serve.sh; true'], { cwd: dir, stdio: 'ignore', env: { ...process.env, HOME: dir, HEAVY_QUEUE_ID: '' } });
-  const pause = () => new Promise((resolve) => setTimeout(resolve, 50));
+  const pause = () => sleep(50);
   // 大きい処理が動いていても始まる。並んでしまったら、ここで失敗にする。
   for (let i = 0; i < 400 && !(fs.existsSync(path.join(dir, 'trapped')) && fs.existsSync(path.join(dir, 'pid')) && fs.readFileSync(path.join(dir, 'pid'), 'utf8').trim()); i += 1) await pause();
   const grandchild = fs.existsSync(path.join(dir, 'pid')) ? Number(fs.readFileSync(path.join(dir, 'pid'), 'utf8')) : 0;

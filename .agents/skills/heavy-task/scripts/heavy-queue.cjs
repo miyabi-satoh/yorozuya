@@ -240,15 +240,17 @@ function leaveOf(pid, options = {}) {
   return change(options, (jobs) => take(jobs, (other) => other.process === pid));
 }
 
+// [[日-]時:]分:秒 を秒にする。days は日の部分（無ければ undefined）、clock は残り。
+const clockSeconds = (days, clock) => Number(days ?? 0) * 86400 + clock.split(':').reduce((sum, part) => sum * 60 + Number(part), 0);
+
 // 動いてからの秒数。読めなければ null。
 function processAgeSeconds(pid) {
   if (process.platform === 'win32') {
     const text = powershell(`[int]((Get-Date) - (Get-Process -Id ${pid} -ErrorAction Stop).StartTime).TotalSeconds`);
     return text === null || !/^\d+$/.test(text.trim()) ? null : Number(text.trim());
   }
-  // [[日-]時:]分:秒
-  const match = /^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)$/.exec((run('ps', ['-o', 'etime=', '-p', String(pid)]) ?? '').trim());
-  return match ? (Number(match[1] ?? 0) * 24 + Number(match[2] ?? 0)) * 3600 + Number(match[3]) * 60 + Number(match[4]) : null;
+  const match = /^(?:(\d+)-(?=\d+:\d+:))?((?:\d+:)?\d+:\d+)$/.exec((run('ps', ['-o', 'etime=', '-p', String(pid)]) ?? '').trim());
+  return match ? clockSeconds(match[1], match[2]) : null;
 }
 
 // 受け持ちのプロセスが落ち、その pid をほかのプロセスが使っている処理を外す。残すと、枠が空かないままになる。
@@ -312,8 +314,10 @@ function runId(repo, root, command) {
   return crypto.createHash('sha256').update(JSON.stringify([repo, top ? path.relative(top, root) : root, plain])).digest('hex').slice(0, 16);
 }
 
+const remembered = (run, options) => readJson(historyFile(options))?.[run];
+
 function usual(run, options = {}) {
-  const entry = readJson(historyFile(options))?.[run];
+  const entry = remembered(run, options);
   return { ms: Array.isArray(entry?.runs) && entry.runs.length > 0 ? Math.max(...entry.runs) : null, vm: Boolean(entry?.vm) };
 }
 
@@ -327,8 +331,8 @@ function median(values) {
 // 覚えている長さがあれば、その中央値だけで見る。無ければ --expect で見る。--expect には普段の2倍ほどを書く決まり（SKILL.md）なので、半分を普段の長さとみなす。
 function tooLong(fields, expectMinutes, options = {}) {
   if (!fields) return null;
-  const usualMs = median(readJson(historyFile(options))?.[fields.run]?.runs ?? []);
-  if (usualMs !== null) return usualMs > SPLIT_MS ? `最近うまく終わった回の中央値が ${Math.round(usualMs / MINUTE)} 分` : null;
+  const usualMs = median(remembered(fields.run, options)?.runs ?? []);
+  if (usualMs !== null) return usualMs > SPLIT_MS ? `最近うまく終わった回の中央値が ${mins(usualMs)} 分` : null;
   return (expectMinutes * MINUTE) / 2 > SPLIT_MS ? `--expect が ${expectMinutes} 分（普段の2倍を書く決まりなので、普段は ${Math.round(expectMinutes / 2)} 分ほど）` : null;
 }
 
@@ -365,7 +369,7 @@ function processTable() {
     const match = /^\s*(\d+)\s+(\d+)\s+(?:(\d+)\s+)?(?:(\d+)-)?([\d:.]+)\s*$/.exec(line);
     // Windows の pid 0 は、CPU の空き時間を自分の分として持つ。
     if (!match || match[1] === '0') continue;
-    table.set(Number(match[1]), { parent: Number(match[2]), group: match[3] && Number(match[3]), seconds: Number(match[4] ?? 0) * 86400 + match[5].split(':').reduce((sum, part) => sum * 60 + Number(part), 0) });
+    table.set(Number(match[1]), { parent: Number(match[2]), group: match[3] && Number(match[3]), seconds: clockSeconds(match[4], match[5]) });
   }
   return table;
 }
@@ -591,7 +595,7 @@ async function takeTurn(input, { say = () => {}, signal, deadline = Infinity, op
           measure(jobs, mine, now);
           show(`枠は空いているが、${reason}ので待っている（列の id: ${job.id}）`);
           if (mine.note !== reason) update(job.id, { note: reason }, options);
-          if (now - openSince >= STUCK_MS) await notifyOnce('blocked', `重い処理を ${Math.round((now - openSince) / MINUTE)} 分始められない。${reason}。待っているのは「${mine.label ?? mine.what}」（${mine.repo}）`, options);
+          if (now - openSince >= STUCK_MS) await notifyOnce('blocked', `重い処理を ${mins(now - openSince)} 分始められない。${reason}。待っているのは「${mine.label ?? mine.what}」（${mine.repo}）`, options);
         } else {
           const started = start(job.id, options);
           if (started) return started;
@@ -654,7 +658,7 @@ function watchOverrun(job, options = {}) {
       timer.unref();
       return;
     }
-    void notifyOnce(`overrun-${job.id}`, `「${job.label ?? job.what}」（${job.repo}${job.name ? `、${job.name}` : ''}）が ${Math.round(limit / MINUTE)} 分たっても終わらず、枠を使い続けている。詰まっていないか、持ち主のセッションに聞く`, options);
+    void notifyOnce(`overrun-${job.id}`, `「${job.label ?? job.what}」（${job.repo}${job.name ? `、${job.name}` : ''}）が ${mins(limit)} 分たっても終わらず、枠を使い続けている。詰まっていないか、持ち主のセッションに聞く`, options);
   };
   timer = setTimeout(check, limit);
   timer.unref();
