@@ -80,6 +80,9 @@ function loadLocks() {
   return require(path.join(__dirname, '..', '..', 'machine-locks', 'scripts', 'locks.cjs'));
 }
 
+// run-in-tab.mjs の既定の置き場の親。1回ごとのフォルダーに、コマンドと始まり・終わりの記録が残る。
+const runsRoot = () => path.join(os.tmpdir(), 'run-in-tab');
+
 const homeOf = (options) => options.home ?? os.homedir();
 const nowOf = (options) => options.now ?? Date.now();
 const locksOf = (options) => options.locks ?? loadLocks();
@@ -814,4 +817,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { INTERRUPT_GRACE_MS, MINUTE, OWN_GROUP, STATUS_CONTROL_C_EXIT, TICKET, configOf, currentTicket, describe, drainGroup, holdReason, idleJobs, isResident, join, leave, leaveOf, markIdle, prune, read, readJson, sampleCpu, signalTree, start, takeTurn, top, turns, update, watchOverrun, wouldWait, yieldToUser };
+module.exports = { INTERRUPT_GRACE_MS, MINUTE, OWN_GROUP, STATUS_CONTROL_C_EXIT, TICKET, configOf, currentTicket, describe, drainGroup, holdReason, idleJobs, isResident, join, leave, leaveOf, markIdle, prune, read, readJson, repoName, runsRoot, sampleCpu, signalTree, start, takeTurn, top, turns, update, watchOverrun, wouldWait, yieldToUser };

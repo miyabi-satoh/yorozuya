@@ -525,6 +525,7 @@ const LIGHT_TOOLS = new Set(
 //     後ろに別の処理があれば（サーバーを裏で動かして流すテストなど）、それが終わるのを待つ。
 //   outside: 仕事をデーモンにさせるもの（docker）を含むか。
 //   keys: 処理の種類の名前。
+//   steps: 流れる重い処理を、順に { key, command, cwd } で。重い処理が1つも無ければ、軽いと言い切れないもの。スクリプトやレシピとその中身がどちらも重いときは、外側だけ。
 function classify(command, cwd, extraLight = []) {
   let config;
   try {
@@ -550,14 +551,18 @@ function classify(command, cwd, extraLight = []) {
   const queued = [...heavy, ...unknown];
   const last = working.at(-1) ?? heavy.at(-1);
   const residentHere = (segment) => isListed('resident', segment, context, config);
-  const named = heavy.length > 0 ? heavy.map(({ key }) => key) : unknown.map(({ words }) => words.filter((word) => !word.startsWith('-')).slice(0, 2).map(baseName).join(' '));
+  const nameOf = (words) => words.filter((word) => !word.startsWith('-')).slice(0, 2).map(baseName).join(' ');
+  const named = heavy.length > 0 ? heavy.map(({ key }) => key) : unknown.map(({ words }) => nameOf(words));
   const short = (key) => key.split(' ').map((word) => (/[\\/]/.test(word) ? baseName(word) : word)).join(' ');
+  const inHeavy = ({ outer }) => Boolean(outer) && (known.has(outer.words.join(' ')) || inHeavy(outer));
+  const steps = heavy.length > 0 ? heavy.filter((segment) => !inHeavy(segment)) : unknown;
   return {
     queue: queued.some((segment) => !residentHere(segment)),
     resident: Boolean(last && residentHere(last)),
     vm: queued.some(({ words, vm }) => vm || isVm(words)),
     outside: queued.some(({ words }) => isOutside(words)),
     keys: [...new Set(named.map(short))],
+    steps: steps.map(({ key, words, cwd: dir }) => ({ key: short(key ?? nameOf(words)), command: words.join(' '), cwd: dir })),
   };
 }
 

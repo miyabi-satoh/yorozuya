@@ -433,7 +433,7 @@ test('設定に無い just のレシピは、流れるコマンドで見る', { 
 test('列に並ぶか・種類の名前・動き続けるものを見分ける', () => {
   const dir = projectWith(JSON.stringify({ heavy: ['just ci'], light: ['node wait.mjs'], resident: ['just serve'] }));
   assert.equal(spawnSync('git', ['init', '-q', dir]).status, 0);
-  assert.deepEqual(classify('sleep 5; gh run watch 1', dir), { queue: false, resident: false, vm: false, outside: false, keys: [] });
+  assert.deepEqual(classify('sleep 5; gh run watch 1', dir), { queue: false, resident: false, vm: false, outside: false, keys: [], steps: [] });
   for (const command of ['gh run watch 1 2>&1 | tail', 'echo x >&2', 'gh pr view &> log', 'if [[ a == b && -n "$x" ]]; then sleep 1; fi', 'for ((i = 0; i < 3; i++)); do sleep $((i * 2)); done', 'echo $((now - start))', 'while [ $(($(date +%s) - $(stat -c %Y log))) -lt 60 ]; do sleep 5; done', 'echo $((now - start)) && sleep $(( (a + b) * 2 ))', '{ sleep 1; }']) {
     assert.equal(classify(command, dir).queue, false, command);
   }
@@ -459,6 +459,14 @@ test('列に並ぶか・種類の名前・動き続けるものを見分ける',
   assert.equal(classify('node other.mjs', dir, [{ regex: '(' }]).queue, true, '読めない light は無いものとする');
   assert.deepEqual(classify('node --x scripts/other.mjs a', dir).keys, ['node other.mjs']);
   assert.deepEqual(classify('just ci && cargo test --lib', dir).keys, ['just ci', 'cargo test']);
+  const steps = (command) => classify(command, dir).steps.map(({ key, command: words }) => [key, words]);
+  assert.deepEqual(steps('A=1 just ci --fast && just ci; echo x'), [['just ci', 'just ci --fast'], ['just ci', 'just ci']], '同じ種類でも、流れる回ごとに出す');
+  assert.deepEqual(steps('node --x scripts/other.mjs a'), [['node other.mjs', 'node --x scripts/other.mjs a']]);
+  fs.writeFileSync(path.join(dir, 'all.sh'), 'cargo build\njust ci\n');
+  assert.deepEqual(steps('bash all.sh'), [['cargo build', 'cargo build'], ['just ci', 'just ci']]);
+  const listed = projectWith(JSON.stringify({ heavy: ['bash all.sh'] }));
+  fs.writeFileSync(path.join(listed, 'all.sh'), 'cargo build\n');
+  assert.deepEqual(classify('bash all.sh', listed).steps.map(({ key }) => key), ['bash all.sh'], '重いスクリプトの中身は、別に数えない');
   assert.equal(classify('just serve', dir).resident, true);
   assert.equal(classify('pnpm run dev', dir).resident, true);
   assert.equal(classify('just ci', dir).resident, false);
