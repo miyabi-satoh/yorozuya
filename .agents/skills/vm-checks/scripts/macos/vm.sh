@@ -50,6 +50,7 @@ CALL_LIMIT=${VM_CHECKS_CALL_LIMIT:-60}
 # run の tart run の引数
 RUN_ARGS=(--no-graphics --no-audio --no-clipboard)
 # 起動済みの状態を残す前に、起動の後の処理が落ち着くのを待つ秒数。VM_CHECKS_WARM_SETTLE はテスト専用
+# これより長くしても (180秒で測った)、再開の直後の忙しさは減らず、OS の裏の処理の書き込みでディスクの差分が約3GB増える
 WARM_SETTLE=${VM_CHECKS_WARM_SETTLE:-60}
 locked=0 started=0 tart_pid= host_pid= clone= creating=
 STATE= VM= TART_NAME=
@@ -573,7 +574,7 @@ run)
     stage_done 落ち着くまでの待ち
   fi
   write_env
-  # 再開した VM は落ち着いているので、再確認が出るなら、撮ってすぐに出る
+  # 再開した VM はデスクトップが出来上がっているので、再確認が出るなら、撮ってすぐに出る
   rc=0; allow_capture "$( (( warm )) && echo 3 || echo 10 )" || rc=$?
   if (( rc == 0 && staging )); then tidy_staging || rc=$?; fi
   if (( rc )); then
