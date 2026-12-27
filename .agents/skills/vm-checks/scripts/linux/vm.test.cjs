@@ -69,6 +69,7 @@ test('終了コードを返し、VM と鍵を片付ける', { skip }, async (t) 
   const pid = pidAt(f.pidfile('t1'));
   const result = await run.done;
   assert.equal(result.code, 7, result.stderr);
+  assert.match(result.stderr, /^VM の準備にかかった時間: 起動 \d+秒・落ち着くまでの待ち \d+秒$/m);
   assert.match(fs.readFileSync(marker, 'utf8'), /^t1 \d+\n$/);
   assert.equal(alive(pid), false);
   const status = spawnSync(script, ['status'], { env: f.env, encoding: 'utf8' });

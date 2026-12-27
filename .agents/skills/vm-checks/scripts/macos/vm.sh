@@ -151,7 +151,7 @@ wait_agent() {
     yield_vm
     if (( up )); then return 0; fi
     running || return 1
-    sleep 3
+    sleep 1
   done
   return 1
 }
@@ -507,17 +507,23 @@ stage)
   exit 0;;
 run)
   TART_NAME="$VM-run-$$"; clone=$TART_NAME
+  stage_from=$SECONDS
   "$TART" clone "$source_vm" "$TART_NAME"
+  stage_done 複製
   boot "$out/tart.log" --no-graphics --no-audio --no-clipboard
   write_env
   if ! wait_agent "$((boot_minutes * 60))"; then
     echo 'デスクトップの起動が時間切れになりました' >&2; exit 1
   fi
+  stage_done 起動
   sleep "${VM_CHECKS_SETTLE:-5}"
+  stage_done 落ち着くまでの待ち
   rc=0; allow_capture || rc=$?
   if (( rc == 0 && staging )); then tidy_staging || rc=$?; fi
   if (( rc )); then echo '画面が止まっているので、ホストのコマンドを流さずに終わります' >&2; exit "$rc"; fi
+  stage_done 画面の片付け
   export VM_NAME="$VM" VM_TART_NAME="$TART_NAME" VM_OUT_DIR="$out" VM_SH
+  show_stages
   rc=0; run_host "$@" || rc=$?
   screenshot "$out/end.png" || echo '終了時の画面を撮れませんでした' >&2
   exit "$rc";;

@@ -182,7 +182,7 @@ wait_ssh() {
   while (( SECONDS < deadline )); do
     if "${SSH[@]}" "$check" </dev/null; then return 0; fi
     running || break
-    sleep 3
+    sleep 1
   done
   return 1
 }
@@ -342,12 +342,16 @@ run)
   display=(-display none -device virtio-vga)
   if (( staging )); then display=(-display none -device "virtio-vga,$STAGING_RES"); fi
   if [[ "$VM_OS" == arch-hyprland ]]; then display=(-display egl-headless -device virtio-vga-gl); VM_EGL=1; fi
+  stage_from=$SECONDS
   boot daemon -snapshot "${display[@]}" -serial "file:$out/console.log"
   if ! wait_ssh "$((boot_minutes * 60))" 'test -S /run/user/1000/bus && test -S /run/user/1000/.ydotool_socket && { pgrep -x gnome-shell || ls /run/user/1000/hypr/*/.socket.sock; } >/dev/null 2>&1'; then
     echo 'デスクトップの起動が時間切れになりました' >&2; screenshot "$out/boot-timeout.png" || true; exit 1
   fi
+  stage_done 起動
   sleep "${VM_CHECKS_SETTLE:-5}"
+  stage_done 落ち着くまでの待ち
   export_host_env "$out"
+  show_stages
   rc=0; run_host "$@" || rc=$?
   screenshot "$out/end.png" || echo '終了時の画面を撮れませんでした' >&2
   exit "$rc";;
