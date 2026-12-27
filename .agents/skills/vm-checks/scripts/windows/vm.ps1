@@ -215,7 +215,8 @@ function Set-UpStaging($Name, $Credential, $User, $Checkpoint, $Staging, $Boot) 
         $session = Restart-Guest $session $Name $Credential
         $check = Join-Path $PSScriptRoot 'staging-check.ps1'
         $code = Invoke-GuestRun $session $Name $User $check '' @() @("$($Staging.Width)", "$($Staging.Height)", "$($Staging.Scale)") $true (Get-Date).AddMinutes(10) (Get-Date).AddMinutes($Boot)
-        $output = Invoke-Command -Session $session { Get-Content -Raw -LiteralPath 'C:\vm-checks\output.txt' -Encoding UTF8 -ErrorAction SilentlyContinue; Remove-Item -LiteralPath 'C:\vm-checks' -Recurse -Force -ErrorAction SilentlyContinue }
+        $output = Read-GuestOutput $session
+        Invoke-Command -Session $session { Remove-Item -LiteralPath 'C:\vm-checks' -Recurse -Force -ErrorAction SilentlyContinue }
         Write-Host $output
         if ($code -ne 0) { throw '撮影用の見た目が効いていません' }
     } finally { Close-GuestSession $session }

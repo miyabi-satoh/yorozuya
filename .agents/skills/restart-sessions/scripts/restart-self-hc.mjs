@@ -13,7 +13,7 @@
 
 import { basename, isAbsolute } from 'node:path';
 
-import { dialogOpen, selfBackgroundStopMessage } from './lib/screen.mjs';
+import { DIALOG_STOP_MESSAGE, dialogOpen, selfBackgroundStopMessage } from './lib/screen.mjs';
 import { reporter } from './lib/cli.mjs';
 import { handoffProblem, selfRestartArgs } from './lib/handoff.mjs';
 import {
@@ -75,7 +75,7 @@ if (name && !NAME_PATTERN.test(name)) skip(`hc の名前の規則（英小文字
 if (name && taken.has(name)) skip(`名前 ${name} はほかの端末が使用中。別の名前を2つ目の引数で渡すこと`);
 
 // 自分の申告は記憶違いで実際の追跡と食い違いうるので、旧の端末を道連れにする前にモードラインで照合する（Herdr 版と同じ）。
-if (dialogOpen(readScreen(self))) skip('選択式の問い（確認画面）が開いている');
+if (dialogOpen(readScreen(self))) skip(DIALOG_STOP_MESSAGE);
 
 if (!allowBackground) {
   const hint = backgroundWorkHint(self);

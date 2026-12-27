@@ -322,8 +322,20 @@ function plainText(command, quoted, bodies) {
 
 const MAX_DEPTH = 4;
 
+// 列に並ぶ形で流す経路（via）。
+const QUEUED = new Set(['tab', 'queue']);
+
+// 重い処理を流す別の端末の道具。hc を一番先に見る（hc の端末は core を起動した環境の HERDR_ENV=1 を引き継ぐことがある。
+// restart-sessions の scripts/lib/mux.mjs と同じ見分け方）。
+function tabTool() {
+  if (process.env.HC_TERMINAL_ID) return 'hc';
+  if (process.env.HERDR_ENV === '1') return 'Herdr';
+  return null;
+}
+
 // コマンドの位置ごとに { words, via, cwd, moved, wrapper } を返す。cwd はそのコマンドが流れるフォルダー（分からなければ null）、
 // moved は cd などで場所が変わったか、wrapper は中身（content）を続けて返したもの（bash x.sh など）か、outer は自分を中身に持つもの。
+// wrapper のものには、中身がファイルから読んだスクリプトか（script）と中身（content）、列に並ぶ形ならそこへ渡すもの（sent）も付く。
 function commandSegments(command, { cwd = null, via, depth = 0, moved = false, outer = null } = {}) {
   const quoted = [];
   const bodies = [];
@@ -356,7 +368,7 @@ function commandSegments(command, { cwd = null, via, depth = 0, moved = false, o
     found.script = inner.script !== undefined;
     found.content = content;
     // 列に並ぶ側が受け取るコマンドの全体（hook が、並んだら待つかを同じ読み方で見る）。
-    if (inner.via === 'tab' || inner.via === 'queue') found.sent = { command: content, cwd: inner.cwd, expectMinutes: Number(inner.expect) || undefined };
+    if (QUEUED.has(inner.via)) found.sent = { command: content, cwd: inner.cwd, expectMinutes: Number(inner.expect) || undefined };
     segments.push(...commandSegments(content, { cwd: inner.cwd, via: inner.via ?? via, depth: depth + 1, moved: moved || inner.via === 'pane', outer: found }));
   }
   return segments;
@@ -519,7 +531,7 @@ const LIGHT_TOOLS = new Set(
     'for while until if elif fi done esac case in break continue shift function kill pgrep ps which basename dirname mktemp pwd id whoami hostname uname df du stat git gh curl ssh scp hc herdr codex claude Start-Sleep Write-Output').split(' '),
 );
 
-// 列に並ぶ側が使う。cwd で流すコマンドを { queue, resident, vm, outside, keys } にする。
+// 列に並ぶ側が使う。cwd で流すコマンドを { queue, resident, vm, outside, keys, steps } にする。
 //   queue: 列に並ぶか。重いと分かるものと、軽いと言い切れないもの（run-in-tab.mjs へ渡した、設定にも既定にも無いスクリプトなど）は並ぶ。
 //     開発サーバーだけなら並ばない。前後にビルドやテストがあれば、その分のために並ぶ。
 //   resident: 終わらずに動き続けるものか。最後に流れる処理（軽いものを除く）が開発サーバーなら、止めるまで終わらない。前に別の処理があっても同じで、
@@ -546,11 +558,13 @@ function classify(command, cwd, extraLight = []) {
   const lightHere = (segment) => matchesAny(light, segment.words) || isListed('light', segment, context, config);
   const heavy = heavySegments(command, config, undefined, context).filter((segment) => !lightHere(segment));
   const known = new Map(heavy.map(({ words, key }) => [words.join(' '), key]));
+  const keyOf = ({ words }) => known.get(words.join(' '));
+  const isKnown = ({ words }) => known.has(words.join(' '));
   const segments = commandSegments(command, { cwd });
   const working = segments.filter(
-    (segment) => !segment.wrapper && !lightHere(segment) && (known.has(segment.words.join(' ')) || !LIGHT_TOOLS.has(baseName(segment.words[0]))),
+    (segment) => !segment.wrapper && !lightHere(segment) && (isKnown(segment) || !LIGHT_TOOLS.has(baseName(segment.words[0]))),
   );
-  const unknown = working.filter(({ words }) => !known.has(words.join(' ')));
+  const unknown = working.filter((segment) => !isKnown(segment));
   const queued = [...heavy, ...unknown];
   const last = working.at(-1) ?? heavy.at(-1);
   const residentHere = (segment) => isListed('resident', segment, context, config);
@@ -559,13 +573,13 @@ function classify(command, cwd, extraLight = []) {
   const nameOf = (words) => withoutOutput(words).filter((word) => !word.startsWith('-')).slice(0, 2).map(baseName).join(' ');
   const named = heavy.length > 0 ? heavy.map(({ key }) => key) : unknown.map(({ words }) => nameOf(words));
   const short = (key) => key.split(' ').map((word) => (/[\\/]/.test(word) ? baseName(word) : word)).join(' ');
-  const inHeavy = ({ outer }) => Boolean(outer) && (known.has(outer.words.join(' ')) || inHeavy(outer));
+  const inHeavy = ({ outer }) => Boolean(outer) && (isKnown(outer) || inHeavy(outer));
   const scriptOf = (segment) => {
     let top = segment;
     for (let at = segment.outer; at; at = at.outer) if (at.script) top = at;
     return top;
   };
-  const inQueue = (segment) => known.has(segment.words.join(' ')) || unknown.includes(segment);
+  const inQueue = (segment) => isKnown(segment) || unknown.includes(segment);
   // `> log` だけの区切りは、流れるコマンドが無い。
   const steps = [...new Set(segments.filter((segment) => inQueue(segment) && !inHeavy(segment)).map(scriptOf))].filter(({ words }) => withoutOutput(words).length > 0);
   return {
@@ -574,8 +588,8 @@ function classify(command, cwd, extraLight = []) {
     vm: queued.some(({ words, vm }) => vm || isVm(words)),
     outside: queued.some(({ words }) => isOutside(words)),
     keys: [...new Set(named.map(short))],
-    steps: steps.map(({ words, cwd: dir }) => ({ key: short(known.get(words.join(' ')) ?? nameOf(words)), command: withoutOutput(words).join(' '), cwd: gitCommand(words, dir).cwd })),
+    steps: steps.map((step) => ({ key: short(keyOf(step) ?? nameOf(step.words)), command: withoutOutput(step.words).join(' '), cwd: gitCommand(step.words, step.cwd).cwd })),
   };
 }
 
-module.exports = { CONFIG_PATH, classify, commandSegments, exitTells, fromGitBashPath, hasPrePushHookAt, heavySegments, isPlaceholder, loadConfig, repoRoot, segmentContext };
+module.exports = { CONFIG_PATH, QUEUED, classify, commandSegments, exitTells, fromGitBashPath, hasPrePushHookAt, heavySegments, isPlaceholder, loadConfig, repoRoot, segmentContext, tabTool };

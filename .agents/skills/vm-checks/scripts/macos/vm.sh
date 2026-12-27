@@ -63,6 +63,8 @@ overdue() {
   if (( $1 == 124 )); then echo "$2 が時間内に戻りません。VM の画面 (WindowServer) が止まったとみます。同じ VM でやり直しても通りません" >&2; fi
   return "$1"
 }
+# overdue と同じ。時間切れのほかの失敗は、成功として返す
+overdue_only() { (( $1 != 124 )) || overdue "$1" "$2"; }
 running() { [[ -n "$tart_pid" ]] && kill -0 "$tart_pid" 2>/dev/null; }
 # tart run を止める。TERM で VM を止めて終わり、終わらなければ KILL する
 stop_vm() {
@@ -105,16 +107,11 @@ trap cleanup EXIT
 exit_on_signals
 
 exists() { "$TART" get "$1" >/dev/null 2>&1; }
+# VM があれば、上書きせずに断る
+refuse_existing() { ! exists "$VM" || { echo "$VM があります" >&2; exit 1; }; }
 acquire() {
-  local rc=0 out what="$action $VM: ${1:-起動}"
   mkdir -p "$STATE"
-  out=$(node "$LOCK" acquire --vm "$VM" --pid "$$" --kind tart --pidfile "$STATE/tart.pid" --minutes "$minutes" --wait "$wait_minutes" --what "${what:0:200}") || rc=$?
-  if (( rc != 0 )); then
-    if (( rc == 3 )); then echo '待っても番が来ませんでした' >&2; exit 3; fi
-    exit 1
-  fi
-  locked=1
-  export_ticket "$out"
+  take_lock tart "$STATE/tart.pid" "${1:-起動}"
   rm -f "$STATE/tart.pid" "$STATE/env"
 }
 # 前の回が落ちて残した、この VM の複製を消す。鍵を持っているので、この VM の複製はどれも動いていない
@@ -169,10 +166,11 @@ guest_script() {
   with_timeout "$((CALL_LIMIT * 3))" "$TART" exec -i "$TART_NAME" bash -s "$@" < "$HERE/$file" || overdue $? "$file"
 }
 write_env() { printf 'TART_NAME=%q\ntart_pid=%q\n' "$TART_NAME" "$tart_pid" > "$STATE/env"; }
+not_running() { echo "$VM の run は動いていません" >&2; exit 1; }
 load_env() {
-  [[ -f "$STATE/env" ]] || { echo "$VM の run は動いていません" >&2; exit 1; }
+  [[ -f "$STATE/env" ]] || not_running
   source "$STATE/env"
-  running || { echo "$VM の run は動いていません" >&2; exit 1; }
+  running || not_running
 }
 # 窓を探す。アプリの名前 (kCGWindowOwnerName) が同じ窓、なければ題にその文字を含む窓。通常の層 (0) の見えている窓だけ
 # 当てはまる窓が1つでなければ、窓の一覧を出して 1 で終わる。出力は「番号 x y 幅 高さ」(論理の座標)
@@ -299,15 +297,11 @@ quiet_desktop() {
 # replayd の記録に遠い先の日付を書く止め方は、macOS 27 ではファイルに書けない
 # 戻らなければ 124 で返す。ほかの失敗では止めない
 desktop() {
-  local rc=0
-  with_timeout "$CALL_LIMIT" "$TART" exec -i "$TART_NAME" osascript -l JavaScript - "$1" < "$HERE/desktop.js" >/dev/null 2>&1 || overdue $? "画面の操作 (desktop.js $1)" || rc=$?
-  if (( rc == 124 )); then return 124; fi
+  with_timeout "$CALL_LIMIT" "$TART" exec -i "$TART_NAME" osascript -l JavaScript - "$1" < "$HERE/desktop.js" >/dev/null 2>&1 || overdue_only $? "画面の操作 (desktop.js $1)"
 }
 # 撮影か「許可」を押す操作が戻らなければ 124 で返す。ほかの失敗では止めない
 allow_capture() {
-  local rc=0
-  with_timeout "$CALL_LIMIT" "$TART" exec "$TART_NAME" sh -c 'f=$(mktemp /tmp/vm-checks-allow.XXXXXX) && screencapture -x "$f.png"; rm -f "$f" "$f.png"' >/dev/null 2>&1 || overdue $? '起動の直後の撮影 (screencapture)' || rc=$?
-  if (( rc == 124 )); then return 124; fi
+  with_timeout "$CALL_LIMIT" "$TART" exec "$TART_NAME" sh -c 'f=$(mktemp /tmp/vm-checks-allow.XXXXXX) && screencapture -x "$f.png"; rm -f "$f" "$f.png"' >/dev/null 2>&1 || overdue_only $? '起動の直後の撮影 (screencapture)' || return 124
   desktop allow-capture
 }
 # 撮影の回で、絵に写る余計なものを片付ける。26 の画像はログインのたびに Terminal とシステム設定を開くので閉じる。
@@ -373,7 +367,7 @@ case "$action" in create|setup|stage|run|prepare|exec|put|get|screenshot|record)
 [[ $# -gt 0 ]] || bad
 case "$1" in -h|--help) usage; exit 0;; esac
 VM=$1; shift
-[[ "$VM" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || bad
+check_vm_name
 # 流し手が複製と撮影の VM に付ける名前。ふつうの VM に使うと、落ちた回の複製とみなして消してしまう
 if [[ "$VM" =~ -run-[0-9]+$|-staging(-part|-old)?$ ]]; then echo "$VM は流し手が使う名前です。元の VM の名前を渡してください" >&2; exit 2; fi
 STATE="$STATE_ROOT/$VM"
@@ -425,12 +419,12 @@ while (( $# )); do
     *) bad;;
   esac
 done
-[[ "$minutes" =~ ^[1-9][0-9]*$ && "$boot_minutes" =~ ^[1-9][0-9]*$ && "$wait_minutes" =~ ^[0-9]+([.][0-9]+)?$ ]] || bad
+check_times
 if [[ "$action" == run ]]; then (( separator && $# )) || bad; fi
 if [[ "$action" == setup ]] && (( minutes < 10 )); then echo 'setup の --minutes は 10 以上にしてください (終わりの 5 分を、止めて確かめるのに使います)' >&2; exit 2; fi
 if [[ "$action" == create ]]; then
   [[ -n "$image" ]] || bad
-  ! exists "$VM" || { echo "$VM があります" >&2; exit 1; }
+  refuse_existing
 else
   exists "$VM" || { echo "$VM がありません。先に vm.sh create $VM --image <画像> で作ってください" >&2; exit 1; }
 fi
@@ -440,7 +434,7 @@ if (( staging )); then
   exists "$source_vm" || { echo "撮影の VM がありません。先に vm.sh stage $VM で作ってください" >&2; exit 1; }
 fi
 if [[ "$action" == run ]]; then
-  out=${out:-${XDG_STATE_HOME:-$HOME/.local/state}/vm-checks/runs/$VM/$(date +%Y%m%d-%H%M%S)}
+  out=${out:-$(default_out)}
   mkdir -p "$out"; out=$(cd "$out" && pwd -P); echo "$out"
 fi
 acquire "${1:-準備}"
@@ -448,7 +442,7 @@ remove_stale_clones
 case "$action" in
 create)
   # 鍵を待つ間に別の流し手が作った場合も上書きしない
-  ! exists "$VM" || { echo "$VM があります" >&2; exit 1; }
+  refuse_existing
   # 画像を引くのは鍵の中。引いた画像 (~/.tart/cache/OCIs) は、VM を作った後に消してよい
   creating=$VM
   TART_NO_AUTO_PRUNE= "$TART" clone "$image" "$VM"
@@ -524,7 +518,5 @@ run)
   stage_done 画面の片付け
   export VM_NAME="$VM" VM_TART_NAME="$TART_NAME" VM_OUT_DIR="$out" VM_SH
   show_stages
-  rc=0; run_host "$@" || rc=$?
-  screenshot "$out/end.png" || echo '終了時の画面を撮れませんでした' >&2
-  exit "$rc";;
+  finish_run "$@";;
 esac

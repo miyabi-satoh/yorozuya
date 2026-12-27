@@ -213,8 +213,9 @@ function recordStop(db, id, by = null) {
   db.prepare('UPDATE sessions SET stopped_at = ?, stopped_by = ? WHERE id = ?').run(now(), by ?? null, id);
 }
 
-function markSeen(db, ids) {
-  const stmt = db.prepare('UPDATE sessions SET seen_at = ? WHERE id = ?');
+// hub が伝えた印を付ける。table は sessions か notices。
+function markSeen(db, table, ids) {
+  const stmt = db.prepare(`UPDATE ${table} SET seen_at = ? WHERE id = ?`);
   const at = now();
   for (const id of ids) stmt.run(at, id);
 }
@@ -236,12 +237,6 @@ function addNotice(db, { machine, kind, text: body, at } = {}) {
 
 function unseenNotices(db) {
   return db.prepare('SELECT * FROM notices WHERE seen_at IS NULL ORDER BY id').all();
-}
-
-function markNoticesSeen(db, ids) {
-  const stmt = db.prepare('UPDATE notices SET seen_at = ? WHERE id = ?');
-  const at = now();
-  for (const id of ids) stmt.run(at, id);
 }
 
 // 着手の印（記録のリポジトリの todo の12桁の番号に、取りかかっている行を結ぶ）。印は持ち主の行が終わっていない間だけ効く。
@@ -305,13 +300,15 @@ function list(db, { open = false } = {}) {
 export const SPOOLABLE = new Set(['register', 'exit', 'close-failed', 'move', 'stop', 'notice']);
 
 const who = (args) => ({ sid: text(args?.sid), machine: text(args?.machine), terminal: text(args?.terminal), name: text(args?.name), cwd: text(args?.cwd) });
+// 行を引ける指し方か（端末かセッションIDがある）。
+const hasRef = (ref) => Boolean(ref && (ref.terminal || ref.sid));
 
 const OPS = {
   // 起動した子を足す。親は端末かセッションIDで引き、無ければ親をユーザーとして足す。親が渡されなければ、子の親はユーザー。
   register(db, args) {
     const child = who(args);
     if (!child.machine || !child.terminal) throw new RefusedError('register には machine と terminal が要る');
-    const parent = args.parent && (args.parent.terminal || args.parent.sid) ? ensureRow(db, who(args.parent)) : null;
+    const parent = hasRef(args.parent) ? ensureRow(db, who(args.parent)) : null;
     // 起動から記録までの間に、突き合わせが親をユーザーとして足していたり、子の最終報告が先に届いていたりすれば、その行に親と題を入れる（行を二重にしない）。
     const found = findRow(db, child);
     const same = found && found.machine === child.machine && found.terminal === child.terminal;
@@ -341,7 +338,7 @@ const OPS = {
   stop(db, args) {
     const row = findRow(db, who(args.target));
     if (!row) return { id: null };
-    const by = args.by && (args.by.terminal || args.by.sid) ? findRow(db, who(args.by)) : null;
+    const by = hasRef(args.by) ? findRow(db, who(args.by)) : null;
     recordStop(db, row.id, by?.id ?? null);
     return { id: row.id, by: by?.id ?? null };
   },
@@ -375,15 +372,15 @@ const OPS = {
     for (const item of args.reopen ?? []) reopen(db, item.id, who(item));
     for (const { id, sid } of args.sids ?? []) syncSid(db, id, sid);
     for (const id of args.vanished ?? []) recordVanished(db, id);
-    markSeen(db, args.seen ?? []);
-    markNoticesSeen(db, args.noticesSeen ?? []);
+    markSeen(db, 'sessions', args.seen ?? []);
+    markSeen(db, 'notices', args.noticesSeen ?? []);
     return { ensured };
   },
   list(db, args) {
     return { rows: list(db, { open: Boolean(args?.open) }) };
   },
   seen(db, args) {
-    markSeen(db, args.ids ?? []);
+    markSeen(db, 'sessions', args.ids ?? []);
     return { seen: (args.ids ?? []).length };
   },
   // 着手の印を付ける。ほかの行が持っていれば付けずに持ち主を返す。自分の行がもう持っていれば、付けた時刻はそのまま。
@@ -419,7 +416,7 @@ const OPS = {
   // 効いている印の一覧。呼び出し元が渡され、終わっていない行が引ければ、各項目に mine を付け、self にその行の番号を入れる。
   claims(db, args) {
     const caller = who(args);
-    const row = caller.terminal || caller.sid ? findRow(db, caller) : null;
+    const row = hasRef(caller) ? findRow(db, caller) : null;
     const self = row && isOpenRow(row) ? row.id : null;
     const claims = activeClaims(db);
     return { claims: self == null ? claims : claims.map((claim) => ({ ...claim, mine: claim.id === self })), self };

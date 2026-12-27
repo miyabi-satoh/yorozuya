@@ -13,7 +13,7 @@
 // 見えていれば SKIP する（対象の自己申告と実際の追跡が食い違うことがあるため）。
 // 対象に止めてもらってから呼び直す。--allow-background は、対象がセッションを終えても動かし続けたいと明言した独立したプロセスにだけ使う。
 
-import { backgroundStopMessage, dialogOpen, draftPresentMessage, draftUnreadableMessage } from './lib/screen.mjs';
+import { DIALOG_STOP_MESSAGE, backgroundStopMessage, dialogOpen, draftPresentMessage, draftUnreadableMessage } from './lib/screen.mjs';
 import { existsSync } from 'node:fs';
 import { reporter } from './lib/cli.mjs';
 import { handoffProblem, restartArgs } from './lib/handoff.mjs';
@@ -97,7 +97,7 @@ if (cwd && !existsSync(cwd)) skip(`ペイン ${pane} の cwd が無い: ${cwd}`)
 // 対象の自己申告（「バックグラウンド処理はありません」）は、実際にハーネスが追跡している
 // シェル・Monitor と食い違うことがある（2026-09-11・2026-09-23 に別プロジェクトで実際に発生）。
 // モードラインは対象の記憶に頼らない表示なので、/exit の前にここで機械的に照合する。
-if (dialogOpen(readScreen(pane))) skip('選択式の問い（確認画面）が開いている');
+if (dialogOpen(readScreen(pane))) skip(DIALOG_STOP_MESSAGE);
 
 if (!allowBackground) {
   const hint = backgroundWorkHint(pane);

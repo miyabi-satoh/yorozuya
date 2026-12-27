@@ -5,6 +5,8 @@ export function dialogOpen(screen) {
 }
 
 // 画面を読んで止まるときの文。hc 版と Herdr 版で同じ文にし、場所の呼び名（unit: 端末・ペイン）だけを変える。
+export const DIALOG_STOP_MESSAGE = '選択式の問い（確認画面）が開いている';
+
 export const backgroundStopMessage = (where, hint) =>
   `${where} のモードラインに「${hint}」と出ている。対象の自己申告と食い違っていないか確かめること。` +
   `対象に TaskStop で止めてもらい、モードラインから消えたのを確かめて同じ引数で呼び直す。` +
