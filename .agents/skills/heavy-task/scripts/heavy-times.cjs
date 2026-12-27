@@ -21,6 +21,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // 合計がこれより短い処理は、文の出力では数だけを出す。
 const SHOWN_SECONDS = 60;
 
+// 一時フォルダーに置いたスクリプトの場所。使い捨てのものは、名前が同じでも中身が違うので、場所ごとに別の処理として数える。
+const TEMP = /[\\/](?:tmp|temp|T)[\\/]/i;
+const tempScript = (command) => command.split(' ').filter((word) => !word.startsWith('-')).slice(0, 2).find((word) => TEMP.test(word)) ?? '';
+
 // 続けて流れる同じ種類は「just check ×2」とまとめる。
 function nameOf(steps) {
   const counts = new Map();
@@ -31,7 +35,7 @@ function nameOf(steps) {
 // 同じ処理を1回の中で繰り返すもの。1回ずつの長さが分からないので、繰り返さない回と混ぜない。
 const LOOP = /(?:^|[\s;&|(])(?:for|while|until)\s[\s\S]*?\bdo\s[\s\S]*\bdone\b/;
 
-// 始まって終わった回を { repo, name, command, ok, seconds, startedAt } で返す。ok は、うまく終わったと言えるか。
+// 始まって終わった回を { repo, name, place, command, ok, seconds, startedAt } で返す。place は、一時フォルダーのスクリプトの場所。ok は、うまく終わったと言えるか。
 // repo を渡すと、そのリポジトリの回だけ。コマンドの見分けは git や just を呼んで遅いので、場所にもコマンドにも名前が出ない回は見分ける前に除く。
 function readRuns(dir, { since = 0, repo, light = configOf().light } = {}) {
   const runs = [];
@@ -65,6 +69,7 @@ function readRuns(dir, { since = 0, repo, light = configOf().light } = {}) {
     runs.push({
       repo: at,
       name: `${nameOf(steps)}${LOOP.test(job.command) ? '（繰り返し）' : ''}`,
+      place: steps.map(({ command }) => tempScript(command)).join(' '),
       command: steps.map(({ command }) => command).join(' && '),
       ok: exit.code === 0 && !exit.interruptedBy && exitTells(job.command, job.cwd),
       seconds: exit.seconds,
@@ -98,7 +103,7 @@ function measure(runs) {
 const byTotal = (a, b) => b.totalSeconds - a.totalSeconds;
 
 function summarize(runs) {
-  return groupBy(runs, ({ repo, name }) => JSON.stringify([repo, name]))
+  return groupBy(runs, ({ repo, name, place }) => JSON.stringify([repo, name, place]))
     .map((group) => ({
       repo: group[0].repo,
       name: group[0].name,

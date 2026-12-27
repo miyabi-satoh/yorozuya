@@ -42,7 +42,7 @@ test('リポジトリと処理ごとに、合計の長い順に集計する', ()
   record(runs, { command: 'just ci', cwd: app, seconds: 50, code: 1 });
   record(runs, { command: 'just ci', cwd: app, seconds: 40, exit: { interruptedBy: 'SIGHUP' } });
   record(runs, { command: `cd '${web}' && just vm-check a`, cwd: app, seconds: 1000 });
-  record(runs, { command: 'just vm-check a; just vm-check b', cwd: web, seconds: 900 });
+  record(runs, { command: 'just vm-check a && just vm-check b', cwd: web, seconds: 900 });
 
   const rows = summarize(read(runs));
   assert.deepEqual(
@@ -81,13 +81,31 @@ test('長さを比べられない回を、中央値に混ぜない', () => {
   const runs = runsDir();
   record(runs, { command: 'just ci', cwd: app, seconds: 300 });
   record(runs, { command: 'just ci 2>&1 | tail -50', cwd: app, seconds: 6 });
+  record(runs, { command: 'just ci; echo done', cwd: app, seconds: 5 });
   record(runs, { command: 'for i in 1 2 3; do just ci; done', cwd: app, seconds: 900 });
   const rows = summarize(read(runs));
   assert.deepEqual(
     rows.map(({ name, count, failed, medianSeconds }) => [name, count, failed, medianSeconds]),
     [
       ['just ci（繰り返し）', 1, 1, null],
-      ['just ci', 2, 1, 300],
+      ['just ci', 3, 2, 300],
+    ],
+  );
+});
+
+test('一時フォルダーのスクリプトは、名前が同じでも場所ごとに分ける', () => {
+  const app = project('app-temp');
+  const runs = runsDir();
+  record(runs, { command: 'bash /x/tmp/a/run.sh', cwd: app, seconds: 100 });
+  record(runs, { command: 'bash /x/tmp/b/run.sh', cwd: app, seconds: 200 });
+  record(runs, { command: 'bash scripts/check.sh', cwd: app, seconds: 30 });
+  record(runs, { command: 'bash scripts/check.sh > /tmp/log/x.log', cwd: path.join(app, '.claude', 'worktrees', 'gone'), seconds: 30 });
+  assert.deepEqual(
+    summarize(read(runs)).map(({ name, count, totalSeconds }) => [name, count, totalSeconds]),
+    [
+      ['bash run.sh', 1, 200],
+      ['bash run.sh', 1, 100],
+      ['bash check.sh', 2, 60],
     ],
   );
 });
