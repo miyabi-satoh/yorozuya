@@ -60,6 +60,7 @@ async function until(fn, timeout = 10000) {
 function alive(pid) {
   try { return fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('qemu'); } catch { return false; }
 }
+const lockState = (env) => JSON.parse(spawnSync(script, ['status'], { env, encoding: 'utf8' }).stdout).slots[0].state;
 function pidAt(file) { try { return Number(fs.readFileSync(file, 'utf8')); } catch { return 0; } }
 
 test('終了コードを返し、VM と鍵を片付ける', { skip }, async (t) => {
@@ -72,8 +73,7 @@ test('終了コードを返し、VM と鍵を片付ける', { skip }, async (t) 
   assert.match(result.stderr, /^VM の準備にかかった時間: 起動 \d+秒・落ち着くまでの待ち \d+秒$/m);
   assert.match(fs.readFileSync(marker, 'utf8'), /^t1 \d+\n$/);
   assert.equal(alive(pid), false);
-  const status = spawnSync(script, ['status'], { env: f.env, encoding: 'utf8' });
-  assert.equal(JSON.parse(status.stdout).slots[0].state, 'free');
+  assert.equal(lockState(f.env), 'free');
 });
 
 test('別の VM は枠が空くまで待つ', { skip, timeout: 60000 }, async (t) => {
@@ -128,8 +128,7 @@ for (const [signal, code, ignore] of [['SIGTERM', 143, false], ['SIGINT', 130, f
     assert.equal(run.child.exitCode, code);
     assert.equal(alive(pid), false);
     assert.equal(running(pidAt(grandchild)), false, '孫の sleep が残った');
-    const status = spawnSync(script, ['status'], { env: f.env, encoding: 'utf8' });
-    assert.equal(JSON.parse(status.stdout).slots[0].state, 'free');
+    assert.equal(lockState(f.env), 'free');
   });
 }
 

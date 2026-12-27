@@ -272,11 +272,14 @@ function freeTurns(queue, reaped, at) {
   }
 }
 
+// 列 (heavy-queue.cjs) に渡すオプション。
+const queueOptions = (options) => ({ home: options.home });
+
 // 列に並んでから鍵を取る。流し手（bash・PowerShell）が落ちれば、列からも外れる。
 async function acquireInTurn(options) {
   const queue = loadQueue();
   if (!queue) return acquire(options);
-  const at = { home: options.home };
+  const at = queueOptions(options);
   const deadline = deadlineOf(Date.now(), options);
   let outer = null;
   try {
@@ -306,7 +309,7 @@ async function acquireInTurn(options) {
 function reapInTurn(options) {
   const reaped = reap(options);
   const queue = loadQueue();
-  if (queue) freeTurns(queue, reaped, { home: options.home });
+  if (queue) freeTurns(queue, reaped, queueOptions(options));
   return { reaped };
 }
 
@@ -315,7 +318,7 @@ function releaseInTurn(options) {
   // 列を扱えなくても、鍵は外れている。もう並んだ処理の中で起動した VM なら、その処理は残し、VM を止めたことだけを書く。
   tryLeaving(() => {
     const queue = loadQueue();
-    const at = { home: options.home };
+    const at = queueOptions(options);
     if (!queue || queue.leaveOf(options.pid, at) || result.released === null) return;
     const outer = queue.currentTicket(at);
     if (outer) queue.update(outer.id, { vmStopped: true }, at);

@@ -46,6 +46,8 @@ stop_vm() {
   running && return 1
   return 0
 }
+# ディスクがあれば、上書きせずに断る
+refuse_existing() { [[ ! -e "$DISK" ]] || { echo "$DISK があります" >&2; exit 1; }; }
 # 撮影のディスクがあるか。無ければ断る
 require_staging() {
   [[ -f "$VM_DIR/staging.qcow2" ]] || { echo "撮影の VM がありません。先に vm.sh stage $VM で作ってください" >&2; exit 1; }
@@ -83,14 +85,7 @@ load_env() {
   set_ssh
 }
 acquire() {
-  local rc=0 out what="$action $VM: ${1:-起動}"
-  out=$(node "$LOCK" acquire --vm "$VM" --pid "$$" --kind qemu --pidfile "$STATE/qemu.pid" --minutes "$minutes" --wait "$wait_minutes" --what "${what:0:200}") || rc=$?
-  if (( rc != 0 )); then
-    if (( rc == 3 )); then echo '待っても番が来ませんでした' >&2; exit 3; fi
-    exit 1
-  fi
-  locked=1
-  export_ticket "$out"
+  take_lock qemu "$STATE/qemu.pid" "${1:-起動}"
   rm -rf "$STATE"
   mkdir -p "$STATE"
 }
@@ -201,7 +196,7 @@ case "$action" in create|update|stage|run|start|ssh|screenshot) ;; status) [[ $#
 [[ $# -gt 0 ]] || bad
 case "$1" in -h|--help) usage; exit 0;; esac
 VM=$1; shift
-[[ "$VM" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || bad
+check_vm_name
 VM_DIR="$VMS/$VM"; DISK="$VM_DIR/disk.qcow2"
 # XDG_RUNTIME_DIR が無いときの /tmp の下は、ほかのユーザーから QMP のソケットに届かないよう、自分だけのフォルダにする
 STATE_ROOT=${XDG_RUNTIME_DIR:-/tmp/vm-checks-$(id -u)}
@@ -242,12 +237,12 @@ while (( $# )); do
     *) bad;;
   esac
 done
-[[ "$minutes" =~ ^[1-9][0-9]*$ && "$boot_minutes" =~ ^[1-9][0-9]*$ && "$wait_minutes" =~ ^[0-9]+([.][0-9]+)?$ ]] || bad
+check_times
 if [[ "$action" == run ]]; then (( separator && $# )) || bad; fi
 if [[ "$action" == update ]] && (( separator && $# == 0 )); then bad; fi
 if [[ "$action" == create ]]; then
   VM_OS=${os:-$VM}
-  [[ ! -e "$DISK" ]] || { echo "$DISK があります" >&2; exit 1; }
+  refuse_existing
   [[ -f "$HOME/.ssh/id_ed25519.pub" ]] || { echo '~/.ssh/id_ed25519.pub がありません。VM に ssh でつなぐ鍵なので、ssh-keygen -t ed25519 で作ってください' >&2; exit 1; }
   [[ -z "$setup" || -f "$setup" ]] || { echo "設定ファイルがありません: $setup" >&2; exit 1; }
 else
@@ -266,14 +261,14 @@ case "$VM_OS" in
   *) echo "知らない OS です: $VM_OS" >&2; exit 2;;
 esac
 if [[ "$action" == run ]]; then
-  out=${out:-${XDG_STATE_HOME:-$HOME/.local/state}/vm-checks/runs/$VM/$(date +%Y%m%d-%H%M%S)}
+  out=${out:-$(default_out)}
   out=$(realpath -m "$out"); mkdir -p "$out"; echo "$out"
 fi
 acquire "${1:-準備}"
 case "$action" in
 create)
   # 鍵を待つ間に別の流し手が作った場合も上書きしない。
-  [[ ! -e "$DISK" ]] || { echo "$DISK があります" >&2; exit 1; }
+  refuse_existing
   mkdir -p "$VM_DIR/seed" "$VMS/images"
   image_file="$VMS/images/$VM_OS.img"
   if [[ ! -f "$image_file" ]]; then
@@ -352,9 +347,7 @@ run)
   stage_done 落ち着くまでの待ち
   export_host_env "$out"
   show_stages
-  rc=0; run_host "$@" || rc=$?
-  screenshot "$out/end.png" || echo '終了時の画面を撮れませんでした' >&2
-  exit "$rc";;
+  finish_run "$@";;
 start)
   # 窓を出す前にポートを選ぶのは boot の中。
   boot foreground -snapshot -display gtk,gl=on -device virtio-vga-gl -serial "file:$STATE/console.log"

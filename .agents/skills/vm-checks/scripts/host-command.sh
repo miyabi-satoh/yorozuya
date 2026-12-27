@@ -1,15 +1,33 @@
-# linux/vm.sh・macos/vm.sh が source する、使い方の表示と、準備の段ごとの時間の出力、ホストのコマンドの動かし方・止め方、重い処理の列の番号の渡し方、VM の鍵の確かめ方。
-# 呼ぶ側は LOCK (vm-lock.cjs のパス) を決め、host_pid を空で用意し、EXIT の trap で host_pid が残っていれば stop_host を呼ぶ
+# linux/vm.sh・macos/vm.sh が source する、使い方の表示と引数の確かめ、準備の段ごとの時間の出力、ホストのコマンドの動かし方・止め方、重い処理の列の番号の渡し方、VM の鍵の取り方と確かめ方。
+# 呼ぶ側は LOCK (vm-lock.cjs のパス)・action・VM と分のオプションを決め、locked を 0、host_pid を空で用意し、EXIT の trap で、host_pid が残っていれば stop_host を呼び、locked が 1 なら鍵を外す
 
 # 頭のコメント (set の前まで) を使い方として出す
 usage() { sed -n '2,/^set /{/^#/s/^# \{0,1\}//p;}' "$0"; }
 bad() { usage >&2; exit 2; }
+# VM の名前の形 (vm-lock.cjs の VM_NAME と同じ)
+check_vm_name() { [[ "$VM" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || bad; }
+# 分のオプション (minutes・boot_minutes・wait_minutes) の形を確かめる
+check_times() {
+  [[ "$minutes" =~ ^[1-9][0-9]*$ && "$boot_minutes" =~ ^[1-9][0-9]*$ && "$wait_minutes" =~ ^[0-9]+([.][0-9]+)?$ ]] || bad
+}
+# --out を省いた run の、記録の保存先
+default_out() { echo "${XDG_STATE_HOME:-$HOME/.local/state}/vm-checks/runs/$VM/$(date +%Y%m%d-%H%M%S)"; }
 
 # 重い処理の列の番号を環境に置く (vm-lock.cjs の答えの ticket)。ホストのコマンドの中の重い処理が、この VM の後ろに並ばないように
 export_ticket() {
   local id
   id=$(sed -n 's/.*"ticket":"\([0-9a-f]*\)".*/\1/p' <<<"$1")
   if [[ -n "$id" ]]; then export HEAVY_QUEUE_ID="$id"; fi
+}
+
+# VM の鍵を取る。待っても番が来なければ 3、鍵を扱えなければ 1 で終わる。$1 は kind、$2 は pidfile、$3 は何をするか
+take_lock() {
+  local rc=0 out what="$action $VM: $3"
+  out=$(node "$LOCK" acquire --vm "$VM" --pid "$$" --kind "$1" --pidfile "$2" --minutes "$minutes" --wait "$wait_minutes" --what "${what:0:200}") || rc=$?
+  if (( rc == 3 )); then echo '待っても番が来ませんでした' >&2; exit 3; fi
+  if (( rc != 0 )); then exit 1; fi
+  locked=1
+  export_ticket "$out"
 }
 
 # run の準備の段ごとの秒数。鍵を取った所で stage_from を SECONDS にし、段が終わるたびに stage_done <段の名前> を呼ぶ。
@@ -46,6 +64,13 @@ run_host() {
   wait "$host_pid" || rc=$?
   host_pid=
   return "$rc"
+}
+# run の終わり。ホストのコマンドを流し、終わった時の画面 (呼ぶ側の screenshot) を $out に残して、コマンドの終了コードで終わる
+finish_run() {
+  local rc=0
+  run_host "$@" || rc=$?
+  screenshot "$out/end.png" || echo '終了時の画面を撮れませんでした' >&2
+  exit "$rc"
 }
 # グループに TERM を送り (裏の孫は INT を無視するので、Ctrl-C でも TERM)、10 秒で終わらなければ KILL する。鍵を外す前に、
 # VM を使う処理が残らないように。終わったかはゾンビを除いて見る (trap の中では wait で刈り取られないので残る)
