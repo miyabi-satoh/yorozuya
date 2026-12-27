@@ -696,7 +696,7 @@ function statusText(jobs, config, diskGB, now) {
   if (waiting.length > 0) lines.push('順番待ち（始まる順）:');
   waiting.forEach((job, i) => {
     const why = order.get(job.id).why ?? (job.note ? `枠は空いているが、${job.note}` : 'まもなく始まる');
-    lines.push(`${i + 1}. ${jobText(job)} ${mins(now - job.since)} 分待っている・${why}${job.rank ? '・先頭へ動かした' : ''}${job.size === 'small' ? '・短い処理' : ''}`);
+    lines.push(`${i + 1}. ${jobText(job)} ${mins(now - job.since)} 分待っている・${why}${job.rank ? '・先頭へ動かした' : ''}${isSmall(job, now) ? '・短い処理' : ''}`);
   });
   return lines.join('\n');
 }
