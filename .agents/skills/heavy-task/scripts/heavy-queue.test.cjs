@@ -241,7 +241,7 @@ function repository() {
   const dir = { home: home() };
   const repo = path.join(dir.home, 'app');
   const tree = path.join(repo, '.claude', 'worktrees', 'w');
-  const git = (...args) => assert.equal(spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: repo }).status, 0, args.join(' '));
+  const git = (...args) => assert.equal(spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: repo }).status, 0, args.join(' '));
   fs.mkdirSync(path.join(repo, '.claude'), { recursive: true });
   fs.writeFileSync(path.join(repo, '.claude', 'heavy-commands.json'), JSON.stringify({ heavy: ['git push', 'just ci'] }));
   git('init', '-q');
@@ -264,7 +264,7 @@ function repository() {
 }
 
 test('ブランチや worktree の違う push は、同じ種類の処理の長さで見積もる', () => {
-  const { repo, tree, size, once } = repository();
+  const { repo, tree, describe, size, once } = repository();
   assert.equal(size('git push -u origin a'), 'big', '初めての種類は大きいとみなす');
   once('git push -u origin a', 5000);
   assert.equal(size('git push -u origin b'), 'small');
@@ -273,6 +273,8 @@ test('ブランチや worktree の違う push は、同じ種類の処理の長�
   assert.equal(size(`git -C ${repo} push`, os.tmpdir()), 'small');
   assert.equal(size('just ci && git push origin b'), 'big', '前に検査が付けば別の種類');
   assert.equal(size('git push origin b && gh run watch'), 'big', '後ろで待てば別の種類');
+  assert.equal(size('LEFTHOOK=0 git push origin b'), 'big', '環境変数が付けば別の種類');
+  assert.equal(describe('git push -u origin b').usualMs, undefined, '終わりの見込みには使わない');
   assert.equal(repository().size('git push -u origin b'), 'big', '覚えるのはマシンごと');
   once('git push -u origin c', 5 * MINUTE);
   assert.equal(size('git push -u origin d'), 'big', '長い検査が流れた push があれば、大きいとみなす');
@@ -284,15 +286,15 @@ test('push のほかは、引数・環境変数・場所が同じときだけ、
   assert.equal(size('CARGO_TARGET_DIR=/b/target cargo clippy --tests', tree), 'small');
   assert.equal(size(`cd ${tree} && CARGO_TARGET_DIR=/b/target cargo clippy --tests`, os.tmpdir()), 'small');
   assert.equal(size('CARGO_TARGET_DIR=/a/target cargo clippy'), 'big');
-  once('ONLY=a cargo test', 5000);
-  assert.equal(size('cd . && cargo test'), 'big', '絞った回の長さを、全体に使わない');
-  once('cargo test "a b"', 5000);
-  assert.equal(size('cargo test "c d"'), 'big', '引用の中身の違いは読まない');
-  once('for i in 1; do cargo build; done', 5000);
-  assert.equal(size('for i in 1 2 3; do cargo build; done'), 'big');
   once('cargo check', 5000, { vm: true });
   assert.equal(describe('cargo check').vm, true);
-  assert.equal(describe('cd . && cargo check').vm, false, 'VM を使うことは、種類では覚えない');
+  assert.equal(size('cd . && cargo check'), 'big', 'VM を使った回は、種類では覚えない');
+  // 絞ったテストの長さを、全体のテストに使わない。
+  const kind = (command) => describe(command).kind;
+  assert.ok(kind('cargo test'));
+  assert.equal(kind('cd . && cargo test'), kind('cargo test'));
+  for (const command of ['ONLY=a cargo test', 'SPEC=e2e/a.ts cargo test', 'git clean -fdx && cargo test']) assert.notEqual(kind(command), kind('cargo test'), command);
+  for (const command of ['cargo test "a b"', 'cargo test $(cat one.txt)', 'cargo test $ONLY', "bash -c 'ONLY=a cargo test'", 'for i in 1; do cargo test; done', 'cargo test - <<EOF\nx\nEOF', 'cargo test; sleep 1']) assert.equal(kind(command), undefined, command);
 });
 
 test('VM を使った処理は、失敗した回からも覚える', () => {

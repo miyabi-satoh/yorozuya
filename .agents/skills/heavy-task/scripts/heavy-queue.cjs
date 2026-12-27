@@ -331,7 +331,7 @@ function kindId(parts) {
     return places.get(cwd);
   };
   // push は、どのフォルダーから打っても同じ。
-  const plain = parts.map(({ command, cwd }) => (command === 'git push' ? [command, repoName(cwd)] : [command, ...placeOf(cwd)]));
+  const plain = parts.map(({ command, cwd }) => (!cwd ? [command] : command === 'git push' ? [command, repoName(cwd)] : [command, ...placeOf(cwd)]));
   return crypto.createHash('sha256').update(JSON.stringify(['kind', plain])).digest('hex').slice(0, 16);
 }
 
@@ -346,10 +346,9 @@ function real(dir) {
 
 const remembered = (run, options) => readJson(historyFile(options))?.[run];
 
-function usual({ run, kind }, options = {}) {
-  const longest = (entry) => (Array.isArray(entry?.runs) && entry.runs.length > 0 ? Math.max(...entry.runs) : null);
+function usual(run, options = {}) {
   const entry = remembered(run, options);
-  return { ms: longest(entry) ?? (kind ? longest(remembered(kind, options)) : null), vm: Boolean(entry?.vm) };
+  return { ms: Array.isArray(entry?.runs) && entry.runs.length > 0 ? Math.max(...entry.runs) : null, vm: Boolean(entry?.vm) };
 }
 
 function median(values) {
@@ -514,7 +513,9 @@ function describe({ command, root, label, session, name, expectMs, vm }, options
   const repo = repoName(root);
   const run = runId(repo, root, vm ? `vm ${vm}` : command);
   const like = kindId(kind.kind);
-  const known = usual({ run, kind: like }, options);
+  const known = usual(run, options);
+  // 種類の長さは、短い処理かを決めるのにだけ使う。終わりの見込みには、呼ぶ側の --expect のほうが合う。
+  const length = known.ms ?? (like ? usual(like, options).ms : null);
   const what = kind.keys.join(' + ') || command;
   return {
     repo,
@@ -524,7 +525,7 @@ function describe({ command, root, label, session, name, expectMs, vm }, options
     ...(vm || exitTells(command, root) ? {} : { loose: true }),
     vm: kind.vm || known.vm,
     ...(kind.outside ? { outside: true } : {}),
-    size: known.ms !== null && known.ms <= SMALL_MS ? 'small' : 'big',
+    size: length !== null && length <= SMALL_MS ? 'small' : 'big',
     what: what.length > 80 ? `${what.slice(0, 79)}…` : what,
     root,
     ...(known.ms !== null ? { usualMs: known.ms } : {}),

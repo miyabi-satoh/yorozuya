@@ -531,35 +531,31 @@ const LIGHT_TOOLS = new Set(
     'for while until if elif fi done esac case in break continue shift function kill pgrep ps which basename dirname mktemp pwd id whoami hostname uname df du stat git gh curl ssh scp hc herdr codex claude Start-Sleep Write-Output').split(' '),
 );
 
-// 同じ処理を1回の中で繰り返すもの。1回ずつの長さが分からない。
-const LOOP = /(?:^|[\s;&|(])(?:for|while|until)\s[\s\S]*?\bdo\s[\s\S]*\bdone\b/;
+// すぐ終わり、付いていても処理の長さが変わらないもの。待つもの（sleep・gh run watch など）と、後のビルドを長くするもの（git clean など）は入れない。
+const QUICK = /^(?:(?:cd|pushd|popd|echo|printf|true|:|test|\[|export|pwd|date|ls|cat|head|tail|grep|wc)(?=\s|$)|git (?:add|branch|checkout|commit|diff|fetch|log|pull|rev-parse|show|status|switch)(?=\s|$)|gh pr (?:create|edit|view|list|comment)(?=\s|$))/;
 
-// すぐ終わり、付いていても処理の長さが変わらないもの（git は push を除く）。待つもの（sleep・gh run watch・merge-pr.mjs など）は入れない。
-const QUICK = /^(?:(?:cd|pushd|popd|echo|printf|true|:|test|\[|export|pwd|date|ls|cat|head|tail|grep|wc|git)(?=\s|$)|gh pr (?:create|edit|view|list|comment)(?=\s|$))/;
-
-// 長さが同じくらいになる処理をまとめる、処理の種類。[{ command, cwd }] で返し、まとめられなければ null。
-// ブランチや worktree が変わるたびに書き方が変わる所（push の送り先・cd の先・PR の題・パスを渡す環境変数）を除く。ほかの引数と環境変数は、
-// 絞ったテストの長さで全体のテストを短いとみなさないように残す。引用の中身は読まないので、引用のある処理はまとめない。
+// 書き方が違っても長さが同じくらいになる処理をまとめる、処理の種類。[{ command, cwd }] で返し（cwd の無いものは環境変数）、まとめられなければ null。
+// 除くのは、ブランチや worktree が変わるたびに変わる所（push の送り先とオプション・すぐ終わるもの・絶対パスを渡す *_DIR の環境変数）だけ。
+// ADR: push のほかは、&& でつないだ素直なコマンドだけをまとめる。引用・$( )・heredoc・スクリプトの中身はここから見えず、絞ったテストの長さで
+// 全体のテストを短いとみなしうるため。
 function kindOf(command, segments, withoutOutput) {
-  if (LOOP.test(command)) return null;
-  const parts = [];
+  const plain = plainText(command).trim();
+  const parts = [...plain.matchAll(/(?<=^|[\s;&|(])([A-Za-z_]\w*)=(\S*)/g)]
+    .filter(([, name, value]) => !(name.endsWith('_DIR') && /^(?:[\\/~]|[A-Za-z]:)/.test(value)))
+    .map(([text]) => ({ command: text }));
+  let onlyPush = true;
   for (const segment of segments) {
-    if (inScript(segment) || (segment.wrapper && !segment.script)) continue;
     const push = gitPushDir(segment.words) !== null;
     const { words, cwd } = gitCommand(segment.words, segment.cwd);
     const text = withoutOutput(words).join(' ');
     if (!push && (text === '' || QUICK.test(text))) continue;
-    if (!cwd || (!push && /''|""/.test(text))) return null;
+    if (!cwd || segment.wrapper) return null;
+    onlyPush &&= push;
     parts.push({ command: push ? 'git push' : text, cwd });
   }
-  if (parts.length === 0) return null;
-  if (parts.every((part) => part.command === 'git push')) return parts;
-  const variables = [...plainText(command).matchAll(/(?<=^|[\s;&|(])([A-Za-z_]\w*)=(\S*)/g)];
-  if (variables.some(([, , value]) => /''|""/.test(value))) return null;
-  return [...variables.map(([, name, value]) => ({ command: value.includes('/') ? `${name}=` : `${name}=${value}`, cwd: parts[0].cwd })), ...parts];
+  if (!parts.some(({ cwd }) => cwd) || parts.some(({ command: text }) => /''|""|\$/.test(text))) return null;
+  return onlyPush || !/[;|\n()<`$]/.test(plain) ? parts : null;
 }
-
-const inScript = ({ outer }) => Boolean(outer) && (Boolean(outer.script) || inScript(outer));
 
 // 列に並ぶ側が使う。cwd で流すコマンドを { queue, resident, vm, outside, keys, kind, steps } にする。
 //   queue: 列に並ぶか。重いと分かるものと、軽いと言い切れないもの（run-in-tab.mjs へ渡した、設定にも既定にも無いスクリプトなど）は並ぶ。
@@ -624,4 +620,4 @@ function classify(command, cwd, extraLight = []) {
   };
 }
 
-module.exports = { CONFIG_PATH, LOOP, QUEUED, classify, commandSegments, exitTells, fromGitBashPath, hasPrePushHookAt, heavySegments, isPlaceholder, loadConfig, repoRoot, segmentContext, tabTool };
+module.exports = { CONFIG_PATH, QUEUED, classify, commandSegments, exitTells, fromGitBashPath, hasPrePushHookAt, heavySegments, isPlaceholder, loadConfig, repoRoot, segmentContext, tabTool };

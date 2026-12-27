@@ -13,7 +13,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { parseArgs } = require('node:util');
-const { LOOP, classify, exitTells } = require('./commands.cjs');
+const { classify, exitTells } = require('./commands.cjs');
 const { MINUTE, SPLIT_MS, TARGET_MS, configOf, median, readJson, repoName, runsRoot } = require('./heavy-queue.cjs');
 
 const DEFAULT_DAYS = 14;
@@ -31,6 +31,9 @@ function nameOf(steps) {
   for (const { key } of steps) counts.set(key, (counts.get(key) ?? 0) + 1);
   return [...counts].map(([key, n]) => (n > 1 ? `${key} ×${n}` : key)).join(' + ');
 }
+
+// 同じ処理を1回の中で繰り返すもの。1回ずつの長さが分からないので、繰り返さない回と混ぜない。
+const LOOP = /(?:^|[\s;&|(])(?:for|while|until)\s[\s\S]*?\bdo\s[\s\S]*\bdone\b/;
 
 // 始まって終わった回を { repo, name, place, command, ok, seconds, startedAt } で返す。place は、一時フォルダーのスクリプトの場所。ok は、うまく終わったと言えるか。
 // repo を渡すと、そのリポジトリの回だけ。コマンドの見分けは git や just を呼んで遅いので、場所にもコマンドにも名前が出ない回は見分ける前に除く。
@@ -65,7 +68,6 @@ function readRuns(dir, { since = 0, repo, light = configOf().light } = {}) {
     if (repo && at !== repo) continue;
     runs.push({
       repo: at,
-      // 繰り返す回は1回ずつの長さが分からないので、繰り返さない回と混ぜない。
       name: `${nameOf(steps)}${LOOP.test(job.command) ? '（繰り返し）' : ''}`,
       place: steps.map(({ command }) => tempScript(command)).join(' '),
       command: steps.map(({ command }) => command).join(' && '),
