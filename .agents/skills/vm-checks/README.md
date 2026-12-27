@@ -35,7 +35,7 @@
 
    - `--pid` は、Node から見えるその OS の pid にする（bash の `$$`、pwsh の `$PID`）。Windows の Git Bash の `$$` は Windows の pid と違い、生きていないものとして断られる
    - 止めずに落ちた VM を次のスクリプトが止める間は、そのスクリプトが片付け役として枠を持つ。止められなければ枠を空けず、後の回で止め直す
-   - どの OS の流し手も、`run` の始めに、準備にかかった時間を段ごとに1行で出す（`VM の準備にかかった時間: 起動 11秒・落ち着くまでの待ち 5秒`）。始まるまでが長いときは、ここで段を見分ける
+   - どの OS の流し手も、`run` の準備が整うと、ホストのコマンドを始める前に、準備にかかった時間を段ごとに1行で出す（`VM の準備にかかった時間: 起動 11秒・落ち着くまでの待ち 5秒`）。始まるまでが長いときは、ここで段を見分ける
 
 3. heavy-task を置かず、一度に2つ以上動かせるマシンでは、`~/.claude/vm-checks.json` に `{ "max": 2 }` のように書く
 
@@ -64,7 +64,12 @@ vm.sh run ubuntu-2604 --staging --out <記録の保存先> -- <ホストのコ�
   | `VM_OUT_DIR` | 記録の保存先（`--out`。省くと `~/.local/state/vm-checks/runs/<VM>/<日時>`）。シリアルの出力 `console.log` と、終わった時の画面 `end.png` もここに置く |
   | `VM_SH`・`VM_QMP_SOCKET` | `"$VM_SH" ssh "$VM_NAME" …`・`"$VM_SH" screenshot "$VM_NAME" <ファイル>` で、実行中の VM につなぐ・画面を撮る |
 
-- Ubuntu のイメージでは、起動を長く待たせる `systemd-networkd-wait-online`（24.04 で2分）と `kdump-tools`（26.04 で約8秒）を止めてある。前に作成したイメージは、`vm.sh update <VM> -- <ホストのコマンド>` で、VM の中の `sudo systemctl mask` を実行して止める
+- Ubuntu のイメージでは、起動を長く待たせる `systemd-networkd-wait-online`（24.04 で2分）と `kdump-tools`（26.04 で約8秒）を止めてある。前に作成したイメージは、次のコマンドで止める
+
+  ```bash
+  vm.sh update <VM> -- bash -c '"$VM_SH" ssh "$VM_NAME" sudo systemctl mask systemd-networkd-wait-online.service kdump-tools.service'
+  ```
+
 - 成功・失敗・中断のどれでも、VM を止めて鍵を外す。流し手が `kill -9` で落ちたときは、次に鍵を取る流し手が残った VM を止める
 
 #### 撮影の VM
