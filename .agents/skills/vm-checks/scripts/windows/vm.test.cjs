@@ -84,6 +84,7 @@ describe('コマンド', { concurrency: 3 }, () => {
     const f = fixture(t), out = path.join(f.root, 'out');
     const r = await start({ ...f.env, TEST_CODE: '7' }, ['run', 't1', '-Out', out, '-GuestScript', f.guest]).done;
     assert.equal(r.code, 7, r.stderr); assert.match(fs.readFileSync(path.join(out, 'output.txt'), 'utf8'), /copied/);
+    assert.match(r.stdout, /^VM の準備にかかった時間: 復元と再開 \d+秒・接続 \d+秒\r?$/m);
     assert.match(fs.readFileSync(f.log, 'utf8'), /stop t1/); assert.equal(status(f.env).slots[0].state, 'free');
   });
   test('別の VM は鍵が空くまで待つ', { skip, timeout: 60000 }, async t => {

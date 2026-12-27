@@ -55,6 +55,10 @@ runcmd:
       apt_get install ubuntu-desktop-minimal
       printf '[daemon]\nAutomaticLoginEnable=true\nAutomaticLogin=e2e\n' > /etc/gdm3/custom.conf
       systemctl set-default graphical.target
+      # 起動を長く待たせるサービスを止める。どちらもアプリの動きには関わらない。
+      # wait-online: ネットワークは NetworkManager が持つので、networkd の側は、つながるのを時間切れ (2 分) まで待つ (24.04)。
+      # kdump-tools: カーネルが落ちたときの記録の準備。run はディスクに書かないので、起動のたびに作り直して約 8 秒かかる (26.04)
+      systemctl mask systemd-networkd-wait-online.service kdump-tools.service
       # GNOME の初回の案内 (Initial Setup) を出さない。確かめの窓の後ろに大きな窓が残り、前面を乱すため。
       # 24.04 は自動で起動する .desktop と done のファイル (下) で止まる。26.04 は systemd のユーザーのサービスから立ち上げ、
       # done のファイルがあると、版ごとの案内 (upgrade-login の「Welcome to Ubuntu 26.04」) を代わりに出す。

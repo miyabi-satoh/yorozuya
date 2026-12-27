@@ -685,10 +685,13 @@ try {
             # 終わりの 3 分は、結果の持ち帰りと VM の停止に残す
             $session = $null; $code = 1; $deadline = (Get-Date).AddMinutes([double]$minutes - 3)
             try {
-                Stop-VmHard $name; Restore-VmClean $name $checkpoint; Start-VmIfOff $name
+                # 始まるまでが長くなったときに、どの段かが分かるように、段ごとの秒数を出す
+                $watch = [Diagnostics.Stopwatch]::StartNew()
+                Stop-VmHard $name; Restore-VmClean $name $checkpoint; Start-VmIfOff $name; $restored = $watch.Elapsed.TotalSeconds
                 # 起動を待つのも、この回の期限の中で
                 $bootDeadline = (Get-Date).AddMinutes([double]$boot); if ($bootDeadline -gt $deadline) { $bootDeadline = $deadline }
                 $session = Open-GuestSession $name $credential $bootDeadline
+                Write-Host ('VM の準備にかかった時間: 復元と再開 {0:0}秒・接続 {1:0}秒' -f $restored, ($watch.Elapsed.TotalSeconds - $restored))
                 $code = Invoke-GuestRun $session $name $user $opts.GuestScript $opts.AdminScript @($opts.Files) @($opts.GuestArgs) ([bool]($opts.Interactive -or $opts.Staging)) $deadline $bootDeadline ([bool]$opts.Staging)
             } catch { [Console]::Error.WriteLine($_.Exception.Message); $code = 1 }
             finally {
