@@ -33,7 +33,7 @@ case "$cmd" in
   exec)
     [[ "$1" == -i ]] && shift
     name=$1; shift
-    # 起動を確かめる最初の true は、run の偽物が立ち上がるまで待って答える（答えないと、vm.sh が次に見るまで3秒空く）
+    # 起動を確かめる最初の true は、run の偽物が立ち上がるまで待って答える（答えないと、vm.sh が次に見るまで1秒空く）
     if [[ "$*" == true ]]; then for ((i = 0; i < 100; i++)); do [[ -f "$vms/$name/running" ]] && break; sleep 0.02; done; fi
     [[ -f "$vms/$name/running" ]] || exit 1
     # frozen があれば、書いてある正規表現（空なら画面を使うものすべて）に当たる呼び出しは戻らない
@@ -88,6 +88,7 @@ test('終了コードを返し、複製を消して鍵を外す', { skip }, asyn
   const result = await start(f.env, ['run', 'm27', '--out', out, '--', 'sh', '-c',
     'echo "$VM_NAME $VM_TART_NAME" > "$1"; "$VM_SH" exec "$VM_NAME" true || exit 9; "$VM_SH" screenshot "$VM_NAME" "$VM_OUT_DIR/a.png" || exit 8; exit 7', 'sh', marker]);
   assert.equal(result.code, 7, result.stderr);
+  assert.match(result.stderr, /^VM の準備にかかった時間: 複製 \d+秒・起動 \d+秒・落ち着くまでの待ち \d+秒・画面の片付け \d+秒$/m);
   assert.match(fs.readFileSync(marker, 'utf8'), /^m27 m27-run-\d+\n$/);
   assert.equal(fs.readFileSync(path.join(out, 'a.png'), 'utf8'), 'PNG');
   assert.equal(fs.readFileSync(path.join(out, 'end.png'), 'utf8'), 'PNG');

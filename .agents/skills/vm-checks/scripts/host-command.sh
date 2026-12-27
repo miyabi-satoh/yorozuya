@@ -1,4 +1,4 @@
-# linux/vm.sh・macos/vm.sh が source する、使い方の表示と、ホストのコマンドの動かし方・止め方、重い処理の列の番号の渡し方、VM の鍵の確かめ方。
+# linux/vm.sh・macos/vm.sh が source する、使い方の表示と、準備の段ごとの時間の出力、ホストのコマンドの動かし方・止め方、重い処理の列の番号の渡し方、VM の鍵の確かめ方。
 # 呼ぶ側は LOCK (vm-lock.cjs のパス) を決め、host_pid を空で用意し、EXIT の trap で host_pid が残っていれば stop_host を呼ぶ
 
 # 頭のコメント (set の前まで) を使い方として出す
@@ -11,6 +11,12 @@ export_ticket() {
   id=$(sed -n 's/.*"ticket":"\([0-9a-f]*\)".*/\1/p' <<<"$1")
   if [[ -n "$id" ]]; then export HEAVY_QUEUE_ID="$id"; fi
 }
+
+# run の準備の段ごとの秒数。鍵を取った所で stage_from を SECONDS にし、段が終わるたびに stage_done <段の名前> を呼ぶ。
+# show_stages は、始まるまでが長くなったときにどの段かが分かるよう、ホストのコマンドの前に1行で出す
+stage_from=0 stage_times=
+stage_done() { stage_times+="${stage_times:+・}$1 $((SECONDS - stage_from))秒"; stage_from=$SECONDS; }
+show_stages() { echo "VM の準備にかかった時間: $stage_times" >&2; }
 
 # シグナルでも EXIT の trap を通して終わる
 exit_on_signals() {

@@ -382,6 +382,17 @@ test('コマンド: run は、動き続けるものを並ばせずに流し、�
   assert.equal(alive(), false);
 });
 
+test('コマンド: status は、待っている短い処理にだけ「短い処理」と出す（VM は短くても大きい処理に数える）', () => {
+  const dir = home();
+  const add = (what, extra) => queue.join({ process: process.pid, size: 'small', what, keys: [what], repo: 'app-a', name: 'app-a-01', ...extra }, { home: dir });
+  add('lint');
+  add('vm ubuntu', { vm: true });
+  const { stdout } = cli(dir, 'status');
+  assert.match(stdout, /「lint」.*・短い処理$/m);
+  assert.match(stdout, /「vm ubuntu」/);
+  assert.doesNotMatch(stdout, /「vm ubuntu」.*短い処理/);
+});
+
 test('コマンド: status は動いている処理と待っている処理を順に出し、top は順番を変える', () => {
   const dir = home();
   const add = (what) => queue.join({ process: process.pid, size: 'big', what, keys: [what], repo: 'app-a', name: 'app-a-01' }, { home: dir });
