@@ -278,6 +278,7 @@ test('ブランチや worktree の違う push は、同じ種類の処理の長�
   assert.equal(repository().size('git push -u origin b'), 'big', '覚えるのはマシンごと');
   once('git push -u origin c', 5 * MINUTE);
   assert.equal(size('git push -u origin d'), 'big', '長い検査が流れた push があれば、大きいとみなす');
+  assert.equal(size('git push -u origin a'), 'big', '前に短く終わったコマンドでも同じ');
 });
 
 test('push のほかは、引数・環境変数・場所が同じときだけ、同じ種類にする', () => {

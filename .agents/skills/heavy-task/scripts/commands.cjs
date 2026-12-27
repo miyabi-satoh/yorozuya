@@ -531,8 +531,8 @@ const LIGHT_TOOLS = new Set(
     'for while until if elif fi done esac case in break continue shift function kill pgrep ps which basename dirname mktemp pwd id whoami hostname uname df du stat git gh curl ssh scp hc herdr codex claude Start-Sleep Write-Output').split(' '),
 );
 
-// すぐ終わり、付いていても処理の長さが変わらないもの。待つもの（sleep・gh run watch など）と、後のビルドを長くするもの（git clean など）は入れない。
-const QUICK = /^(?:(?:cd|pushd|popd|echo|printf|true|:|test|\[|export|pwd|date|ls|cat|head|tail|grep|wc)(?=\s|$)|git (?:add|branch|checkout|commit|diff|fetch|log|pull|rev-parse|show|status|switch)(?=\s|$)|gh pr (?:create|edit|view|list|comment)(?=\s|$))/;
+// すぐ終わり、付いていても処理の長さが変わらないもの。待つもの（sleep・gh run watch・git fetch など）と、後のビルドを長くするもの（git clean など）は入れない。
+const QUICK = /^(?:(?:cd|pushd|popd|echo|printf|true|:|test|\[|export|pwd|date|ls|cat|head|tail|grep|wc)(?=\s|$)|git (?:add|branch|checkout|commit|diff|log|rev-parse|show|status|switch)(?=\s|$)|gh pr (?:create|edit|view|list|comment)(?=\s|$))/;
 
 // 書き方が違っても長さが同じくらいになる処理をまとめる、処理の種類。[{ command, cwd }] で返し（cwd の無いものは環境変数）、まとめられなければ null。
 // 除くのは、ブランチや worktree が変わるたびに変わる所（push の送り先とオプション・すぐ終わるもの・絶対パスを渡す *_DIR の環境変数）だけ。
