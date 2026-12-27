@@ -68,10 +68,28 @@ test('数えない回を除く', () => {
   record(runs, { command: 'just ci', cwd: app, seconds: 5000, started: false, exit: { code: 129, interruptedBy: 'SIGHUP' } });
   fs.mkdirSync(path.join(runs, 'empty'));
   fs.writeFileSync(path.join(runs, 'note.txt'), '');
+  record(runs, { command: 'pnpm install && pnpm dev', cwd: app, seconds: 9000 });
+  fs.writeFileSync(path.join(runs, `run-${made}`, 'settled.json'), '{}');
   assert.deepEqual(read(runs, { since: START }), []);
   record(runs, { command: 'just ci', cwd: app, job: { queued: undefined }, started: false });
   assert.equal(read(runs, { since: START }).length, 1, '列に並ぶ前の版の記録は数える');
   assert.deepEqual(read(path.join(runs, 'missing')), []);
+});
+
+test('長さを比べられない回を、中央値に混ぜない', () => {
+  const app = project('app-mixed');
+  const runs = runsDir();
+  record(runs, { command: 'just ci', cwd: app, seconds: 300 });
+  record(runs, { command: 'just ci 2>&1 | tail -50', cwd: app, seconds: 6 });
+  record(runs, { command: 'for i in 1 2 3; do just ci; done', cwd: app, seconds: 900 });
+  const rows = summarize(read(runs));
+  assert.deepEqual(
+    rows.map(({ name, count, failed, medianSeconds }) => [name, count, failed, medianSeconds]),
+    [
+      ['just ci（繰り返し）', 1, 1, null],
+      ['just ci', 2, 1, 300],
+    ],
+  );
 });
 
 test('--repo は、名前の一部が同じほかのリポジトリを混ぜない', () => {
@@ -79,7 +97,7 @@ test('--repo は、名前の一部が同じほかのリポジトリを混ぜな�
   const other = project('shop-admin');
   const runs = runsDir();
   record(runs, { command: 'just ci', cwd: app, seconds: 120, at: Date.now() - 1000 });
-  record(runs, { command: 'just ci', cwd: other, seconds: 240, at: Date.now() - 1000 });
+  record(runs, { command: 'just ci', cwd: other, seconds: 1200, at: Date.now() - 1000 });
   assert.deepEqual(read(runs, { repo: 'shop' }).map(({ repo }) => repo), ['shop']);
 
   const script = path.join(__dirname, 'heavy-times.cjs');
@@ -90,6 +108,7 @@ test('--repo は、名前の一部が同じほかのリポジトリを混ぜな�
   assert.equal(shown.status, 0, shown.stderr);
   assert.match(shown.stdout, /2\.0分 \| 1回 \| 2\.0 \/ 2\.0 \/ 2\.0分 \| shop: just ci/);
   assert.doesNotMatch(shown.stdout, /shop-admin/);
+  assert.match(run().stdout, /20\.0 \/ 20\.0 \/ 20\.0分（15分超） \| shop-admin: just ci/);
   assert.deepEqual(JSON.parse(run('--json').stdout).rows.map(({ repo }) => repo), ['shop-admin', 'shop']);
   assert.match(run('--repo', 'none').stdout, /記録がない/);
   assert.equal(run('--days', '0').status, 1);

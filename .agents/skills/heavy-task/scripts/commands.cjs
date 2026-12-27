@@ -249,10 +249,11 @@ function innerOf(words, segment, quotes, cwd) {
     if (/(^|[\\/])run-in-tab\.mjs$/.test(script ?? '')) {
       const { options, text } = tail(segment, quotes, offset + 2, /^--(?:label|cwd|dir|tail|attach|expect)$/);
       const dash = tokensOf(segment).findIndex(([word]) => word === '--');
-      return options['--attach'] ? null : { text: dash < 0 ? text : tail(segment, quotes, dash, /^$/).text, via: 'tab', cwd: cwdFrom(options) };
+      return options['--attach'] ? null : { text: dash < 0 ? text : tail(segment, quotes, dash, /^$/).text, via: 'tab', cwd: cwdFrom(options), expect: options['--expect'] };
     }
     if (/(^|[\\/])heavy-queue\.cjs$/.test(script ?? '') && words[2] === 'run') {
-      return { text: tail(segment, quotes, offset + 3, /^--(?:label|expect)$/).text, via: 'queue', cwd };
+      const { options, text } = tail(segment, quotes, offset + 3, /^--(?:label|expect)$/);
+      return { text, via: 'queue', cwd, expect: options['--expect'] };
     }
     return null;
   }
@@ -355,7 +356,7 @@ function commandSegments(command, { cwd = null, via, depth = 0, moved = false, o
     found.script = inner.script !== undefined;
     found.content = content;
     // 列に並ぶ側が受け取るコマンドの全体（hook が、並んだら待つかを同じ読み方で見る）。
-    if (inner.via === 'tab' || inner.via === 'queue') found.sent = { command: content, cwd: inner.cwd };
+    if (inner.via === 'tab' || inner.via === 'queue') found.sent = { command: content, cwd: inner.cwd, expectMinutes: Number(inner.expect) || undefined };
     segments.push(...commandSegments(content, { cwd: inner.cwd, via: inner.via ?? via, depth: depth + 1, moved: moved || inner.via === 'pane', outer: found }));
   }
   return segments;
@@ -525,8 +526,8 @@ const LIGHT_TOOLS = new Set(
 //     後ろに別の処理があれば（サーバーを裏で動かして流すテストなど）、それが終わるのを待つ。
 //   outside: 仕事をデーモンにさせるもの（docker）を含むか。
 //   keys: 処理の種類の名前。
-//   steps: 流れる重い処理を、順に { key, command, cwd } で。重い処理が1つも無ければ、軽いと言い切れないもの。
-//     スクリプトとその中身がどちらも重いときと、中身に重いと分かる処理の無いスクリプトは、外側のスクリプトだけ。
+//   steps: 流れる処理のうち、軽いと分かるもの以外を、流れる順に { key, command, cwd } で。
+//     スクリプトの中で流れるものは、中身でなく、外側のスクリプト1つにする。スクリプトは後で消えたり変わったりするので、中身で名前を付けると、同じ処理が時期によって別の名前になる。
 function classify(command, cwd, extraLight = []) {
   let config;
   try {
@@ -544,15 +545,18 @@ function classify(command, cwd, extraLight = []) {
   const context = segmentContext(cwd, config);
   const lightHere = (segment) => matchesAny(light, segment.words) || isListed('light', segment, context, config);
   const heavy = heavySegments(command, config, undefined, context).filter((segment) => !lightHere(segment));
-  const known = new Set(heavy.map(({ words }) => words.join(' ')));
-  const working = commandSegments(command, { cwd }).filter(
+  const known = new Map(heavy.map(({ words, key }) => [words.join(' '), key]));
+  const segments = commandSegments(command, { cwd });
+  const working = segments.filter(
     (segment) => !segment.wrapper && !lightHere(segment) && (known.has(segment.words.join(' ')) || !LIGHT_TOOLS.has(baseName(segment.words[0]))),
   );
   const unknown = working.filter(({ words }) => !known.has(words.join(' ')));
   const queued = [...heavy, ...unknown];
   const last = working.at(-1) ?? heavy.at(-1);
   const residentHere = (segment) => isListed('resident', segment, context, config);
-  const nameOf = (words) => words.filter((word) => !word.startsWith('-')).slice(0, 2).map(baseName).join(' ');
+  // 出力先は、処理の名前に入れない。
+  const withoutOutput = (words) => words.join(' ').replace(/\s*(?:\d|&)?>>?\s*\S+/g, '').split(' ');
+  const nameOf = (words) => withoutOutput(words).filter((word) => !word.startsWith('-')).slice(0, 2).map(baseName).join(' ');
   const named = heavy.length > 0 ? heavy.map(({ key }) => key) : unknown.map(({ words }) => nameOf(words));
   const short = (key) => key.split(' ').map((word) => (/[\\/]/.test(word) ? baseName(word) : word)).join(' ');
   const inHeavy = ({ outer }) => Boolean(outer) && (known.has(outer.words.join(' ')) || inHeavy(outer));
@@ -561,14 +565,15 @@ function classify(command, cwd, extraLight = []) {
     for (let at = segment.outer; at; at = at.outer) if (at.script) top = at;
     return top;
   };
-  const steps = heavy.length > 0 ? heavy.filter((segment) => !inHeavy(segment)) : [...new Set(unknown.map(scriptOf))];
+  const inQueue = (segment) => known.has(segment.words.join(' ')) || unknown.includes(segment);
+  const steps = [...new Set(segments.filter((segment) => inQueue(segment) && !inHeavy(segment)).map(scriptOf))];
   return {
     queue: queued.some((segment) => !residentHere(segment)),
     resident: Boolean(last && residentHere(last)),
     vm: queued.some(({ words, vm }) => vm || isVm(words)),
     outside: queued.some(({ words }) => isOutside(words)),
     keys: [...new Set(named.map(short))],
-    steps: steps.map(({ key, words, cwd: dir }) => ({ key: short(key ?? nameOf(words)), command: words.join(' '), cwd: dir })),
+    steps: steps.map(({ words, cwd: dir }) => ({ key: short(known.get(words.join(' ')) ?? nameOf(words)), command: withoutOutput(words).join(' '), cwd: gitCommand(words, dir).cwd })),
   };
 }
 

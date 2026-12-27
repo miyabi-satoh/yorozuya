@@ -4,27 +4,22 @@
 //   node heavy-times.cjs [--repo <リポジトリの名前>] [--days <日数>] [--dir <記録の置き場>] [--json]
 //
 // 記録は一時フォルダーにあり、OS が古いものから消す。どこまで残っているかはマシンで違うので、残っている期間も出す。
-// - 合計は、失敗した回と止めた回も含む（その間も列の枠を使うため）。最短・中央値・最長は、うまく終わった回だけ。
-// - 1回でいくつかの重い処理を続けて流した回は、処理ごとの長さが分からないので、まとめて1つの処理として数える。
-// - 列に並ばない軽い処理・並んだ処理の中から作ったタブ（外側の回に入っている）・まだ終わっていない回・順番を待つ間にやめた回は数えない。
+// - 合計は、失敗した回と止めた回も含む（その間も列の枠を使うため）。最短・中央値・最長は、うまく終わったと言える回だけ
+//   （`just check | tail` のように、失敗が終了コードに出ないコマンドの回は、うまく終わったと言えない）。
+// - 1回でいくつかの処理を続けて流した回は、処理ごとの長さが分からないので、まとめて1つの処理として数える。
+// - 列に並ばない軽い処理・並んだ処理の中から作ったタブ（外側の回に入っている）・まだ終わっていない回・開発サーバー・順番を待つ間にやめた回は数えない。
 // - コマンドの引用の中身は空にして出す（commands.cjs の読み方）。引用の中だけが違う回は、同じ形にまとまる。
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { parseArgs } = require('node:util');
-const { classify } = require('./commands.cjs');
-const { configOf, readJson, repoName, runsRoot } = require('./heavy-queue.cjs');
+const { classify, exitTells } = require('./commands.cjs');
+const { MINUTE, SPLIT_MS, TARGET_MS, configOf, median, readJson, repoName, runsRoot } = require('./heavy-queue.cjs');
 
 const DEFAULT_DAYS = 14;
 const DAY_MS = 24 * 60 * 60 * 1000;
 // 合計がこれより短い処理は、文の出力では数だけを出す。
 const SHOWN_SECONDS = 60;
-
-function median(values) {
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length === 0 ? null : sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-}
 
 // 続けて流れる同じ種類は「just check ×2」とまとめる。
 function nameOf(steps) {
@@ -33,10 +28,10 @@ function nameOf(steps) {
   return [...counts].map(([key, n]) => (n > 1 ? `${key} ×${n}` : key)).join(' + ');
 }
 
-// 出力の扱いだけの違いで、別の形に分けない。
-const withoutOutput = (command) => command.replace(/\s*\d?>>?\s*\S+/g, '');
+// 同じ処理を1回の中で繰り返すもの。1回ずつの長さが分からないので、繰り返さない回と混ぜない。
+const LOOP = /(?:^|[\s;&|(])(?:for|while|until)\s[\s\S]*?\bdo\s[\s\S]*\bdone\b/;
 
-// 始まって終わった回を { repo, name, command, ok, seconds, startedAt } で返す。
+// 始まって終わった回を { repo, name, command, ok, seconds, startedAt } で返す。ok は、うまく終わったと言えるか。
 // repo を渡すと、そのリポジトリの回だけ。コマンドの見分けは git や just を呼んで遅いので、場所にもコマンドにも名前が出ない回は見分ける前に除く。
 function readRuns(dir, { since = 0, repo, light = configOf().light } = {}) {
   const runs = [];
@@ -58,6 +53,8 @@ function readRuns(dir, { since = 0, repo, light = configOf().light } = {}) {
     if (repo && !`${job.cwd}\n${job.command}`.includes(repo)) continue;
     // 順番を待つ間にやめた回の exit.json には、待っていた長さが seconds に入る。queued の無い、列に並ぶ前の版の記録には started.json が無い。
     if (job.queued && !fs.existsSync(path.join(dir, name, 'started.json'))) continue;
+    // 開発サーバーは、枠を返した後も、タブを閉じるまでの長さが seconds に入る。
+    if (fs.existsSync(path.join(dir, name, 'settled.json'))) continue;
     const exit = readJson(path.join(dir, name, 'exit.json'));
     const startedAt = Date.parse(exit?.startedAt);
     if (!Number.isFinite(startedAt) || !Number.isFinite(exit.seconds) || startedAt < since) continue;
@@ -67,9 +64,9 @@ function readRuns(dir, { since = 0, repo, light = configOf().light } = {}) {
     if (repo && at !== repo) continue;
     runs.push({
       repo: at,
-      name: nameOf(steps),
-      command: steps.map(({ command }) => withoutOutput(command)).join(' && '),
-      ok: exit.code === 0 && !exit.interruptedBy,
+      name: `${nameOf(steps)}${LOOP.test(job.command) ? '（繰り返し）' : ''}`,
+      command: steps.map(({ command }) => command).join(' && '),
+      ok: exit.code === 0 && !exit.interruptedBy && exitTells(job.command, job.cwd),
       seconds: exit.seconds,
       startedAt,
     });
@@ -119,8 +116,13 @@ const day = (ms) => {
   return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
 };
 const cut = (text) => (text.length > 160 ? `${text.slice(0, 159)}…` : text);
-const countText = ({ count, failed }) => `${count}回${failed > 0 ? `（うち失敗・中断 ${failed}）` : ''}`;
-const lengthText = ({ minSeconds, medianSeconds, maxSeconds }) => `${minutes(minSeconds)} / ${minutes(medianSeconds)} / ${minutes(maxSeconds)}分`;
+const countText = ({ count, failed }) => `${count}回${failed > 0 ? `（うち成功と言えない回 ${failed}）` : ''}`;
+// 1件の長さの目安（SKILL.md）を、中央値が超えていれば示す。
+const overText = (seconds) => {
+  const over = [SPLIT_MS, TARGET_MS].find((ms) => seconds * 1000 > ms);
+  return over ? `（${over / MINUTE}分超）` : '';
+};
+const lengthText = ({ minSeconds, medianSeconds, maxSeconds }) => `${minutes(minSeconds)} / ${minutes(medianSeconds)} / ${minutes(maxSeconds)}分${overText(medianSeconds)}`;
 
 function text(runs, rows) {
   if (runs.length === 0) return `${os.hostname()}: 終わった重い処理の記録がない`;

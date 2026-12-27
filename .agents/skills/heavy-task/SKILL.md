@@ -37,6 +37,15 @@ description: |-
 - 承認が必要な操作の手前: ユーザーに言われていないのに、待っている処理を先頭へ動かしたいとき。
 - 必要な情報が分からないとき: 枠が空いているのに始まらない理由（ディスクの空きなど）を、自分では解けないとき。
 
+## 1件の長さの目安
+
+1件が長いと、後ろに並んだ処理がその間ずっと待つ。長さは、始まってから終わるまで（順番待ちは含まない）で見る。混み具合でばらつくので、記録の中央値で判断する（`scripts/heavy-times.cjs`。`README.md`「所要時間の集計」）。
+
+- 5分以内を目指す。超える処理は、まず短くする。
+- 短くしても5分を超える処理は、15分まではそのままでよい。
+- 15分を超える処理は、15分以内の単位に分ける。分けるとは、1つずつ列に並び直せるようにすること。次の単位は、前の単位が終わってから並ばせる。1つのコマンドの中で続けて実行する（`&&` でつなぐ・VM を2種類続けるなど）のは、分けたことにならない。続けて実行しても、まとめて並ばせても、後から来た処理が間に入れないため。
+- まだ分けられていない処理は、15分を超えてもそのまま実行してよい。
+
 ## 手順
 
 1. hc の端末か Herdr の中なら、別のタブで実行する（下の「hc・Herdr のタブで実行する」）。どちらでもなければ、`node <このスキル>/scripts/heavy-queue.cjs run --label <用途> -- '<コマンド>'` を、`run_in_background` を付けて実行する。
@@ -51,6 +60,7 @@ description: |-
 ## Claude Code では
 
 - `guard-heavy-commands.cjs` hook が、列に並ばない形の重い処理を止め、並ぶ形を案内する。検出するのは、既定と、コマンドが流れるリポジトリの `.claude/heavy-commands.json` にあるもの。繰り返し実行する重いコマンドが検出されなければ、`heavy-commands.json` に追加する（`README.md`「使い方」）。
+- 同じ hook は、15分を超えそうな処理を列に並ばせるときに、止めずに、分けるよう案内する（見分け方は `README.md`「hook の見方」）。
 - Claude Code は、OS からメモリ逼迫の通知を受けると、バックグラウンドの Bash・PowerShell を "stopped because the system is running low on memory" で打ち切る（逼迫が critical で、端末への入力が30分以上なく、ターンもサブエージェントも実行中でないとき）。フォアグラウンドの Bash と Monitor は対象外。macOS と Linux で起き、Windows では起きない（Claude Code が読む逼迫の通知がない）。macOS は OS の判定をそのまま使い、Linux（WSL を含む）は空きメモリが10%未満かつ 4 GiB 未満のときだけ打ち切る。環境変数 `CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1` を、ユーザーの `settings.json` の `env` か Claude Code を起動する環境に入れると打ち切らない。打ち切りが多く、打ち切られるのが主に下の待ち手でメモリが空かないマシンでは、これで止める。
 - 打ち切られたら、その場でマシンの状態を採取する。結果は scratchpad に保存し、打ち切られた時刻と要約をユーザーに報告する。自分からは実行し直さず、実行し直すかをユーザーに聞く。打ち切りの通知が、メモリがまだ足りないかもしれないので、依頼されたときだけ実行し直すよう求めるため。
   - macOS: `sysctl -n kern.memorystatus_vm_pressure_level`、`vm_stat`、`sysctl -n vm.swapusage`、`ps -Ao rss,comm | sort -rn | head -15`、`pgrep -x node | wc -l`
