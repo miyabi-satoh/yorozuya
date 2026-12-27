@@ -70,6 +70,8 @@ const unseenLimit = (cores) => Math.min(cores / 4, 2);
 const INTERRUPT_GRACE_MS = Number(process.env.HEAVY_QUEUE_GRACE_MS) || 5000;
 // Windows で、Ctrl+C かタブを閉じた知らせで終わった子の終了コード。そのまま返すと 58 に丸められ、普通の失敗に見える。
 const STATUS_CONTROL_C_EXIT = 0xc000013a;
+// シグナルで終わった処理の終了コード（シェルと同じ 128 + 番号）。
+const signalExit = (name) => 128 + (os.constants.signals[name] ?? 0);
 // 落ちた処理の pid がほかのプロセスに使い回されていないかを、待つ側が見る間隔。
 const PRUNE_MS = 10 * MINUTE;
 const RUNS_KEPT = 5;
@@ -775,7 +777,7 @@ async function runCommand(argv) {
         if (killAt === null) setTimeout(() => signalTree(child.pid, 'SIGKILL'), INTERRUPT_GRACE_MS);
         killAt ??= Date.now() + INTERRUPT_GRACE_MS;
         interruptedBy ??= name;
-      } else abort.abort(Object.assign(new Error(`${name} を受けた`), { exitCode: 128 + os.constants.signals[name] }));
+      } else abort.abort(Object.assign(new Error(`${name} を受けた`), { exitCode: signalExit(name) }));
     });
   }
   // 引数に空白があるもの（bash -c の後など）は、引用して1つのコマンドの文に戻す。
@@ -811,7 +813,7 @@ async function runCommand(argv) {
     });
     child.on('exit', (exit, name) => {
       // 止めた回は、後片付けして 0 で終わる処理でも、うまく終わった回にしない（長さを覚えず、呼んだ側にも止めたと返す）。
-      const code = interruptedBy && (!exit || exit === STATUS_CONTROL_C_EXIT) ? 128 + os.constants.signals[interruptedBy] : (exit ?? 128 + (os.constants.signals[name] ?? 0));
+      const code = interruptedBy && (!exit || exit === STATUS_CONTROL_C_EXIT) ? signalExit(interruptedBy) : (exit ?? signalExit(name));
       if (killAt === null) resolve(code);
       else drainGroup(child.pid, killAt).then(() => resolve(code));
     });
@@ -839,4 +841,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { INTERRUPT_GRACE_MS, MINUTE, OWN_GROUP, SPLIT_MS, STATUS_CONTROL_C_EXIT, TARGET_MS, TICKET, configOf, currentTicket, describe, drainGroup, holdReason, idleJobs, isResident, join, leave, leaveOf, markIdle, median, prune, read, readJson, repoName, runsRoot, sampleCpu, signalTree, start, takeTurn, tooLong, top, turns, update, watchOverrun, wouldWait, yieldToUser };
+module.exports = { INTERRUPT_GRACE_MS, MINUTE, OWN_GROUP, SPLIT_MS, STATUS_CONTROL_C_EXIT, TARGET_MS, TICKET, configOf, currentTicket, describe, drainGroup, holdReason, idleJobs, isResident, join, leave, leaveOf, markIdle, median, prune, read, readJson, repoName, runsRoot, sampleCpu, signalExit, signalTree, start, takeTurn, tooLong, top, turns, update, watchOverrun, wouldWait, yieldToUser };

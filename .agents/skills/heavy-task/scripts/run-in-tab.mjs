@@ -159,7 +159,7 @@ async function runner(dir) {
       { say: (text) => write(process.stdout, `[run-in-tab] ${text}\n`), signal: turn.signal },
     );
   } catch (error) {
-    finish(128 + (os.constants.signals[interruptedBy] ?? 0), null, error.message);
+    finish(queue.signalExit(interruptedBy), null, error.message);
     return;
   }
   startedAt = new Date();
@@ -217,8 +217,8 @@ function describe({ code, signal, interruptedBy, error, seconds, waitedSeconds }
 
 function exitCode({ code, signal, interruptedBy }) {
   // 止めた回を、後片付けして 0 で終わる処理でも、成功と見せない。
-  if (code === queue.STATUS_CONTROL_C_EXIT || (interruptedBy && code === 0)) return 128 + os.constants.signals[interruptedBy];
-  return code ?? 128 + (os.constants.signals[signal] ?? 0);
+  if (code === queue.STATUS_CONTROL_C_EXIT || (interruptedBy && code === 0)) return queue.signalExit(interruptedBy);
+  return code ?? queue.signalExit(signal);
 }
 
 function tailOf(file, lines) {
