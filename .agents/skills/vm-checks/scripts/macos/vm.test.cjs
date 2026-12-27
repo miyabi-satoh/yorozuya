@@ -234,6 +234,38 @@ test('起動済みの状態を作った後に元の VM が変わっていれば�
   assert.match(result.stderr, /準備にかかった時間: 複製 /);
   assert.match(f.calls(), /^clone m27 m27-run-\d+$/m);
   assert.doesNotMatch(f.calls(), /^clone m27-warm /m);
+  // 作成し直すと、前の状態と入れ替わり、また再開する
+  fs.writeFileSync(path.join(f.root, 'vms', 'm27-warm', 'old'), '');
+  result = await start(f.env, ['warm', 'm27']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(f.vms(), ['m27', 'm27-warm']);
+  assert.equal(fs.existsSync(path.join(f.root, 'vms', 'm27-warm', 'old')), false);
+  result = await start(f.env, ['run', 'm27', '--out', path.join(f.root, 'out'), '--', 'true']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(f.calls(), /^clone m27-warm m27-run-\d+$/m);
+});
+
+test('画面が止まった状態は保存しない。再開した VM の画面が止まっていれば 124 で終わり、次の回は初めから起動する', { skip }, async (t) => {
+  const f = fixture(t), frozen = path.join(f.root, 'frozen'), hung = { ...f.env, VM_CHECKS_CALL_LIMIT: '1' };
+  const run = ['run', 'm27', '--out', path.join(f.root, 'out'), '--', 'true'];
+  fs.writeFileSync(frozen, '');
+  let result = await start(hung, ['warm', 'm27']);
+  assert.equal(result.code, 124, result.stderr);
+  assert.deepEqual(f.vms(), ['m27']);
+  fs.rmSync(frozen);
+  result = await start(f.env, ['warm', 'm27']);
+  assert.equal(result.code, 0, result.stderr);
+  fs.writeFileSync(frozen, '');
+  result = await start(hung, run);
+  assert.equal(result.code, 124, result.stderr);
+  assert.match(f.calls(), /^clone m27-warm m27-run-\d+$/m);
+  assert.match(result.stderr, /次から使いません。vm\.sh warm m27/);
+  fs.rmSync(frozen);
+  result = await start(f.env, run);
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stderr, /準備にかかった時間: 複製 /);
+  assert.deepEqual(f.vms(), ['m27', 'm27-warm']);
+  assert.equal(lockState(f.env), 'free');
 });
 
 test('起動済みの状態から再開できなければ、初めから起動して流し、次の回は再開を試さない', { skip }, async (t) => {

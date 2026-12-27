@@ -24,7 +24,7 @@
 # prepare・exec・put・get・screenshot・record は run の中で使う
 # prepare は、確認に要る分だけ、起動した複製を整える (日本語・通知を出さない・ホストの node を ~/bin/node に置く)
 # 画面を使う呼び出し (撮影・窓の一覧・画面の操作) が 60 秒 (record は録る秒数を足す。prepare・stage のスクリプトは 180 秒) で
-# 戻らなければ、VM の画面が止まったとみて、screenshot・record・prepare・stage は 124 で終わる。run は、起動の直後の撮影か画面の操作が戻らなければ、ホストのコマンドを流さずに 124 で終わる
+# 戻らなければ、VM の画面が止まったとみて、screenshot・record・prepare・stage・warm は 124 で終わる。run は、起動か再開の直後の撮影か画面の操作が戻らなければ、ホストのコマンドを流さずに 124 で終わる
 # put・get は大きなファイルを区切って運ぶ (tart exec の標準入出力は、一度に約 40MB を流すと Transport became inactive で切れる)
 set -euo pipefail
 
@@ -137,7 +137,8 @@ install_vm() {
   if exists "$1"; then "$TART" rename "$1" "$1-old" || return 1; fi
   "$TART" rename "$TART_NAME" "$1" || { "$TART" rename "$1-old" "$1" || true; return 1; }
   clone=
-  if exists "$1-old"; then "$TART" delete "$1-old"; fi
+  # 消せなければ、次の回が消す (remove_stale_clones)
+  if exists "$1-old"; then "$TART" delete "$1-old" || echo "$1-old を消せませんでした" >&2; fi
 }
 # TART_NAME の VM を起動する。$1 は tart run の出力の置き場、残りは tart run の引数
 boot() {
@@ -526,21 +527,21 @@ stage)
   install_vm "$VM-staging" || exit 1
   exit 0;;
 warm)
+  stamp=$(warm_stamp)  # 複製する前の値を残す (途中で元の VM や Tart が変わったら、使わない)
   TART_NAME="$VM-warm-part"; clone=$TART_NAME
   "$TART" clone "$VM" "$TART_NAME"
   # run と同じ引数に --suspendable を足す (再開のときは、状態があるので Tart が自分で足す)。装置の構成が違うと再開できない
   boot_ready "$STATE/warm.log" --suspendable "${RUN_ARGS[@]}"
-  allow_capture || exit
   sleep "$WARM_SETTLE" >/dev/null 2>&1 & wait $!  # 裏で待ち、止められたらすぐに片付ける
+  allow_capture || exit  # 待った後に撮り、画面が止まった状態を保存しない
   desktop close-notifications || exit
   # 状態を保存すると tart run が終わる
   "$TART" suspend "$TART_NAME"
   for ((i = 0; i < 1200; i++)); do running || break; sleep 0.1; done
   if running || ! "$TART" get "$TART_NAME" --format json | grep -q '"suspended"'; then echo "起動済みの状態を保存できませんでした。$STATE/warm.log を見てください" >&2; exit 1; fi
   started=0
-  rm -f "$STATE/warm"
   install_vm "$VM-warm" || exit 1
-  warm_stamp > "$STATE/warm"
+  printf '%s\n' "$stamp" > "$STATE/warm"
   exit 0;;
 run)
   TART_NAME="$VM-run-$$"; clone=$TART_NAME
@@ -551,6 +552,7 @@ run)
     boot "$out/tart.log" "${RUN_ARGS[@]}"
     if wait_agent 60 1 && set_clock; then warm=1; stage_done 再開
     else
+      still_holds || exit 1  # 見込みの時間を過ぎて鍵を刈られたのなら、起動し直さない
       echo "起動済みの状態から再開できないので、初めから起動します。vm.sh warm $VM で作成し直してください" >&2
       rm -f "$STATE/warm"
       stop_vm; started=0
@@ -574,7 +576,12 @@ run)
   # 再開した VM は落ち着いているので、再確認が出るなら、撮ってすぐに出る
   rc=0; allow_capture "$( (( warm )) && echo 3 || echo 10 )" || rc=$?
   if (( rc == 0 && staging )); then tidy_staging || rc=$?; fi
-  if (( rc )); then echo '画面が止まっているので、ホストのコマンドを流さずに終わります' >&2; exit "$rc"; fi
+  if (( rc )); then
+    echo '画面が止まっているので、ホストのコマンドを流さずに終わります' >&2
+    # 保存した状態の画面が止まっているのかもしれないので、次の回は初めから起動する
+    if (( warm )); then still_holds && rm -f "$STATE/warm"; echo "起動済みの状態は、次から使いません。vm.sh warm $VM で作成し直してください" >&2; fi
+    exit "$rc"
+  fi
   stage_done 画面の片付け
   export VM_NAME="$VM" VM_TART_NAME="$TART_NAME" VM_OUT_DIR="$out" VM_SH
   show_stages
