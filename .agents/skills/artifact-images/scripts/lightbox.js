@@ -21,9 +21,9 @@
   .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .caption { min-width: 0; max-height: 4.5em; overflow: auto; overflow-wrap: anywhere; }
   .stage { flex: 1; min-height: 0; display: flex; overflow: auto; overscroll-behavior: contain; }
-  img { display: block; flex: none; margin: auto; cursor: default; }
+  img { display: block; flex: none; margin: auto; max-width: 100%; max-height: 100%; cursor: default; }
   .zoomable img { cursor: zoom-in; }
-  .full img { cursor: zoom-out; }
+  .full img { max-width: none; max-height: none; cursor: zoom-out; }
   .pair { display: flex; align-items: center; gap: 12px; }
   .count { white-space: nowrap; }
   .toggle { margin-inline-start: auto; }
@@ -132,15 +132,16 @@
     img.removeAttribute('src');
     render();
     if (!host.isConnected) document.body.append(host);
-    // 後ろのページのスクロールを止める。html に overflow を付けると位置が失われるページがあるので、控えて戻す。
+    // 後ろのページのスクロールを止める。html に overflow を付けると位置が失われるページがあるので、そのときは控えた位置に戻す。
     const html = document.documentElement;
     const { overflow } = html.style;
     const places = [html, document.body].map((el) => [el, el.scrollLeft, el.scrollTop]);
+    html.style.overflow = 'hidden';
+    const lost = places.some(([el, left, top]) => el.scrollLeft !== left || el.scrollTop !== top);
     restore = () => {
       html.style.overflow = overflow;
-      for (const [el, left, top] of places) el.scrollTo({ left, top, behavior: 'instant' });
+      if (lost) for (const [el, left, top] of places) el.scrollTo({ left, top, behavior: 'instant' });
     };
-    html.style.overflow = 'hidden';
     dialog.showModal();
     close.focus();
     show(index);
@@ -168,10 +169,11 @@
   let press = null;
   stage.addEventListener('pointerdown', (event) => {
     press = { target: event.target, x: event.clientX, y: event.clientY, left: stage.scrollLeft, top: stage.scrollTop, moved: false,
-      dragging: event.pointerType === 'mouse' && event.button === 0 && full && event.target === img };
+      dragging: event.pointerType === 'mouse' && event.button === 0 && !event.ctrlKey && full && event.target === img };
   });
   stage.addEventListener('pointermove', (event) => {
-    if (!press?.dragging) return;
+    // 離したことがメニューなどに取られて届かないことがあるので、ボタンも見る。
+    if (!press?.dragging || !(event.buttons & 1)) return;
     const dx = event.clientX - press.x;
     const dy = event.clientY - press.y;
     if (!press.moved && Math.hypot(dx, dy) < 5) return;
