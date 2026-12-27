@@ -387,6 +387,15 @@ test('hc の端末が終わりを記録しないまま終わった・消えた�
   }
 });
 
+test('hc に端末の状態を聞いている間に処理が終わり、答えが遅れても、終わりの記録を読む', () => {
+  const { env, state } = fakeHc();
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'job.json'), JSON.stringify({ hc: 't9' }));
+  fs.writeFileSync(path.join(state, 'finish-during-get'), path.join(dir, 'exit.json'));
+  const result = run(env, '--attach', dir);
+  assert.equal(result.status, 0, result.stdout);
+});
+
 test('列に並び、番が来たら始める。--expect は始まってから数え、終われば列から外れる', async () => {
   const { env, state } = fakeHc();
   const options = { home: state };
@@ -399,7 +408,7 @@ test('列に並び、番が来たら始める。--expect は始まってから�
   const waiter = spawn('node', [script, '--dir', dir, '--label', 'CI', '--expect', '0.05', '--', shellCommand(`cat '${file}'; echo; node -e 0; echo "id=$HEAVY_QUEUE_ID"`, `Get-Content '${file}'; node -e 0; echo "id=$env:HEAVY_QUEUE_ID"`)], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let said = '';
   for (const stream of [waiter.stdout, waiter.stderr]) stream.setEncoding('utf8').on('data', (text) => (said += text));
-  // Windows でまれに失敗する。原因を後から見分けられるよう、待つ側の出力と、始まり・終わりの時刻を失敗の文に載せる。
+  // 失敗したときに原因を見分けられるよう、待つ側の出力と、始まり・終わりの時刻を失敗の文に載せる。
   const record = () => [said, ...['started.json', 'exit.json', 'output.log'].map((name) => `${name}: ${textOf(path.join(dir, name))}`)].join('\n');
   const done = new Promise((resolve) => waiter.on('close', resolve));
   try {
@@ -409,7 +418,13 @@ test('列に並び、番が来たら始める。--expect は始まってから�
     assert.equal(waiter.exitCode, null);
     assert.equal(fs.existsSync(path.join(dir, 'started.json')), false);
     queue.leave(ahead.id, { options });
-    assert.equal(await done, 0);
+    let code = await done;
+    // 始まってからの長さはマシンの混み具合で変わり、見込みを過ぎることがある。過ぎたら、始まってから数えたことを見て、待ち直す。
+    if (code === 124) {
+      assert.ok(Date.now() - Date.parse(JSON.parse(textOf(path.join(dir, 'started.json'))).startedAt) >= 3000);
+      code = run(env, '--attach', dir).status;
+    }
+    assert.equal(code, 0);
     const log = fs.readFileSync(path.join(dir, 'output.log'), 'utf8');
     const [job] = JSON.parse(/^\{"jobs".*\}$/m.exec(log)?.[0] ?? assert.fail(log)).jobs;
     assert.equal(job.label, 'CI');

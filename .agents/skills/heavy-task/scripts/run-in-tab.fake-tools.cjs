@@ -68,6 +68,12 @@ if ((tool === 'hc' || tool === 'herdr') && state) {
       process.exit(0);
     }
     if (fs.existsSync(mark('gone'))) fail('not_found', 'no terminal', 3);
+    // 聞かれている間に処理が終わり、答えが遅れて返る形。finish-during-get には、終わりの記録を書く先を置く。
+    if (fs.existsSync(mark('finish-during-get'))) {
+      fs.writeFileSync(fs.readFileSync(mark('finish-during-get'), 'utf8'), JSON.stringify({ code: 0, signal: null, seconds: 1 }));
+      fs.writeFileSync(mark('finished'), '');
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2 * Number(process.env.RUN_IN_TAB_CLOSED_GRACE_MS));
+    }
     console.log(JSON.stringify({ address: 't9', state: ['finished', 'killed'].some((name) => fs.existsSync(mark(name))) ? 'finished' : 'live' }));
   } else if (sub === 'read') {
     console.log('{"text":"screen","complete":true,"how":"screen"}');

@@ -337,8 +337,9 @@ async function waitFor(dir, tailLines, expectMinutes) {
   let paneCheckedAt = 0;
   let paneGoneAt = null;
   for (;;) {
-    // 終わりの記録を読む前に時刻を見る。読んだ後に見ると、その間に終わった処理まで見込み超えにしてしまう。
+    // 終わりの記録を読む前に時刻を見る。読んだ後に見ると、その間に終わった処理まで、見込み超えや記録なしにしてしまう。
     const overdue = Date.now() >= deadline();
+    const closedForLong = paneGoneAt !== null && Date.now() - paneGoneAt >= CLOSED_TAB_GRACE_MS;
     const result = readJson(exitFile(dir));
     if (result) {
       printLogTail(dir, tailLines);
@@ -353,9 +354,10 @@ async function waitFor(dir, tailLines, expectMinutes) {
     }
     if (paneGoneAt === null && Date.now() - paneCheckedAt >= PANE_CHECK_MS) {
       paneCheckedAt = Date.now();
-      if (paneIsGone(job)) paneGoneAt = paneCheckedAt;
+      // 答えが返った時刻から数える。hc・herdr の答えが遅いと、聞く前の時刻からでは、記録を読み直さないうちに猶予が過ぎる。
+      if (paneIsGone(job)) paneGoneAt = Date.now();
     }
-    if (paneGoneAt !== null && Date.now() - paneGoneAt >= CLOSED_TAB_GRACE_MS) {
+    if (closedForLong) {
       printLogTail(dir, tailLines);
       console.log(`終わりを記録しないままタブが閉じられました。\nログ: ${logFile(dir)}`);
       return EXIT_NO_RECORD;
