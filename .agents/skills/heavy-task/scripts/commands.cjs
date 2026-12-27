@@ -555,7 +555,7 @@ function classify(command, cwd, extraLight = []) {
   const last = working.at(-1) ?? heavy.at(-1);
   const residentHere = (segment) => isListed('resident', segment, context, config);
   // 出力先は、処理の名前に入れない。
-  const withoutOutput = (words) => words.join(' ').replace(/(?:^|\s+)(?:\d|&)?>>?\s*\S+/g, ' ').split(' ').filter(Boolean);
+  const withoutOutput = (words) => words.join(' ').replace(/(?:(?:^|\s)(?:\d|&))?>>?\s*\S+/g, ' ').split(' ').filter(Boolean);
   const nameOf = (words) => withoutOutput(words).filter((word) => !word.startsWith('-')).slice(0, 2).map(baseName).join(' ');
   const named = heavy.length > 0 ? heavy.map(({ key }) => key) : unknown.map(({ words }) => nameOf(words));
   const short = (key) => key.split(' ').map((word) => (/[\\/]/.test(word) ? baseName(word) : word)).join(' ');

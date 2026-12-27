@@ -493,7 +493,7 @@ test('列に並ぶか・種類の名前・動き続けるものを見分ける',
   fs.writeFileSync(path.join(dir, 'all.sh'), 'cargo build\nnode other.mjs\njust ci\n');
   assert.deepEqual(steps('bash all.sh'), [['bash all.sh', 'bash all.sh']]);
   assert.deepEqual(steps('node other.mjs && just ci'), [['node other.mjs', 'node other.mjs'], ['just ci', 'just ci']], '重いと分からないものも、時間を使うので出す');
-  assert.deepEqual(steps('make >/tmp/a.log'), [['make', 'make']]);
+  for (const command of ['make >/tmp/a.log', 'make>a.log', 'make 2>>a.log']) assert.deepEqual(steps(command), [['make', 'make']], command);
   assert.deepEqual(steps('> log; > out just ci'), [['just ci', 'just ci']], '出力先だけの区切りは出さない');
   assert.deepEqual(steps('bash all.sh one; bash gone.sh two'), [['bash all.sh', 'bash all.sh one'], ['bash gone.sh', 'bash gone.sh two']], 'スクリプトが消えていても、同じ形の名前になる');
   const elsewhere = gitRepo();
