@@ -335,10 +335,10 @@ function kindId(parts) {
   return crypto.createHash('sha256').update(JSON.stringify(['kind', plain])).digest('hex').slice(0, 16);
 }
 
-// git は symlink をたどったパスを返すので、比べる前にそろえる（macOS の /tmp など）。
+// git は、symlink をたどり、Windows の短い名前を長くしたパスを返すので、比べる前にそろえる（macOS の /tmp など）。
 function real(dir) {
   try {
-    return fs.realpathSync(dir);
+    return fs.realpathSync.native(dir);
   } catch {
     return dir;
   }
