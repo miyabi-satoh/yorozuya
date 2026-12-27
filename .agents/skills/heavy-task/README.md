@@ -16,8 +16,9 @@
 ## できること
 
 - `scripts/heavy-queue.cjs`: 列。実行中の処理と順番待ちの処理を見る（`status`）、列に並んでその場で実行する（`run`）、待っている処理を先頭へ動かす（`top`）
-- `scripts/guard-heavy-commands.cjs`: Claude Code の PreToolUse の hook。列に並ばない形で実行しようとした重い処理を止め、並ぶ形を案内する
+- `scripts/guard-heavy-commands.cjs`: Claude Code の PreToolUse の hook。列に並ばない形で実行しようとした重い処理を止め、並ぶ形を案内する。15分を超えそうな処理には、分けるよう案内する
 - `scripts/run-in-tab.mjs`: コマンドを hc の別の端末か Herdr の別のタブで、列に並ばせて実行し、出力・終了コード・シグナルをファイルに残す。待つ側が打ち切られても、タブの処理は続き、`--attach` で待ち直せる。`--expect <分>` を過ぎても終わらなければ、タブは止めずに待つ側だけが 124 で返る（バックグラウンドで待つエージェントの目覚まし）
+- `scripts/heavy-times.cjs`: `run-in-tab.mjs` の記録から、重い処理の所要時間を、リポジトリと処理ごとに集計する。列をふさいだ時間の合計が長い順に出るので、どれから短くするかを決められる
 - `SKILL.md`: 並ばせ方と待ち方、メモリ不足で打ち切られたときにマシンの状態を採取する手順
 
 ## 使い方
@@ -87,6 +88,17 @@
 
 列は `~/.claude/locks/heavy-queue.json`、長さの記録は同じフォルダーの `heavy-queue-history.json` にある。
 
+## 所要時間の集計
+
+`node scripts/heavy-times.cjs [--repo <リポジトリの名前>] [--days <日数>] [--dir <記録の置き場>] [--json]`
+
+- 読むのは、このマシンの一時フォルダーにある `run-in-tab.mjs` の記録（既定で直近14日分）。`--dir` で別の保存先に残した回と、`heavy-queue.cjs run` で実行した回は入らない。一時フォルダーは OS が古いものから消すので、数えられる期間はマシンで違う。出力の1行目に、数えた回の期間が出る
+- 合計には失敗・中断した回も入れ、最短・中央値・最長は、成功したと言える回だけで出す。`just check | tail` のように失敗が終了コードに出ないコマンドの回は、成功したと言えないので入らない。ほかの処理と重なった回や、ビルドのキャッシュがなかった回は長くなるので、中央値だけでなく幅も見る
+- 1回でいくつかの処理を続けて実行した回は、処理ごとの長さが分からないので、`just ci + just e2e` のようにまとめて1つに数える。`for`・`while` などで繰り返した回は、名前に `（繰り返し）` と付けて分ける
+- スクリプト（`bash x.sh` など）は、中で実行するコマンドでなく、スクリプトの名前で数える
+- 処理の下の行は、引数の違いごとの内訳
+- 中央値が1件の長さの目安（`SKILL.md`「1件の長さの目安」）を超えていれば、`（5分超）`・`（15分超）` と付ける
+
 ## hook の見方
 
 - コマンドの位置（行頭、`;` `&` `|` `(` の後）に来たものだけを見る。引用符の内容と heredoc の本文は見ない
@@ -95,6 +107,7 @@
   - Node や Python などのスクリプトの中で始まる処理と、`gh workflow run` のように別の仕組みが始める処理は見えない
 - どのリポジトリで流れるかは、hook の入力の `cwd` から、`cd`・`pushd`・`git -C` の先（引用・変数・`-` のない1語のとき。サブシェルの括弧があるコマンドと `popd` ではたどらない）をたどって決め、そのリポジトリの `heavy-commands.json` と pre-push のフックを見る。先がまだないフォルダー（同じコマンドで作成する worktree など）なら、あるところまでさかのぼる。たどれなければ、セッションのリポジトリのファイルを使い、`git push` は重いとみなす
 - 列に並ぶ形でも、前景で実行するとすぐに始まらないときは、`run_in_background` を付けるよう求めて止める
+- 列に並ぶ形で、15分を超えそうな処理には、止めずに、分けるよう案内する文だけを返す。最近うまく終わった回があれば、その中央値で見る。なければ `--expect` で見る。`--expect` には普段の2倍ほどを書く決まりなので、30分を超えたときに案内する
 - `heavy-queue.cjs top` は、設定の `topFrom` にあるフォルダーのセッションのほかでは、ユーザーに確認を求める
 - 止めた理由の文は `重い処理は、` で始まる。Claude Code はツールの結果の頭に `PreToolUse:<ツール> hook error: ` を付けて返す（2.1.289 で実測）
 
@@ -107,6 +120,7 @@
 | `scripts/commands.cjs` | コマンドの中の重い処理の見つけ方と、`heavy-commands.json` の読み方 |
 | `scripts/guard-heavy-commands.cjs` | PreToolUse の hook |
 | `scripts/run-in-tab.mjs` | 別のタブで実行するスクリプト |
+| `scripts/heavy-times.cjs` | 所要時間の集計 |
 | `scripts/shell-choice.mjs` | コマンドを実行するシェルの選び方（Windows では Git for Windows の bash） |
 | `scripts/*.test.*` | それぞれのテスト（`node --test scripts/<名前>`）。`commands.cjs` は `guard-heavy-commands.test.cjs` で見る |
 | `scripts/run-in-tab.fake-tools.cjs` | `run-in-tab.test.mjs` が使う hc・herdr の偽物 |

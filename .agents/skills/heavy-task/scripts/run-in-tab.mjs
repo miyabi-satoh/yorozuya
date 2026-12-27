@@ -395,7 +395,7 @@ function readArgs(argv) {
 function defaultDir(label) {
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '');
   const name = label.replace(/[^\p{L}\p{N}_-]+/gu, '-').slice(0, 40);
-  const root = path.join(os.tmpdir(), 'run-in-tab');
+  const root = queue.runsRoot();
   fs.mkdirSync(root, { recursive: true });
   return fs.mkdtempSync(path.join(root, `${stamp}-${name}-`));
 }

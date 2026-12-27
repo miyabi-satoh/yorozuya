@@ -73,12 +73,18 @@ const STATUS_CONTROL_C_EXIT = 0xc000013a;
 // 落ちた処理の pid がほかのプロセスに使い回されていないかを、待つ側が見る間隔。
 const PRUNE_MS = 10 * MINUTE;
 const RUNS_KEPT = 5;
+// 1件の長さの目安（SKILL.md「1件の長さの目安」）。始まってから終わるまでで、順番待ちは含まない。
+const TARGET_MS = 5 * MINUTE;
+const SPLIT_MS = 15 * MINUTE;
 const KEYS_KEPT = 500;
 
 // 鍵の土台（machine-locks skill）。同じリポジトリの隣の skill にある。
 function loadLocks() {
   return require(path.join(__dirname, '..', '..', 'machine-locks', 'scripts', 'locks.cjs'));
 }
+
+// run-in-tab.mjs の既定の置き場の親。1回ごとのフォルダーに、コマンドと始まり・終わりの記録が残る。
+const runsRoot = () => path.join(os.tmpdir(), 'run-in-tab');
 
 const homeOf = (options) => options.home ?? os.homedir();
 const nowOf = (options) => options.now ?? Date.now();
@@ -309,6 +315,21 @@ function runId(repo, root, command) {
 function usual(run, options = {}) {
   const entry = readJson(historyFile(options))?.[run];
   return { ms: Array.isArray(entry?.runs) && entry.runs.length > 0 ? Math.max(...entry.runs) : null, vm: Boolean(entry?.vm) };
+}
+
+function median(values) {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length === 0 ? null : sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+// 分けるよう案内する長さ（SPLIT_MS）を超えそうなら、そう言える根拠の文、超えないか分からなければ null。並ばない処理（describe が null）も null。
+// 覚えている長さがあれば、その中央値だけで見る。無ければ --expect で見る。--expect には普段の2倍ほどを書く決まり（SKILL.md）なので、半分を普段の長さとみなす。
+function tooLong(fields, expectMinutes, options = {}) {
+  if (!fields) return null;
+  const usualMs = median(readJson(historyFile(options))?.[fields.run]?.runs ?? []);
+  if (usualMs !== null) return usualMs > SPLIT_MS ? `最近うまく終わった回の中央値が ${Math.round(usualMs / MINUTE)} 分` : null;
+  return (expectMinutes * MINUTE) / 2 > SPLIT_MS ? `--expect が ${expectMinutes} 分（普段の2倍を書く決まりなので、普段は ${Math.round(expectMinutes / 2)} 分ほど）` : null;
 }
 
 function remember(job, ms, options = {}) {
@@ -814,4 +835,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { INTERRUPT_GRACE_MS, MINUTE, OWN_GROUP, STATUS_CONTROL_C_EXIT, TICKET, configOf, currentTicket, describe, drainGroup, holdReason, idleJobs, isResident, join, leave, leaveOf, markIdle, prune, read, readJson, sampleCpu, signalTree, start, takeTurn, top, turns, update, watchOverrun, wouldWait, yieldToUser };
+module.exports = { INTERRUPT_GRACE_MS, MINUTE, OWN_GROUP, SPLIT_MS, STATUS_CONTROL_C_EXIT, TARGET_MS, TICKET, configOf, currentTicket, describe, drainGroup, holdReason, idleJobs, isResident, join, leave, leaveOf, markIdle, median, prune, read, readJson, repoName, runsRoot, sampleCpu, signalTree, start, takeTurn, tooLong, top, turns, update, watchOverrun, wouldWait, yieldToUser };

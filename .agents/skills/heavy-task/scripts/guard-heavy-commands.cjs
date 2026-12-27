@@ -7,6 +7,7 @@
 // - 列に並ばずに流す重い処理（その場で流す・hc run や herdr pane run で別の端末へ直に送る）
 // - ほかのマシンへ、そのマシンの列に並ばせずに送る重い処理（hc run --on・hc exec --on・ssh）
 // - 並ぶ形でも、前景で流すと順番待ちの間に Bash の timeout で切れるもの（すぐ始まらないときだけ、run_in_background を求める）
+// 止めずに案内だけするもの: 列に並ぶ形で、15分を超えそうな処理（分けられるなら分けて並ばせる）
 // ユーザーに確かめるもの: 列の順番を変える `heavy-queue.cjs top`（設定の topFrom のフォルダーのセッションは、ユーザーの言葉を受けて動かすので通す）
 //
 // 入力や設定が読めないときは、止めずに通す (hook の不具合で作業を止めないため)。
@@ -68,6 +69,9 @@ function outsideReason(segments, tool = tabTool(), dir) {
 const waitReason = (why) =>
   ['重い処理は、今は順番待ちになるので、run_in_background: true を付けて流してください（前景では、待つ間に Bash の timeout で切れます）。', `今の列: ${why}`, '列は番が来たら自動で始め、終わると結果が届きます。それまで、ほかの作業を進めてください。'].join('\n');
 
+const splitAdvice = (why) =>
+  `この処理は、1件の長さの目安（15分）を超えそうです（${why}）。後ろに並んだ処理は、その間ずっと待ちます。15分以内の単位に分けられるなら、分けて並ばせ直し、次の単位は前の単位が終わってから並ばせてください（1つのコマンドで続けて流すのは、分けたことになりません）。まだ分けられない処理は、このまま流してかまいません。`;
+
 const expandHome = (dir) => path.resolve(dir.replace(/^~(?=[\\/]|$)/, os.homedir()));
 
 function movesQueue(command, cwd) {
@@ -93,15 +97,16 @@ async function decide(input, projectDir) {
   const heavy = heavySegments(command, config, (dir) => hasPrePushHookAt(cwd, dir), segmentContext(cwd, config));
   const outside = heavy.filter(({ via }) => !QUEUED.has(via));
   if (outside.length > 0) return { permissionDecision: 'deny', permissionDecisionReason: outsideReason(outside) };
-  if (!input.tool_input.run_in_background) {
-    for (const { sent, via } of commandSegments(command, { cwd })) {
-      // 別の端末やほかのマシンの中で並ぶものは、ここでは待たない。
-      const fields = sent && !via && queue.describe({ command: sent.command, root: sent.cwd ?? cwd });
-      const why = fields && queue.wouldWait(fields);
-      if (why) return { permissionDecision: 'deny', permissionDecisionReason: waitReason(why) };
-    }
+  let long = null;
+  for (const { sent, via } of commandSegments(command, { cwd })) {
+    // 別の端末やほかのマシンの中で並ぶものは、ここでは待たず、長さも分からない。
+    const fields = sent && !via && queue.describe({ command: sent.command, root: sent.cwd ?? cwd });
+    if (!fields) continue;
+    const why = !input.tool_input.run_in_background && queue.wouldWait(fields);
+    if (why) return { permissionDecision: 'deny', permissionDecisionReason: waitReason(why) };
+    long ??= queue.tooLong(fields, sent.expectMinutes);
   }
-  return null;
+  return long && { additionalContext: splitAdvice(long) };
 }
 
 async function main() {

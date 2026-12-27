@@ -376,6 +376,34 @@ test('並ぶ形は通す。すぐ始まらないときだけ、前景を止め�
   assert.equal(hookIn(home, project, "node run-in-tab.mjs -- 'node unknown.mjs'").permissionDecision, 'deny', '軽いと言い切れないものは並ぶので、同じに扱う');
 });
 
+test('15分を超えそうな処理は、止めずに、分けるよう案内する', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-home-'));
+  const project = projectWith(JSON.stringify({ heavy: ['just ci'], resident: ['just serve'] }));
+  const hook = (command) => hookIn(home, project, command, { background: true, env: { HEAVY_QUEUE_DISK_GB: '100' } });
+  const advised = (command) => {
+    const { permissionDecision, additionalContext } = hook(command);
+    assert.equal(permissionDecision, undefined, command);
+    return /15分以内の単位に分け/.test(additionalContext ?? '');
+  };
+  // 長さを覚えていなければ、--expect（普段の2倍ほど）で見る。
+  assert.equal(advised("node run-in-tab.mjs --expect 30 -- 'just ci'"), false);
+  assert.equal(advised("node run-in-tab.mjs --expect 40 --label x -- 'just ci'"), true);
+  assert.equal(advised("node heavy-queue.cjs run --expect=40 -- 'just ci'"), true);
+  assert.equal(advised("node run-in-tab.mjs -- 'just ci'"), false);
+  assert.equal(advised("node run-in-tab.mjs --expect 40 -- 'sleep 5'"), false, '並ばないものは案内しない');
+  assert.equal(advised("node run-in-tab.mjs --expect 40 -- 'just serve'"), false);
+  // 覚えていれば、その中央値だけで見る。
+  const { run } = queue.describe({ command: 'just ci', root: project }, { home });
+  const remember = (...minutes) => {
+    fs.mkdirSync(path.join(home, '.claude', 'locks'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.claude', 'locks', 'heavy-queue-history.json'), JSON.stringify({ [run]: { runs: minutes.map((n) => n * 60_000), at: Date.now() } }));
+  };
+  remember(10, 12, 50);
+  assert.equal(advised("node run-in-tab.mjs --expect 90 -- 'just ci'"), false, '1回だけ長かった処理は案内しない');
+  remember(20, 16, 3);
+  assert.equal(advised("node run-in-tab.mjs --expect 10 -- 'just ci'"), true);
+});
+
 test('列の順番を変えるのは、設定した場所のセッションだけが確かめずにできる', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-home-'));
   const project = projectWith();
@@ -433,7 +461,7 @@ test('設定に無い just のレシピは、流れるコマンドで見る', { 
 test('列に並ぶか・種類の名前・動き続けるものを見分ける', () => {
   const dir = projectWith(JSON.stringify({ heavy: ['just ci'], light: ['node wait.mjs'], resident: ['just serve'] }));
   assert.equal(spawnSync('git', ['init', '-q', dir]).status, 0);
-  assert.deepEqual(classify('sleep 5; gh run watch 1', dir), { queue: false, resident: false, vm: false, outside: false, keys: [] });
+  assert.deepEqual(classify('sleep 5; gh run watch 1', dir), { queue: false, resident: false, vm: false, outside: false, keys: [], steps: [] });
   for (const command of ['gh run watch 1 2>&1 | tail', 'echo x >&2', 'gh pr view &> log', 'if [[ a == b && -n "$x" ]]; then sleep 1; fi', 'for ((i = 0; i < 3; i++)); do sleep $((i * 2)); done', 'echo $((now - start))', 'while [ $(($(date +%s) - $(stat -c %Y log))) -lt 60 ]; do sleep 5; done', 'echo $((now - start)) && sleep $(( (a + b) * 2 ))', '{ sleep 1; }']) {
     assert.equal(classify(command, dir).queue, false, command);
   }
@@ -459,6 +487,21 @@ test('列に並ぶか・種類の名前・動き続けるものを見分ける',
   assert.equal(classify('node other.mjs', dir, [{ regex: '(' }]).queue, true, '読めない light は無いものとする');
   assert.deepEqual(classify('node --x scripts/other.mjs a', dir).keys, ['node other.mjs']);
   assert.deepEqual(classify('just ci && cargo test --lib', dir).keys, ['just ci', 'cargo test']);
+  const steps = (command) => classify(command, dir).steps.map(({ key, command: words }) => [key, words]);
+  assert.deepEqual(steps('A=1 just ci --fast > log 2>&1 && just ci; echo x'), [['just ci', 'just ci --fast'], ['just ci', 'just ci']], '同じ種類でも、流れる回ごとに出す');
+  assert.deepEqual(steps('node --x scripts/other.mjs a'), [['node other.mjs', 'node --x scripts/other.mjs a']]);
+  fs.writeFileSync(path.join(dir, 'all.sh'), 'cargo build\nnode other.mjs\njust ci\n');
+  assert.deepEqual(steps('bash all.sh'), [['bash all.sh', 'bash all.sh']]);
+  assert.deepEqual(steps('node other.mjs && just ci'), [['node other.mjs', 'node other.mjs'], ['just ci', 'just ci']], '重いと分からないものも、時間を使うので出す');
+  for (const command of ['make >/tmp/a.log', 'make>a.log', 'make 2>>a.log']) assert.deepEqual(steps(command), [['make', 'make']], command);
+  assert.deepEqual(steps('> log; > out just ci'), [['just ci', 'just ci']], '出力先だけの区切りは出さない');
+  assert.deepEqual(steps('bash all.sh one; bash gone.sh two'), [['bash all.sh', 'bash all.sh one'], ['bash gone.sh', 'bash gone.sh two']], 'スクリプトが消えていても、同じ形の名前になる');
+  const elsewhere = gitRepo();
+  addPushHook(elsewhere);
+  assert.equal(classify(`git -C ${elsewhere} push`, dir).steps[0].cwd, elsewhere, 'git -C の先を場所にする');
+  const listed = projectWith(JSON.stringify({ heavy: ['bash all.sh'] }));
+  fs.writeFileSync(path.join(listed, 'all.sh'), 'cargo build\n');
+  assert.deepEqual(classify('bash all.sh', listed).steps.map(({ key }) => key), ['bash all.sh'], '重いスクリプトの中身は、別に数えない');
   assert.equal(classify('just serve', dir).resident, true);
   assert.equal(classify('pnpm run dev', dir).resident, true);
   assert.equal(classify('just ci', dir).resident, false);
