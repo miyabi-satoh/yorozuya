@@ -182,7 +182,7 @@ wait_ssh() {
   while (( SECONDS < deadline )); do
     if "${SSH[@]}" "$check" </dev/null; then return 0; fi
     running || break
-    sleep 1
+    sleep 3
   done
   return 1
 }
