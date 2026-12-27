@@ -126,7 +126,7 @@ function configOf(options = {}) {
 }
 
 // --- 列 ---
-// 1件: { id, seq, rank?, state: waiting|running, process, size, vm, outside?, keys, run, loose?, repo, what, label, root, session, name, since, started?, expectEnd?, vmStopped?, idleAt?, also?, note? }
+// 1件: { id, seq, rank?, state: waiting|running, process, size, vm, outside?, keys, run, kind?, loose?, repo, what, label, root, session, name, since, started?, expectEnd?, vmStopped?, idleAt?, also?, note? }
 // also は、同じ枠で流しているほかの受け持ちのプロセス（並んだ処理の中から作ったタブ。process の子孫にはならない）。
 
 const isJob = (job) => job && typeof job.id === 'string' && Number.isInteger(job.process) && typeof job.seq === 'number';
@@ -301,7 +301,7 @@ function currentTicket(options = {}) {
 }
 
 // --- ふだんの長さ ---
-// { "<run>": { runs: [ミリ秒, …（新しい順に RUNS_KEPT 個）], at, vm? } }。失敗した回は、途中で終わって短いので覚えない。
+// { "<run か kind>": { runs: [ミリ秒, …（新しい順に RUNS_KEPT 個）], at, vm? } }。失敗した回は、途中で終わって短いので覚えない。
 // 失敗が終了コードに出ないコマンド（cargo test | tail など）の短い回も、失敗かもしれないので覚えない。
 
 // 長さを覚える単位。絞ったテストの長さで全体のテストを短いとみなさないよう、場所とコマンドの全体で見分ける（出力の扱いだけの違いは除く）。
@@ -314,6 +314,34 @@ function runId(repo, root, command) {
     .trim();
   const top = repoRoot(root);
   return crypto.createHash('sha256').update(JSON.stringify([repo, top ? path.relative(top, root) : root, plain])).digest('hex').slice(0, 16);
+}
+
+// 初めてのコマンドの長さを見積もる単位（commands.cjs の kindOf）。ブランチ名や worktree の違うコマンドも、ここで同じ処理になる。
+// ADR: これが無いと、ブランチごとに書き方の変わる数秒の push が、毎回、長さの分からない大きい処理になり、big を 1 にしたマシンでは VM が
+// 終わるまで待つ（2026-12-27 に、3日で42回、合計18分の push が合計804分待っていた）。
+// 見積もりが外れて長引いた処理は、大きい処理として数え直す（isSmall）。
+function kindId(parts) {
+  if (!parts) return undefined;
+  const places = new Map();
+  const placeOf = (cwd) => {
+    if (!places.has(cwd)) {
+      const top = repoRoot(cwd);
+      places.set(cwd, [repoName(cwd), top ? path.relative(real(top), real(cwd)) : cwd]);
+    }
+    return places.get(cwd);
+  };
+  // push は、どのフォルダーから打っても同じ。
+  const plain = parts.map(({ command, cwd }) => (!cwd ? [command] : command === 'git push' ? [command, repoName(cwd)] : [command, ...placeOf(cwd)]));
+  return crypto.createHash('sha256').update(JSON.stringify(['kind', plain])).digest('hex').slice(0, 16);
+}
+
+// git は、symlink をたどり、Windows の短い名前を長くしたパスを返すので、比べる前にそろえる（macOS の /tmp など）。
+function real(dir) {
+  try {
+    return fs.realpathSync.native(dir);
+  } catch {
+    return dir;
+  }
 }
 
 const remembered = (run, options) => readJson(historyFile(options))?.[run];
@@ -345,7 +373,10 @@ function remember(job, ms, options = {}) {
   const locks = locksOf(options);
   locks.withMutex(RESOURCE, options, () => {
     const history = readJson(historyFile(options)) ?? {};
-    history[job.run] = { runs: [...(ms === null ? [] : [ms]), ...(history[job.run]?.runs ?? [])].slice(0, RUNS_KEPT), at: nowOf(options), ...(job.vm ? { vm: true } : {}) };
+    // VM を使うかは、同じコマンドでだけ覚える。種類で覚えると、ほかのコマンドまで VM とみなす。
+    for (const id of job.kind && !job.vm ? [job.run, job.kind] : [job.run]) {
+      history[id] = { runs: [...(ms === null ? [] : [ms]), ...(history[id]?.runs ?? [])].slice(0, RUNS_KEPT), at: nowOf(options), ...(job.vm ? { vm: true } : {}) };
+    }
     const kept = Object.entries(history).sort(([, a], [, b]) => (b.at ?? 0) - (a.at ?? 0)).slice(0, KEYS_KEPT);
     locks.writeAtomic(historyFile(options), JSON.stringify(Object.fromEntries(kept)));
   });
@@ -481,16 +512,20 @@ function describe({ command, root, label, session, name, expectMs, vm }, options
   if (!kind.queue) return null;
   const repo = repoName(root);
   const run = runId(repo, root, vm ? `vm ${vm}` : command);
+  const like = kindId(kind.kind);
   const known = usual(run, options);
+  // どちらかの記録に長い回があれば、短い処理とみなさない。種類の長さは、ここでだけ使う（終わりの見込みには、呼ぶ側の --expect のほうが合う）。
+  const lengths = [known.ms, like ? usual(like, options).ms : null].filter((ms) => ms !== null);
   const what = kind.keys.join(' + ') || command;
   return {
     repo,
     keys: kind.keys,
     run,
+    ...(like ? { kind: like } : {}),
     ...(vm || exitTells(command, root) ? {} : { loose: true }),
     vm: kind.vm || known.vm,
     ...(kind.outside ? { outside: true } : {}),
-    size: known.ms !== null && known.ms <= SMALL_MS ? 'small' : 'big',
+    size: lengths.length > 0 && Math.max(...lengths) <= SMALL_MS ? 'small' : 'big',
     what: what.length > 80 ? `${what.slice(0, 79)}…` : what,
     root,
     ...(known.ms !== null ? { usualMs: known.ms } : {}),
