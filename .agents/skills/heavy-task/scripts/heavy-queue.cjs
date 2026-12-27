@@ -514,8 +514,8 @@ function describe({ command, root, label, session, name, expectMs, vm }, options
   const run = runId(repo, root, vm ? `vm ${vm}` : command);
   const like = kindId(kind.kind);
   const known = usual(run, options);
-  // 種類の記録には、同じコマンドの回も入っている。種類の長さは、短い処理かを決めるのにだけ使う（終わりの見込みには、呼ぶ側の --expect のほうが合う）。
-  const length = (like ? usual(like, options).ms : null) ?? known.ms;
+  // どちらかの記録に長い回があれば、短い処理とみなさない。種類の長さは、ここでだけ使う（終わりの見込みには、呼ぶ側の --expect のほうが合う）。
+  const lengths = [known.ms, like ? usual(like, options).ms : null].filter((ms) => ms !== null);
   const what = kind.keys.join(' + ') || command;
   return {
     repo,
@@ -525,7 +525,7 @@ function describe({ command, root, label, session, name, expectMs, vm }, options
     ...(vm || exitTells(command, root) ? {} : { loose: true }),
     vm: kind.vm || known.vm,
     ...(kind.outside ? { outside: true } : {}),
-    size: length !== null && length <= SMALL_MS ? 'small' : 'big',
+    size: lengths.length > 0 && Math.max(...lengths) <= SMALL_MS ? 'small' : 'big',
     what: what.length > 80 ? `${what.slice(0, 79)}…` : what,
     root,
     ...(known.ms !== null ? { usualMs: known.ms } : {}),
