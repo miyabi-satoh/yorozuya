@@ -236,6 +236,71 @@ test('ふだんの長さを覚え、短いと分かった処理を短い処理�
   assert.equal(queue.describe({ command: 'cargo test 2>&1 | tail -40\ncargo build', root }, dir).usualMs, undefined, '後ろの行まで見分ける');
 });
 
+// push を重い処理とする設定のある git のリポジトリと、その worktree を作る。
+function repository() {
+  const dir = { home: home() };
+  const repo = path.join(dir.home, 'app');
+  const tree = path.join(repo, '.claude', 'worktrees', 'w');
+  const git = (...args) => assert.equal(spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: repo }).status, 0, args.join(' '));
+  fs.mkdirSync(path.join(repo, '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(repo, '.claude', 'heavy-commands.json'), JSON.stringify({ heavy: ['git push', 'just ci'] }));
+  git('init', '-q');
+  git('add', '.');
+  git('commit', '-qm', 'x');
+  git('worktree', 'add', '-q', tree);
+  const describe = (command, root = repo) => queue.describe({ command, root }, dir);
+  return {
+    repo,
+    tree,
+    describe,
+    size: (...args) => describe(...args).size,
+    once(command, ms, { root, vm: usesVm } = {}) {
+      const job = queue.join({ ...describe(command, root), process: process.pid }, { ...dir, now: 0 });
+      queue.start(job.id, { ...dir, now: 0 });
+      if (usesVm) queue.update(job.id, { vm: true }, dir);
+      queue.leave(job.id, { code: 0, options: { ...dir, now: ms } });
+    },
+  };
+}
+
+test('ブランチや worktree の違う push は、同じ種類の処理の長さで見積もる', () => {
+  const { repo, tree, describe, size, once } = repository();
+  assert.equal(size('git push -u origin a'), 'big', '初めての種類は大きいとみなす');
+  once('git push -u origin a', 5000);
+  assert.equal(size('git push -u origin b'), 'small');
+  assert.equal(size('git push origin b 2>&1 | tail -3', tree), 'small');
+  assert.equal(size(`cd ${tree} && git push -u origin c && gh pr create --title "x y" --body "z"`, os.tmpdir()), 'small');
+  assert.equal(size(`git -C ${repo} push`, os.tmpdir()), 'small');
+  assert.equal(size('just ci && git push origin b'), 'big', '前に検査が付けば別の種類');
+  assert.equal(size('git push origin b && gh run watch'), 'big', '後ろで待てば別の種類');
+  assert.equal(size('LEFTHOOK=0 git push origin b'), 'big', '環境変数が付けば別の種類');
+  assert.equal(describe('git push -u origin b').usualMs, undefined, '終わりの見込みには使わない');
+  assert.equal(repository().size('git push -u origin b'), 'big', '覚えるのはマシンごと');
+  once('git push -u origin c', 5 * MINUTE);
+  assert.equal(size('git push -u origin d'), 'big', '長い検査が流れた push があれば、大きいとみなす');
+  assert.equal(size('git push -u origin a'), 'big', '前に短く終わったコマンドでも同じ');
+  for (let i = 0; i < 5; i += 1) once('git push -u origin a', 5000);
+  assert.equal(size('git push -u origin d'), 'small', '最近の5回がどれも短ければ、短い処理に戻る');
+  assert.equal(size('git push -u origin c'), 'big', '長かったコマンド自身は、その記録で決める');
+});
+
+test('push のほかは、引数・環境変数・場所が同じときだけ、同じ種類にする', () => {
+  const { tree, describe, size, once } = repository();
+  once('CARGO_TARGET_DIR=/a/target cargo clippy --tests', 5000);
+  assert.equal(size('CARGO_TARGET_DIR=/b/target cargo clippy --tests', tree), 'small');
+  assert.equal(size(`cd ${tree} && CARGO_TARGET_DIR=/b/target cargo clippy --tests`, os.tmpdir()), 'small');
+  assert.equal(size('CARGO_TARGET_DIR=/a/target cargo clippy'), 'big');
+  once('cargo check', 5000, { vm: true });
+  assert.equal(describe('cargo check').vm, true);
+  assert.equal(size('cd . && cargo check'), 'big', 'VM を使った回は、種類では覚えない');
+  // 絞ったテストの長さを、全体のテストに使わない。
+  const kind = (command) => describe(command).kind;
+  assert.ok(kind('cargo test'));
+  assert.equal(kind('cd . && cargo test'), kind('cargo test'));
+  for (const command of ['ONLY=a cargo test', 'SPEC=e2e/a.ts cargo test', 'git clean -fdx && cargo test']) assert.notEqual(kind(command), kind('cargo test'), command);
+  for (const command of ['cargo test "a b"', 'cargo test $(cat one.txt)', 'cargo test $ONLY', "bash -c 'ONLY=a cargo test'", 'for i in 1; do cargo test; done', 'cargo test - <<EOF\nx\nEOF', 'cargo test; sleep 1']) assert.equal(kind(command), undefined, command);
+});
+
 test('VM を使った処理は、失敗した回からも覚える', () => {
   const dir = { home: home() };
   const describe = () => queue.describe({ command: 'node check.mjs', root: dir.home }, dir);

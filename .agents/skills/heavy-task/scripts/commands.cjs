@@ -531,7 +531,33 @@ const LIGHT_TOOLS = new Set(
     'for while until if elif fi done esac case in break continue shift function kill pgrep ps which basename dirname mktemp pwd id whoami hostname uname df du stat git gh curl ssh scp hc herdr codex claude Start-Sleep Write-Output').split(' '),
 );
 
-// 列に並ぶ側が使う。cwd で流すコマンドを { queue, resident, vm, outside, keys, steps } にする。
+// すぐ終わり、付いていても処理の長さが変わらないもの。待つもの（sleep・gh run watch・git fetch など）と、後のビルドを長くするもの（git clean など）は入れない。
+const QUICK = /^(?:(?:cd|pushd|popd|echo|printf|true|:|test|\[|export|pwd|date|ls|cat|head|tail|grep|wc)(?=\s|$)|git (?:add|branch|checkout|commit|diff|log|rev-parse|show|status|switch)(?=\s|$)|gh pr (?:create|edit|view|list|comment)(?=\s|$))/;
+
+// 書き方が違っても長さが同じくらいになる処理をまとめる、処理の種類。[{ command, cwd }] で返し（cwd の無いものは環境変数）、まとめられなければ null。
+// 除くのは、ブランチや worktree が変わるたびに変わる所（push の送り先とオプション・すぐ終わるもの・絶対パスを渡す *_DIR の環境変数）だけ。
+// ADR: push のほかは、&& でつないだ素直なコマンドだけをまとめる。引用・$( )・heredoc・スクリプトの中身はここから見えず、絞ったテストの長さで
+// 全体のテストを短いとみなしうるため。
+function kindOf(command, segments, withoutOutput) {
+  const plain = plainText(command).trim();
+  const parts = [...plain.matchAll(/(?<=^|[\s;&|(])([A-Za-z_]\w*)=(\S*)/g)]
+    .filter(([, name, value]) => !(name.endsWith('_DIR') && /^(?:[\\/~]|[A-Za-z]:)/.test(value)))
+    .map(([text]) => ({ command: text }));
+  let onlyPush = true;
+  for (const segment of segments) {
+    const push = gitPushDir(segment.words) !== null;
+    const { words, cwd } = gitCommand(segment.words, segment.cwd);
+    const text = withoutOutput(words).join(' ');
+    if (!push && (text === '' || QUICK.test(text))) continue;
+    if (!cwd || segment.wrapper) return null;
+    onlyPush &&= push;
+    parts.push({ command: push ? 'git push' : text, cwd });
+  }
+  if (!parts.some(({ cwd }) => cwd) || parts.some(({ command: text }) => /''|""|\$/.test(text))) return null;
+  return onlyPush || !/[;|\n()<`$]/.test(plain) ? parts : null;
+}
+
+// 列に並ぶ側が使う。cwd で流すコマンドを { queue, resident, vm, outside, keys, kind, steps } にする。
 //   queue: 列に並ぶか。重いと分かるものと、軽いと言い切れないもの（run-in-tab.mjs へ渡した、設定にも既定にも無いスクリプトなど）は並ぶ。
 //     開発サーバーだけなら並ばない。前後にビルドやテストがあれば、その分のために並ぶ。
 //   resident: 終わらずに動き続けるものか。最後に流れる処理（軽いものを除く）が開発サーバーなら、止めるまで終わらない。前に別の処理があっても同じで、
@@ -540,6 +566,7 @@ const LIGHT_TOOLS = new Set(
 //   keys: 処理の種類の名前。
 //   steps: 流れる処理のうち、軽いと分かるもの以外を、流れる順に { key, command, cwd } で。
 //     スクリプトの中で流れるものは、中身でなく、外側のスクリプト1つにする。スクリプトは後で消えたり変わったりするので、中身で名前を付けると、同じ処理が時期によって別の名前になる。
+//   kind: 処理の種類（kindOf）。
 function classify(command, cwd, extraLight = []) {
   let config;
   try {
@@ -588,6 +615,7 @@ function classify(command, cwd, extraLight = []) {
     vm: queued.some(({ words, vm }) => vm || isVm(words)),
     outside: queued.some(({ words }) => isOutside(words)),
     keys: [...new Set(named.map(short))],
+    kind: kindOf(command, segments, withoutOutput),
     steps: steps.map((step) => ({ key: short(keyOf(step) ?? nameOf(step.words)), command: withoutOutput(step.words).join(' '), cwd: gitCommand(step.words, step.cwd).cwd })),
   };
 }

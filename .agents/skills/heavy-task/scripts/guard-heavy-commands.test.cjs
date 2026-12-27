@@ -461,7 +461,7 @@ test('設定に無い just のレシピは、流れるコマンドで見る', { 
 test('列に並ぶか・種類の名前・動き続けるものを見分ける', () => {
   const dir = projectWith(JSON.stringify({ heavy: ['just ci'], light: ['node wait.mjs'], resident: ['just serve'] }));
   assert.equal(spawnSync('git', ['init', '-q', dir]).status, 0);
-  assert.deepEqual(classify('sleep 5; gh run watch 1', dir), { queue: false, resident: false, vm: false, outside: false, keys: [], steps: [] });
+  assert.deepEqual(classify('sleep 5; gh run watch 1', dir), { queue: false, resident: false, vm: false, outside: false, keys: [], kind: null, steps: [] });
   for (const command of ['gh run watch 1 2>&1 | tail', 'echo x >&2', 'gh pr view &> log', 'if [[ a == b && -n "$x" ]]; then sleep 1; fi', 'for ((i = 0; i < 3; i++)); do sleep $((i * 2)); done', 'echo $((now - start))', 'while [ $(($(date +%s) - $(stat -c %Y log))) -lt 60 ]; do sleep 5; done', 'echo $((now - start)) && sleep $(( (a + b) * 2 ))', '{ sleep 1; }']) {
     assert.equal(classify(command, dir).queue, false, command);
   }
