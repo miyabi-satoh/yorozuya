@@ -58,6 +58,7 @@ case "$cmd" in
       'dd if='*) printf 'PNG';;
       'bash -s'*) cat >/dev/null; echo staged;;
       true) ;;
+      'sudo date '*) [[ ! -e "$FAKE_TART_HOME/no-clock" ]];;
       *) echo "exec: $*" >> "$FAKE_TART_HOME/exec";;
     esac;;
   *) exit 2;;
@@ -251,6 +252,31 @@ test('起動済みの状態から再開できなければ、初めから起動�
   assert.equal(lockState(f.env), 'free');
 });
 
+test('再開した VM の時計を合わせられなければ、その VM を止めて、初めから起動する', { skip }, async (t) => {
+  const f = fixture(t);
+  let result = await start(f.env, ['warm', 'm27']);
+  assert.equal(result.code, 0, result.stderr);
+  fs.writeFileSync(path.join(f.root, 'no-clock'), '');
+  result = await start(f.env, ['run', 'm27', '--out', path.join(f.root, 'out'), '--', 'sh', '-c', '"$VM_SH" exec "$VM_NAME" true && exit 7']);
+  assert.equal(result.code, 7, result.stderr);
+  assert.match(result.stderr, /準備にかかった時間: 再開の失敗 \d+秒・複製 /);
+  assert.match(f.calls(), /^clone m27 m27-run-\d+$/m);
+  assert.deepEqual(f.vms(), ['m27', 'm27-warm']);
+  assert.equal(lockState(f.env), 'free');
+});
+
+test('--cold は、起動済みの状態があっても初めから起動し、その状態は残す', { skip }, async (t) => {
+  const f = fixture(t), run = ['run', 'm27', '--out', path.join(f.root, 'out')];
+  let result = await start(f.env, ['warm', 'm27']);
+  assert.equal(result.code, 0, result.stderr);
+  result = await start(f.env, [...run, '--cold', '--', 'true']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.doesNotMatch(f.calls(), /^clone m27-warm /m);
+  result = await start(f.env, [...run, '--', 'true']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(f.calls(), /^clone m27-warm m27-run-\d+$/m);
+});
+
 test('prepare は、選んだ項目だけを VM の中で整える', { skip }, async (t) => {
   const f = fixture(t), out = path.join(f.root, 'out');
   // 1回の起動で、選んだ項目・項目なし・知らない項目を順に渡し、終了コードを1行ずつ残す。
@@ -296,7 +322,7 @@ test('起動の直後に画面が止まっていれば、ホストのコマン�
 
 test('起動の直後の撮影が戻っても、画面の操作が戻らなければ、ホストのコマンドを流さずに 124 で終わる', { skip }, async (t) => {
   const f = fixture(t), marker = path.join(f.root, 'marker');
-  fs.writeFileSync(path.join(f.root, 'frozen'), 'allow-capture$');
+  fs.writeFileSync(path.join(f.root, 'frozen'), 'allow-capture 10$');
   // 撮影は戻るので、混んだマシンで過ぎない長さにする
   const result = await start({ ...f.env, VM_CHECKS_CALL_LIMIT: '5' }, ['run', 'm27', '--out', path.join(f.root, 'out'), '--', 'touch', marker]);
   assert.equal(result.code, 124, result.stderr);

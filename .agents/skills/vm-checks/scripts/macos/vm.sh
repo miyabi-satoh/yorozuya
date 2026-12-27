@@ -4,7 +4,7 @@
 #   vm.sh setup <VM> [--minutes N] [--wait N]
 #   vm.sh stage <VM> [--display <WxH>] [--minutes N] [--wait N]
 #   vm.sh warm <VM> [--minutes N] [--wait N]
-#   vm.sh run <VM> [--staging] [--minutes N] [--wait N] [--out <dir>] [--boot N] -- <host command...>
+#   vm.sh run <VM> [--staging] [--cold] [--minutes N] [--wait N] [--out <dir>] [--boot N] -- <host command...>
 #   vm.sh prepare <VM> [--japanese] [--no-notifications] [--node]
 #   vm.sh exec <VM> [-i] <command...>
 #   vm.sh put <VM> <host file> <guest file>
@@ -20,7 +20,7 @@
 # warm は、きれいな状態の VM を起動し、デスクトップが落ち着いた所で止めた状態 (メモリーを含む) を、別の VM (<VM>-warm) に作る
 # run はその回だけの複製 (<VM>-run-<pid>) を起動して、ホストのコマンドに VM_NAME・VM_TART_NAME・VM_OUT_DIR・VM_SH を
 # 渡し、終わったら複製を消す。run の --staging は <VM>-staging から複製する。
-# --staging でない run は、使える <VM>-warm があれば、それを複製して再開する。無い・古い・再開できないときは、きれいな状態の VM から起動する。
+# --staging でない run は、使える <VM>-warm があれば、それを複製して再開する。無い・古い・再開できないとき、--cold を付けたときは、きれいな状態の VM から起動する。
 # prepare・exec・put・get・screenshot・record は run の中で使う
 # prepare は、確認に要る分だけ、起動した複製を整える (日本語・通知を出さない・ホストの node を ~/bin/node に置く)
 # 画面を使う呼び出し (撮影・窓の一覧・画面の操作) が 60 秒 (record は録る秒数を足す。prepare・stage のスクリプトは 180 秒) で
@@ -429,12 +429,13 @@ record)
   case "$#:${4:-}" in 3:) ;; 5:--window) [[ -n "$5" ]] || bad; window=$5;; *) bad;; esac
   load_env; file=$(out_path "$1") || exit 1; record "$file" "$3" "$window"; exit $?;;
 esac
-minutes=60; wait_minutes=60; boot_minutes=5; out= image= display=$STAGING_DISPLAY staging=0 separator=0
+minutes=60; wait_minutes=60; boot_minutes=5; out= image= display=$STAGING_DISPLAY staging=0 cold=0 separator=0
 [[ "$action" != create ]] || minutes=90
 while (( $# )); do
   case "$1" in
     -h|--help) usage; exit 0;;
     --staging) [[ "$action" == run ]] || bad; staging=1; shift;;
+    --cold) [[ "$action" == run ]] || bad; cold=1; shift;;
     --) [[ "$action" == run ]] || bad; separator=1; shift; break;;
     --minutes|--wait|--image|--out|--boot|--display)
       option=$1; [[ $# -ge 2 && -n "$2" ]] || bad
@@ -530,7 +531,7 @@ warm)
   # run と同じ引数に --suspendable を足す (再開のときは、状態があるので Tart が自分で足す)。装置の構成が違うと再開できない
   boot_ready "$STATE/warm.log" --suspendable "${RUN_ARGS[@]}"
   allow_capture || exit
-  sleep "$WARM_SETTLE"
+  sleep "$WARM_SETTLE" & wait $!  # 裏で待ち、止められたらすぐに片付ける
   desktop close-notifications || exit
   # 状態を保存すると tart run が終わる
   "$TART" suspend "$TART_NAME"
@@ -545,7 +546,7 @@ run)
   TART_NAME="$VM-run-$$"; clone=$TART_NAME
   stage_from=$SECONDS
   warm=0
-  if (( ! staging )) && warm_ready; then
+  if (( ! staging && ! cold )) && warm_ready; then
     "$TART" clone "$VM-warm" "$TART_NAME"
     boot "$out/tart.log" "${RUN_ARGS[@]}"
     if wait_agent 60 1 && set_clock; then warm=1; stage_done 再開
