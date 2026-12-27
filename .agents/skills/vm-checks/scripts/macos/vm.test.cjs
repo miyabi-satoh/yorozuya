@@ -17,16 +17,24 @@ vms="$FAKE_TART_HOME/vms"
 printf '%s\\n' "$*" >> "$FAKE_TART_HOME/calls"
 cmd=$1; shift
 case "$cmd" in
-  get) [[ -d "$vms/$1" ]];;
+  --version) echo 2.0.0;;
+  get)
+    [[ -d "$vms/$1" ]] || exit 1
+    if [[ -f "$vms/$1/state" ]]; then echo '"State" : "suspended"'; else echo '"State" : "stopped"'; fi;;
   list) ls "$vms";;
-  clone) [[ ! -e "$vms/$2" ]] || exit 1; mkdir -p "$vms/$2";;
+  clone) [[ ! -e "$vms/$2" ]] || exit 1; cp -R "$vms/$1" "$vms/$2" 2>/dev/null || mkdir -p "$vms/$2";;
   set) [[ -d "$vms/$1" ]];;
   rename) mv "$vms/$1" "$vms/$2";;
   delete) [[ ! -f "$vms/$1/running" ]] || { echo running >&2; exit 1; }; rm -rf "$vms/$1";;
   stop) [[ -f "$vms/$1/running" ]] && kill "$(cat "$vms/$1/running")"; exit 0;;
+  suspend) touch "$vms/$1/state"; kill "$(cat "$vms/$1/running")";;
   ip) echo 127.0.0.1;;
   run)
     name=\${@: -1}
+    if [[ -f "$vms/$name/state" ]]; then
+      [[ ! -e "$FAKE_TART_HOME/no-restore" ]] || { echo 'failed to restore' >&2; exit 1; }
+      rm "$vms/$name/state"
+    fi
     trap 'rm -f "$vms/$name/running"; exit 0' TERM
     printf '%s\\n' "$$" > "$vms/$name/running"
     while :; do sleep 0.1; done;;
@@ -63,11 +71,16 @@ function fixture(t) {
   fs.mkdirSync(bin);
   fs.writeFileSync(path.join(bin, 'tart'), FAKE_TART, { mode: 0o755 });
   fs.mkdirSync(path.join(root, '.claude'));
+  // 起動済みの状態が使えるかを決める、元の VM のファイル
+  const disk = path.join(root, '.tart', 'vms', 'm27', 'disk.img');
+  fs.mkdirSync(path.dirname(disk), { recursive: true });
+  fs.writeFileSync(disk, 'disk');
+  fs.writeFileSync(path.join(path.dirname(disk), 'config.json'), '{}');
   const env = { ...process.env, HOME: root, PATH: `${bin}:${process.env.PATH}`, FAKE_TART_HOME: root,
-    XDG_STATE_HOME: path.join(root, 'state'), VM_CHECKS_SETTLE: '0', HEAVY_QUEUE_ID: '',
+    XDG_STATE_HOME: path.join(root, 'state'), VM_CHECKS_SETTLE: '0', VM_CHECKS_WARM_SETTLE: '0', HEAVY_QUEUE_ID: '',
     HEAVY_QUEUE_DISK_GB: '100' };
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  return { root, env, vms: () => fs.readdirSync(path.join(root, 'vms')).sort() };
+  return { root, env, disk, calls: () => fs.readFileSync(path.join(root, 'calls'), 'utf8'), vms: () => fs.readdirSync(path.join(root, 'vms')).sort() };
 }
 function start(env, args) {
   const child = spawn(script, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -122,6 +135,7 @@ test('launchd が起動した VM の本体の優先度を、流し手と同じ�
 test('前の回が残した複製を消してから流す', { skip }, async (t) => {
   const f = fixture(t);
   fs.mkdirSync(path.join(f.root, 'vms', 'm27-run-1'));
+  fs.mkdirSync(path.join(f.root, 'vms', 'm27-warm-part'));
   fs.mkdirSync(path.join(f.root, 'vms', 'other-run-1'));
   fs.mkdirSync(path.join(f.root, 'vms', 'm27-run-book'));
   const result = await start(f.env, ['run', 'm27', '--out', path.join(f.root, 'out'), '--', 'true']);
@@ -186,6 +200,55 @@ test('stage をやり直すと、前の撮影の VM を新しいものに替え�
   assert.equal(result.code, 0, result.stderr);
   assert.deepEqual(f.vms(), ['m27', 'm27-staging']);
   assert.equal(fs.existsSync(path.join(f.root, 'vms', 'm27-staging', 'old')), false);
+});
+
+test('warm で起動済みの状態を作ると、run はその複製を再開し、時計を合わせる。撮影の VM では使わない', { skip }, async (t) => {
+  const f = fixture(t), run = ['run', 'm27', '--out', path.join(f.root, 'out')];
+  let result = await start(f.env, ['warm', 'm27']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(f.vms(), ['m27', 'm27-warm']);
+  assert.match(f.calls(), /^run --suspendable --no-graphics --no-audio --no-clipboard m27-warm-part$/m);
+  result = await start(f.env, [...run, '--', 'true']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stderr, /^VM の準備にかかった時間: 再開 \d+秒・画面の片付け \d+秒$/m);
+  assert.match(f.calls(), /^clone m27-warm m27-run-\d+$/m);
+  assert.match(f.calls(), /^exec m27-run-\d+ sudo date -u \d{12}\.\d{2}$/m);
+  assert.deepEqual(f.vms(), ['m27', 'm27-warm'], '再開した複製だけを消し、起動済みの状態は残す');
+  result = await start(f.env, ['stage', 'm27']);
+  assert.equal(result.code, 0, result.stderr);
+  result = await start(f.env, [...run, '--staging', '--', 'true']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(f.calls(), /^clone m27-staging m27-run-\d+$/m);
+  assert.equal(lockState(f.env), 'free');
+});
+
+test('起動済みの状態を作った後に元の VM が変わっていれば、使わずに初めから起動し、作成し直し方を伝える', { skip }, async (t) => {
+  const f = fixture(t);
+  let result = await start(f.env, ['warm', 'm27']);
+  assert.equal(result.code, 0, result.stderr);
+  fs.writeFileSync(f.disk, 'changed disk');
+  result = await start(f.env, ['run', 'm27', '--out', path.join(f.root, 'out'), '--', 'true']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stderr, /vm\.sh warm m27/);
+  assert.match(result.stderr, /準備にかかった時間: 複製 /);
+  assert.match(f.calls(), /^clone m27 m27-run-\d+$/m);
+  assert.doesNotMatch(f.calls(), /^clone m27-warm /m);
+});
+
+test('起動済みの状態から再開できなければ、初めから起動して流し、次の回は再開を試さない', { skip }, async (t) => {
+  const f = fixture(t), out = path.join(f.root, 'out');
+  let result = await start(f.env, ['warm', 'm27']);
+  assert.equal(result.code, 0, result.stderr);
+  fs.writeFileSync(path.join(f.root, 'no-restore'), '');
+  for (let i = 0; i < 2; i++) {
+    result = await start(f.env, ['run', 'm27', '--out', out, '--', 'sh', '-c', 'exit 7']);
+    assert.equal(result.code, 7, result.stderr);
+  }
+  assert.match(fs.readFileSync(path.join(out, 'tart-warm.log'), 'utf8'), /failed to restore/);
+  assert.equal(f.calls().match(/^clone m27-warm /gm).length, 1);
+  assert.equal(f.calls().match(/^clone m27 m27-run-/gm).length, 2);
+  assert.deepEqual(f.vms(), ['m27', 'm27-warm']);
+  assert.equal(lockState(f.env), 'free');
 });
 
 test('prepare は、選んだ項目だけを VM の中で整える', { skip }, async (t) => {
@@ -268,7 +331,7 @@ test('無いフォルダへの画面写真は断る', { skip }, async (t) => {
 
 test('流し手が複製と撮影の VM に使う名前は断る', { skip }, async (t) => {
   const f = fixture(t);
-  for (const name of ['m27-run-5', 'm27-staging', 'm27-staging-old']) {
+  for (const name of ['m27-run-5', 'm27-staging', 'm27-staging-old', 'm27-warm', 'm27-warm-part']) {
     const result = await start(f.env, ['create', name, '--image', 'example/image:1']);
     assert.equal(result.code, 2, result.stderr);
   }
