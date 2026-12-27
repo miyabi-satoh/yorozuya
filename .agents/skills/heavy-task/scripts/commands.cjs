@@ -531,7 +531,37 @@ const LIGHT_TOOLS = new Set(
     'for while until if elif fi done esac case in break continue shift function kill pgrep ps which basename dirname mktemp pwd id whoami hostname uname df du stat git gh curl ssh scp hc herdr codex claude Start-Sleep Write-Output').split(' '),
 );
 
-// 列に並ぶ側が使う。cwd で流すコマンドを { queue, resident, vm, outside, keys, steps } にする。
+// 同じ処理を1回の中で繰り返すもの。1回ずつの長さが分からない。
+const LOOP = /(?:^|[\s;&|(])(?:for|while|until)\s[\s\S]*?\bdo\s[\s\S]*\bdone\b/;
+
+// すぐ終わり、付いていても処理の長さが変わらないもの（git は push を除く）。待つもの（sleep・gh run watch・merge-pr.mjs など）は入れない。
+const QUICK = /^(?:(?:cd|pushd|popd|echo|printf|true|:|test|\[|export|pwd|date|ls|cat|head|tail|grep|wc|git)(?=\s|$)|gh pr (?:create|edit|view|list|comment)(?=\s|$))/;
+
+// 長さが同じくらいになる処理をまとめる、処理の種類。[{ command, cwd }] で返し、まとめられなければ null。
+// ブランチや worktree が変わるたびに書き方が変わる所（push の送り先・cd の先・PR の題・パスを渡す環境変数）を除く。ほかの引数と環境変数は、
+// 絞ったテストの長さで全体のテストを短いとみなさないように残す。引用の中身は読まないので、引用のある処理はまとめない。
+function kindOf(command, segments, withoutOutput) {
+  if (LOOP.test(command)) return null;
+  const parts = [];
+  for (const segment of segments) {
+    if (inScript(segment) || (segment.wrapper && !segment.script)) continue;
+    const push = gitPushDir(segment.words) !== null;
+    const { words, cwd } = gitCommand(segment.words, segment.cwd);
+    const text = withoutOutput(words).join(' ');
+    if (!push && (text === '' || QUICK.test(text))) continue;
+    if (!cwd || (!push && /''|""/.test(text))) return null;
+    parts.push({ command: push ? 'git push' : text, cwd });
+  }
+  if (parts.length === 0) return null;
+  if (parts.every((part) => part.command === 'git push')) return parts;
+  const variables = [...plainText(command).matchAll(/(?<=^|[\s;&|(])([A-Za-z_]\w*)=(\S*)/g)];
+  if (variables.some(([, , value]) => /''|""/.test(value))) return null;
+  return [...variables.map(([, name, value]) => ({ command: value.includes('/') ? `${name}=` : `${name}=${value}`, cwd: parts[0].cwd })), ...parts];
+}
+
+const inScript = ({ outer }) => Boolean(outer) && (Boolean(outer.script) || inScript(outer));
+
+// 列に並ぶ側が使う。cwd で流すコマンドを { queue, resident, vm, outside, keys, kind, steps } にする。
 //   queue: 列に並ぶか。重いと分かるものと、軽いと言い切れないもの（run-in-tab.mjs へ渡した、設定にも既定にも無いスクリプトなど）は並ぶ。
 //     開発サーバーだけなら並ばない。前後にビルドやテストがあれば、その分のために並ぶ。
 //   resident: 終わらずに動き続けるものか。最後に流れる処理（軽いものを除く）が開発サーバーなら、止めるまで終わらない。前に別の処理があっても同じで、
@@ -540,6 +570,7 @@ const LIGHT_TOOLS = new Set(
 //   keys: 処理の種類の名前。
 //   steps: 流れる処理のうち、軽いと分かるもの以外を、流れる順に { key, command, cwd } で。
 //     スクリプトの中で流れるものは、中身でなく、外側のスクリプト1つにする。スクリプトは後で消えたり変わったりするので、中身で名前を付けると、同じ処理が時期によって別の名前になる。
+//   kind: 処理の種類（kindOf）。
 function classify(command, cwd, extraLight = []) {
   let config;
   try {
@@ -588,8 +619,9 @@ function classify(command, cwd, extraLight = []) {
     vm: queued.some(({ words, vm }) => vm || isVm(words)),
     outside: queued.some(({ words }) => isOutside(words)),
     keys: [...new Set(named.map(short))],
+    kind: kindOf(command, segments, withoutOutput),
     steps: steps.map((step) => ({ key: short(keyOf(step) ?? nameOf(step.words)), command: withoutOutput(step.words).join(' '), cwd: gitCommand(step.words, step.cwd).cwd })),
   };
 }
 
-module.exports = { CONFIG_PATH, QUEUED, classify, commandSegments, exitTells, fromGitBashPath, hasPrePushHookAt, heavySegments, isPlaceholder, loadConfig, repoRoot, segmentContext, tabTool };
+module.exports = { CONFIG_PATH, LOOP, QUEUED, classify, commandSegments, exitTells, fromGitBashPath, hasPrePushHookAt, heavySegments, isPlaceholder, loadConfig, repoRoot, segmentContext, tabTool };
