@@ -6,7 +6,7 @@ Claude Code のアーティファクトなど、HTML のページに載せた画
 
 - **依存はない。** 1つの JavaScript のファイルを読み込むだけで効く。ページの CSS とは分けてある（Shadow DOM）
 - **対象は `<img>` だけ。** CSS の背景・インラインの SVG・canvas は大きく表示できない
-- **新しめのブラウザーが必要。** `<dialog>`・Shadow DOM・`ResizeObserver` を使う。確認したのは、macOS の Playwright 1.66.1 の Chromium・WebKit・Firefox（Chromium と WebKit は、別のサイトに置いた sandbox 付きの iframe の中でも）。claude.ai で開いたアーティファクトと、iPhone・Android の実機では確認していない
+- **新しめのブラウザーが必要。** `<dialog>`・Shadow DOM・`ResizeObserver` を使う。確認したのは、macOS の Playwright 1.66.1 の Chromium・WebKit・Firefox（Chromium と WebKit は、別のサイトに置いた sandbox 付きの iframe の中でも）と、claude.ai で開いたアーティファクト。iPhone・Android の実機では確認していない
 
 ## できること
 
