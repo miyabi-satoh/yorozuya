@@ -464,6 +464,8 @@ test('列に並ぶか・種類の名前・動き続けるものを見分ける',
   assert.deepEqual(steps('node --x scripts/other.mjs a'), [['node other.mjs', 'node --x scripts/other.mjs a']]);
   fs.writeFileSync(path.join(dir, 'all.sh'), 'cargo build\njust ci\n');
   assert.deepEqual(steps('bash all.sh'), [['cargo build', 'cargo build'], ['just ci', 'just ci']]);
+  fs.writeFileSync(path.join(dir, 'unknown.sh'), 'qmp() { python3 x.py; }\nqmp a\nnode y.mjs\n');
+  assert.deepEqual(steps('bash unknown.sh one; bash unknown.sh two'), [['bash unknown.sh', 'bash unknown.sh one'], ['bash unknown.sh', 'bash unknown.sh two']], '重いと分かる処理の無いスクリプトは、中身でなくスクリプトの名前で出す');
   const listed = projectWith(JSON.stringify({ heavy: ['bash all.sh'] }));
   fs.writeFileSync(path.join(listed, 'all.sh'), 'cargo build\n');
   assert.deepEqual(classify('bash all.sh', listed).steps.map(({ key }) => key), ['bash all.sh'], '重いスクリプトの中身は、別に数えない');

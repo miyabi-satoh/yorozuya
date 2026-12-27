@@ -525,7 +525,8 @@ const LIGHT_TOOLS = new Set(
 //     後ろに別の処理があれば（サーバーを裏で動かして流すテストなど）、それが終わるのを待つ。
 //   outside: 仕事をデーモンにさせるもの（docker）を含むか。
 //   keys: 処理の種類の名前。
-//   steps: 流れる重い処理を、順に { key, command, cwd } で。重い処理が1つも無ければ、軽いと言い切れないもの。スクリプトやレシピとその中身がどちらも重いときは、外側だけ。
+//   steps: 流れる重い処理を、順に { key, command, cwd } で。重い処理が1つも無ければ、軽いと言い切れないもの。
+//     スクリプトとその中身がどちらも重いときと、中身に重いと分かる処理の無いスクリプトは、外側のスクリプトだけ。
 function classify(command, cwd, extraLight = []) {
   let config;
   try {
@@ -555,7 +556,12 @@ function classify(command, cwd, extraLight = []) {
   const named = heavy.length > 0 ? heavy.map(({ key }) => key) : unknown.map(({ words }) => nameOf(words));
   const short = (key) => key.split(' ').map((word) => (/[\\/]/.test(word) ? baseName(word) : word)).join(' ');
   const inHeavy = ({ outer }) => Boolean(outer) && (known.has(outer.words.join(' ')) || inHeavy(outer));
-  const steps = heavy.length > 0 ? heavy.filter((segment) => !inHeavy(segment)) : unknown;
+  const scriptOf = (segment) => {
+    let top = segment;
+    for (let at = segment.outer; at; at = at.outer) if (at.script) top = at;
+    return top;
+  };
+  const steps = heavy.length > 0 ? heavy.filter((segment) => !inHeavy(segment)) : [...new Set(unknown.map(scriptOf))];
   return {
     queue: queued.some((segment) => !residentHere(segment)),
     resident: Boolean(last && residentHere(last)),
