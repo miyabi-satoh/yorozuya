@@ -3,6 +3,9 @@
 //   <div data-zoom-group>…</div> … 中の画像を組にし、開いたまま前後へ移れるようにする
 // ADR: 表示を Shadow DOM に置く。どのページにも足すので、ページの CSS（button や img への指定）の影響を受けず、ページにも影響しないようにするため。
 (() => {
+  // 2回読み込まれても、1つだけ動かす。
+  if (document.querySelector('style[data-lightbox]')) return;
+
   const SELECTOR = 'img:not([alt=""])';
   const EXCLUDED = 'a, button, label, summary, [data-no-zoom]';
 
@@ -18,9 +21,9 @@
   .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .caption { min-width: 0; max-height: 4.5em; overflow: auto; overflow-wrap: anywhere; }
   .stage { flex: 1; min-height: 0; display: flex; overflow: auto; overscroll-behavior: contain; }
-  img { display: block; flex: none; margin: auto; max-width: 100%; max-height: 100%; cursor: default; }
+  img { display: block; flex: none; margin: auto; cursor: default; }
   .zoomable img { cursor: zoom-in; }
-  .full img { max-width: none; max-height: none; cursor: zoom-out; }
+  .full img { cursor: zoom-out; }
   .pair { display: flex; align-items: center; gap: 12px; }
   .count { white-space: nowrap; }
   .toggle { margin-inline-start: auto; }
@@ -46,7 +49,7 @@
   let images = [];
   let index = 0;
   let full = false;
-  let overflow = '';
+  let restore = null;
 
   const canZoom = (el) => el instanceof HTMLImageElement && el.matches(SELECTOR) && !el.closest(EXCLUDED);
 
@@ -56,13 +59,15 @@
     return figcaption || el.alt;
   }
 
-  // 透過した画像を、ページで見えていたのと同じ色の上に出す。
+  // 透過した画像を、ページで見えていたのと同じ色の上に出す。半透明の色は、不透明な色に当たるまで重ねる。
   function backgroundOf(el) {
+    const layers = [];
     for (let node = el; node; node = node.parentElement) {
       const color = getComputedStyle(node).backgroundColor;
-      if (color !== 'transparent' && !/^rgba\(.*,\s*0\)$|\/\s*0\)$/.test(color)) return color;
+      if (!/^rgba|\//.test(color)) return [...layers, color].join(', ');
+      layers.push(`linear-gradient(${color}, ${color})`);
     }
-    return 'Canvas';
+    return [...layers, 'Canvas'].join(', ');
   }
 
   // 画面の点 (x, y) に、画像のどこ（0〜1）があるか。省けば表示している範囲の中央。
@@ -71,7 +76,7 @@
     const rect = img.getBoundingClientRect();
     x ??= view.left + view.width / 2;
     y ??= view.top + view.height / 2;
-    return { x, y, fx: (x - rect.left) / rect.width, fy: (y - rect.top) / rect.height };
+    return { x, y, fx: rect.width ? (x - rect.left) / rect.width : 0.5, fy: rect.height ? (y - rect.top) / rect.height : 0.5 };
   }
 
   function scrollToPoint({ x, y, fx, fy }) {
@@ -82,8 +87,11 @@
 
   function render() {
     stage.classList.toggle('full', full);
-    img.style.width = full ? `${img.naturalWidth}px` : '';
-    const zoomable = full || img.naturalWidth > img.clientWidth + 1;
+    const { naturalWidth: width, naturalHeight: height } = img;
+    // 画面に収める。画像の本来の大きさを超えて広げるのは、ページで既に広げて見せていた幅まで。
+    const fit = width && Math.min(stage.clientWidth, stage.clientHeight * width / height, Math.max(width, images[index].clientWidth));
+    img.style.width = width ? `${full ? width : Math.floor(fit)}px` : '';
+    const zoomable = width > 0 && (full || width > fit + 1);
     stage.classList.toggle('zoomable', zoomable);
     // フォーカスのあるボタンを隠すと、フォーカスの場所が無くなる。
     if (!zoomable && root.activeElement === toggle) close.focus();
@@ -108,6 +116,8 @@
     img.style.background = backgroundOf(source);
     img.style.colorScheme = getComputedStyle(source).colorScheme;
     img.src = source.currentSrc || source.src;
+    // 読み込みの遅い画像へ移ったとき、前の画像を新しい題で見せない。
+    img.style.visibility = source.naturalWidth ? '' : 'hidden';
     caption.textContent = captionOf(source);
     pair.hidden = images.length < 2;
     count.textContent = `${index + 1} / ${images.length}`;
@@ -115,51 +125,65 @@
 
   function open(source) {
     const group = source.closest('[data-zoom-group]');
-    images = group ? [...group.querySelectorAll('img')].filter(canZoom) : [source];
+    images = group ? [...group.querySelectorAll('img')].filter((el) => canZoom(el) && (el === source || el.getClientRects().length)) : [source];
+    index = images.indexOf(source);
     full = false;
     pending = null;
     img.removeAttribute('src');
     render();
     if (!host.isConnected) document.body.append(host);
-    overflow = document.documentElement.style.overflow;
-    document.documentElement.style.overflow = 'hidden';
+    // 後ろのページのスクロールを止める。html に overflow を付けると位置が失われるページがあるので、控えて戻す。
+    const html = document.documentElement;
+    const { overflow } = html.style;
+    const places = [html, document.body].map((el) => [el, el.scrollLeft, el.scrollTop]);
+    restore = () => {
+      html.style.overflow = overflow;
+      for (const [el, left, top] of places) el.scrollTo({ left, top, behavior: 'instant' });
+    };
+    html.style.overflow = 'hidden';
     dialog.showModal();
     close.focus();
-    show(images.indexOf(source));
+    show(index);
   }
 
   img.addEventListener('load', () => {
+    img.style.visibility = '';
     render();
     if (full && pending) scrollToPoint(pending);
     pending = null;
   });
+  img.addEventListener('error', () => {
+    render();
+    pending = null;
+    caption.textContent += '（画像を読み込めませんでした）';
+  });
   new ResizeObserver(() => dialog.open && img.complete && render()).observe(stage);
-  dialog.addEventListener('close', () => { document.documentElement.style.overflow = overflow; });
+  dialog.addEventListener('close', () => restore());
   close.addEventListener('click', () => dialog.close());
   toggle.addEventListener('click', () => setFull(!full));
   root.querySelector('.prev').addEventListener('click', () => show(index - 1));
   root.querySelector('.next').addEventListener('click', () => show(index + 1));
 
   // 実際のサイズでは、マウスでつかんで動かせる。タッチとトラックパッドは、ブラウザーのスクロールに任せる。
-  let drag = null;
+  let press = null;
   stage.addEventListener('pointerdown', (event) => {
-    drag = null;
-    if (event.pointerType === 'mouse' && event.button === 0 && full && event.target === img) {
-      drag = { x: event.clientX, y: event.clientY, left: stage.scrollLeft, top: stage.scrollTop, moved: false };
-    }
+    press = { target: event.target, x: event.clientX, y: event.clientY, left: stage.scrollLeft, top: stage.scrollTop, moved: false,
+      dragging: event.pointerType === 'mouse' && event.button === 0 && full && event.target === img };
   });
   stage.addEventListener('pointermove', (event) => {
-    if (!drag || !event.buttons) return;
-    const dx = event.clientX - drag.x;
-    const dy = event.clientY - drag.y;
-    if (!drag.moved && Math.hypot(dx, dy) < 5) return;
-    if (!drag.moved) stage.setPointerCapture(event.pointerId);
-    drag.moved = true;
-    stage.scrollLeft = drag.left - dx;
-    stage.scrollTop = drag.top - dy;
+    if (!press?.dragging) return;
+    const dx = event.clientX - press.x;
+    const dy = event.clientY - press.y;
+    if (!press.moved && Math.hypot(dx, dy) < 5) return;
+    if (!press.moved) stage.setPointerCapture(event.pointerId);
+    press.moved = true;
+    stage.scrollLeft = press.left - dx;
+    stage.scrollTop = press.top - dy;
   });
+  for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, () => { if (press) press.dragging = false; }, true);
   stage.addEventListener('click', (event) => {
-    if (drag?.moved) return;
+    // つかんで動かした後と、画像の上で押して外側で離したときの click は、押したことにしない。
+    if (press?.moved || press?.target !== event.target) return;
     if (event.target === stage) dialog.close();
     else if (stage.classList.contains('zoomable')) setFull(!full, event.clientX, event.clientY);
   });
@@ -182,6 +206,8 @@
       return;
     }
     event.stopPropagation();
+    // 画像を開いた Enter を押し続けても、フォーカスの移った「閉じる」を押さない。
+    if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
     const [dx, dy] = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key] ?? [0, 0];
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !(dx || dy)) return;
     // 実際のサイズで画像の所にフォーカスがあれば、矢印キーはスクロールに使う。ブラウザーに任せると、動かないもの（WebKit）がある。
@@ -193,6 +219,7 @@
 
   // スクリプトが後から足した画像も、キーボードと読み上げで開けるようにする。
   const style = document.createElement('style');
+  style.dataset.lightbox = '';
   style.textContent = 'img[data-zoomable] { cursor: zoom-in; } img[data-zoomable]:focus-visible { outline: 3px solid #1a73e8; outline-offset: 2px; }';
   document.head.append(style);
   function mark() {

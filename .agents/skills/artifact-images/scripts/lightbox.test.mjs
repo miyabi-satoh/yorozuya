@@ -183,6 +183,76 @@ for (const name of ['chromium', 'webkit', 'firefox']) {
   });
 }
 
+for (const name of ['chromium', 'webkit']) {
+  test(`${name}: 2回読み込んでも1枚だけ開き、押し続けた Enter や、外側で離したドラッグでは閉じない`, options, async (t) => {
+    const { page, ui, loaded } = await open(t, name);
+    await page.addScriptTag({ content: script });
+    await page.focus('#single');
+    await page.keyboard.down('Enter');
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    await loaded();
+    assert.equal(await page.locator('dialog[open]').count(), 1);
+    const image = await ui.image.boundingBox();
+    const stage = await ui.stage.boundingBox();
+    await page.mouse.move(image.x + 20, image.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(stage.x + 10, image.y + 20, { steps: 3 });
+    await page.mouse.up();
+    assert.equal(await ui.dialog.isVisible(), true);
+  });
+
+  test(`${name}: 遅い画像・読み込めない画像・隠れた画像・広げて見せていた画像`, options, async (t) => {
+    const { page, ui, loaded } = await open(t, name);
+    // 応答を返すまで読み込みが終わらない画像と、必ず失敗する画像。
+    let respond;
+    const held = new Promise((resolve) => { respond = resolve; });
+    await page.route('http://images.test/**', async (route) => {
+      if (route.request().url().endsWith('broken.svg')) return route.abort();
+      await held;
+      return route.fulfill({ contentType: 'image/svg+xml', body: decodeURIComponent(picture(2400, 1600, 'black').split(',')[1]) });
+    });
+    await page.evaluate((src) => {
+      document.querySelector('#pair').insertAdjacentHTML('beforeend', `
+        <img id="hidden" alt="隠れた画像" src="${src}" style="display: none">
+        <img alt="遅い" src="http://images.test/slow.svg"><img alt="壊れた" src="http://images.test/broken.svg">`);
+      document.body.insertAdjacentHTML('afterbegin', `<img id="wide" alt="広げた" src="${src}" style="width: 600px">`);
+    }, picture(300, 200, 'black'));
+    await page.waitForSelector('#wide[data-zoomable]');
+
+    await page.click('#after');
+    await loaded();
+    assert.equal(await ui.count.textContent(), '2 / 4', '隠れた画像を数えない');
+    await ui.button('次へ').click();
+    assert.equal(await ui.caption.textContent(), '遅い');
+    assert.equal(await ui.image.evaluate((el) => getComputedStyle(el).visibility), 'hidden', '届くまで前の画像を見せない');
+    respond();
+    await page.waitForFunction(() => getComputedStyle(document.body.lastElementChild.shadowRoot.querySelector('img')).visibility === 'visible');
+    await ui.button('次へ').click();
+    await page.waitForFunction(() => document.body.lastElementChild.shadowRoot.querySelector('.caption').textContent.includes('読み込めませんでした'));
+    assert.equal(await ui.button('実際のサイズ').isVisible(), false);
+    await page.keyboard.press('Escape');
+
+    await page.click('#wide');
+    await loaded();
+    assert.equal(Math.round((await ui.image.boundingBox()).width), 600, 'ページで見えていたより小さくしない');
+  });
+
+  test(`${name}: body がスクロールするページでも、閉じると元の位置に戻る`, options, async (t) => {
+    const { page, ui, loaded } = await open(t, name, {}, 'height: 100%; overflow-x: hidden;');
+    await page.addStyleTag({ content: 'html { height: 100%; }' });
+    const position = () => page.evaluate(() => [document.documentElement.scrollTop, document.body.scrollTop]);
+    await page.evaluate(() => window.scrollTo(0, 300));
+    const before = await position();
+    assert.equal(Math.max(...before), 300);
+    await page.evaluate(() => document.querySelector('#single').click());
+    await loaded();
+    await ui.button('閉じる').click();
+    await page.waitForFunction(() => document.documentElement.style.overflow === '');
+    assert.deepEqual(await position(), before);
+  });
+}
+
 test('スマートフォンの幅とタッチで、はみ出さず、押す所が 44px 以上ある', options, async (t) => {
   for (const [name, colorScheme] of [['chromium', 'light'], ['webkit', 'dark']]) {
     const { page, ui, loaded } = await open(t, name, { viewport: { width: 320, height: 568 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, colorScheme });
