@@ -248,8 +248,12 @@ test('起動済みの状態を作った後に元の VM が変わっていれば�
 test('画面が止まった状態は保存しない。再開した VM の画面が止まっていれば 124 で終わり、次の回は初めから起動する', { skip }, async (t) => {
   const f = fixture(t), frozen = path.join(f.root, 'frozen'), hung = { ...f.env, VM_CHECKS_CALL_LIMIT: '1' };
   const run = ['run', 'm27', '--out', path.join(f.root, 'out'), '--', 'true'];
-  fs.writeFileSync(frozen, '');
-  let result = await start(hung, ['warm', 'm27']);
+  // デスクトップが落ち着くのを待つ間に、画面が止まる
+  fs.writeFileSync(path.join(f.root, 'bin', 'sleep'), `#!/bin/sh
+[ "$1" != 0.25 ] || echo screencapture > "$FAKE_TART_HOME/frozen"
+exec /bin/sleep "$@"
+`, { mode: 0o755 });
+  let result = await start({ ...hung, VM_CHECKS_WARM_SETTLE: '0.25' }, ['warm', 'm27']);
   assert.equal(result.code, 124, result.stderr);
   assert.deepEqual(f.vms(), ['m27']);
   fs.rmSync(frozen);
