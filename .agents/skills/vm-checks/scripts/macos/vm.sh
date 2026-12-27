@@ -148,7 +148,7 @@ wait_agent() {
     yield_vm
     if (( up )); then return 0; fi
     running || return 1
-    sleep 1
+    sleep 3
   done
   return 1
 }

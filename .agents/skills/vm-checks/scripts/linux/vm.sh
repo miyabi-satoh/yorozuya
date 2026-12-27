@@ -171,13 +171,16 @@ PY
   fi
   rm -f "$tmp"; return 1
 }
+# GNOME の画面が出たか。gnome-shell が起動を終えたときに journal に残す記録 (js/ui/main.js の GNOMESHELL_STARTED_MESSAGE_ID) で見る。
+# プロセスは画面より先に現れ、マシンが混むと十数秒空くので、プロセスの有無では見ない
+GNOME_STARTED='journalctl -b -q -n 1 -o cat MESSAGE_ID=f3ea493c22934e26811cd62abe8e203a 2>/dev/null | grep -q .'
 wait_ssh() {
   local seconds=$1 check=$2 deadline
   deadline=$((SECONDS + seconds))
   while (( SECONDS < deadline )); do
     if "${SSH[@]}" "$check" </dev/null; then return 0; fi
     running || break
-    sleep 1
+    sleep 3
   done
   return 1
 }
@@ -323,7 +326,7 @@ stage)
   DISK=$stage_part
   boot daemon -display none -device "virtio-vga,$STAGING_RES" -serial "file:$VM_DIR/stage-console.log"
   rc=0
-  if wait_ssh 300 'test -S /run/user/1000/bus && pgrep -x gnome-shell >/dev/null'; then
+  if wait_ssh 300 "test -S /run/user/1000/bus && $GNOME_STARTED"; then
     sleep "${VM_CHECKS_SETTLE:-5}"
     { tar -C "$HERE" -cf - stage-ubuntu.sh gnome-extension | "${SSH[@]}" 'rm -rf ~/vm-checks-stage && mkdir ~/vm-checks-stage && tar -C ~/vm-checks-stage -xf -' \
       && "${SSH[@]}" 'bash ~/vm-checks-stage/stage-ubuntu.sh && rm -rf ~/vm-checks-stage' </dev/null; } || rc=$?
@@ -339,7 +342,9 @@ run)
   if [[ "$VM_OS" == arch-hyprland ]]; then display=(-display egl-headless -device virtio-vga-gl); VM_EGL=1; fi
   stage_from=$SECONDS
   boot daemon -snapshot "${display[@]}" -serial "file:$out/console.log"
-  if ! wait_ssh "$((boot_minutes * 60))" 'test -S /run/user/1000/bus && test -S /run/user/1000/.ydotool_socket && { pgrep -x gnome-shell || ls /run/user/1000/hypr/*/.socket.sock; } >/dev/null 2>&1'; then
+  desktop=$GNOME_STARTED
+  if [[ "$VM_OS" == arch-hyprland ]]; then desktop='ls /run/user/1000/hypr/*/.socket.sock >/dev/null 2>&1'; fi
+  if ! wait_ssh "$((boot_minutes * 60))" "test -S /run/user/1000/bus && test -S /run/user/1000/.ydotool_socket && $desktop"; then
     echo 'デスクトップの起動が時間切れになりました' >&2; screenshot "$out/boot-timeout.png" || true; exit 1
   fi
   stage_done 起動
