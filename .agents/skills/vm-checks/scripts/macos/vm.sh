@@ -531,7 +531,7 @@ warm)
   # run と同じ引数に --suspendable を足す (再開のときは、状態があるので Tart が自分で足す)。装置の構成が違うと再開できない
   boot_ready "$STATE/warm.log" --suspendable "${RUN_ARGS[@]}"
   allow_capture || exit
-  sleep "$WARM_SETTLE" & wait $!  # 裏で待ち、止められたらすぐに片付ける
+  sleep "$WARM_SETTLE" >/dev/null 2>&1 & wait $!  # 裏で待ち、止められたらすぐに片付ける
   desktop close-notifications || exit
   # 状態を保存すると tart run が終わる
   "$TART" suspend "$TART_NAME"
