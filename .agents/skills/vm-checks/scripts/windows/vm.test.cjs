@@ -222,3 +222,52 @@ foreach ($case in @(
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(r.stdout.trim().split(/\r?\n/), ['内側 ok 3', '遠隔 ok 3', '手元 ok 3', 'ほか throw 1', '直らない throw 5']);
 });
+test('VM の時計が途中で変わっても、期限と終わりを経過時間とタスクの結果で決める', { skip, timeout: 60000 }, t => {
+  const f = fixture(t), script = path.join(f.root, 'clock.ps1');
+  // VM の中で実行する部分をこのプロセスで実行し、時計・ファイル・プロセス・タスクを偽物にする。偽物は C:\vm-checks にもタスクにも触れない
+  fs.writeFileSync(script, `\ufeff
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$ast = [Management.Automation.Language.Parser]::ParseFile($args[0], [ref]$null, [ref]$null)
+. ([scriptblock]::Create($ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-GuestRun' }, $true).Extent.Text))
+function Get-Date { [datetime]::Now.AddHours($script:shift) }
+function Copy-ToGuest { }
+function Join-Path { 'fake' }
+function Invoke-Command { param($Session, $ArgumentList, [Parameter(Position = 0)]$ScriptBlock)
+    $script:step++
+    if ($script:step -eq 1) { 'fake' } elseif ($script:step -eq 2) { 0 } else { & $ScriptBlock @ArgumentList } }
+function Set-Content { }
+function Get-Content { '7' }
+function Test-Path { $script:polls -ge $script:finishAt }
+function Get-Process { param($Name) if ($Name -eq 'explorer') { [pscustomobject]@{ SessionId = 1; UserName = 'VM\\tester' } } }
+function Start-Process { [pscustomobject]@{ HasExited = $false; Id = 0 } }
+function taskkill.exe { }
+function New-ScheduledTaskAction { }
+function New-ScheduledTaskPrincipal { }
+function New-ScheduledTaskSettingsSet { param($ExecutionTimeLimit, [switch]$AllowStartIfOnBatteries) }
+function Register-ScheduledTask { }
+function Unregister-ScheduledTask { }
+function Stop-ScheduledTask { }
+function Start-ScheduledTask { $script:ranAt = Get-Date }
+# 1回目は始まる前、2回目からは実行中か、結果を書かずに終わった後
+function Get-ScheduledTask { [pscustomobject]@{ State = if ($script:polls -ge 1 -and -not $script:dies) { 'Running' } else { 'Ready' } } }
+function Get-ScheduledTaskInfo {
+    if ($script:polls -lt 1) { [pscustomobject]@{ LastRunTime = [datetime]'1999-11-30'; LastTaskResult = 267011 } }
+    else { [pscustomobject]@{ LastRunTime = $script:ranAt.AddHours($script:jump); LastTaskResult = if ($script:dies) { 1 } else { 267009 } } } }
+# 1回目の待ちで時計を変える。LastRunTime もずらすのは、タスクを始めてから動き出すまでに時計が変わった形
+function Start-Sleep { param($Seconds) Microsoft.PowerShell.Utility\\Start-Sleep -Milliseconds 20; if ($Seconds -eq 2) { $script:polls++; $script:shift = $script:jump }; if ($script:polls -gt 200) { throw '終わりません' } }
+foreach ($case in @(
+    @('進む', $false, 10, 3, $false, 20), @('進む・Interactive', $true, 10, 3, $false, 20), @('戻る・Interactive', $true, -10, 3, $false, 20),
+    @('戻って結果なし', $true, -10, 100000, $true, 5), @('進んで結果なし', $true, 10, 100000, $true, 5), @('戻って期限切れ', $false, -10, 100000, $false, 1))) {
+    $name, $interactive, $script:jump, $script:finishAt, $script:dies, $seconds = $case
+    $script:step = 0; $script:polls = 0; $script:shift = 0
+    $end = [datetime]::Now.AddSeconds($seconds)
+    try { $result = Invoke-GuestRun 'fake' 'vm' 'tester' 'g.ps1' '' @() @() $interactive $end $end 6>$null } catch { $result = $_.Exception.Message }
+    "$name $result"
+}
+`);
+  const r = spawnSync('pwsh', ['-NoProfile', '-File', script, runner], { env: f.env, encoding: 'utf8', timeout: 50000 });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.stdout.trim().split(/\r?\n/), ['進む 7', '進む・Interactive 7', '戻る・Interactive 7',
+    '戻って結果なし VM のタスクが結果を書かずに終わりました: 1', '進んで結果なし VM のタスクが結果を書かずに終わりました: 1', '戻って期限切れ タイムアウト: VM の中の確認']);
+});
