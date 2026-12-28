@@ -5,12 +5,19 @@
 function elements(w) { try { return w.entireContents(); } catch (e) { return []; } }
 function textOf(e) { try { return e.value() || e.name() || ''; } catch (_) { try { return e.name() || ''; } catch (__) { return ''; } } }
 
+// 動いているか。FIX: 動いていないプロセスの窓を System Events に聞くと、VM では1回に数秒かかるので、先に見る
+function running(name) {
+  const app = Application.currentApplication();
+  app.includeStandardAdditions = true;
+  try { app.doShellScript(`pgrep -x ${name}`); return true; } catch (e) { return false; }
+}
+
 function allowCapture(se) {
   // 再確認は UserNotificationCenter が出す。窓に tart-guest-agent の名前があるものだけを押す
   const p = se.processes.byName('UserNotificationCenter');
   for (let i = 0; i < 20; i++) {
     let windows = [];
-    try { windows = p.windows(); } catch (e) {}
+    if (running('UserNotificationCenter')) { try { windows = p.windows(); } catch (e) {} }
     for (const w of windows) {
       const els = elements(w);
       if (!els.some((e) => /tart-guest-agent/.test(textOf(e)))) continue;

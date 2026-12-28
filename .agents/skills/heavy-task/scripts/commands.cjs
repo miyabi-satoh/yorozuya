@@ -37,7 +37,7 @@ const DEFAULT_HEAVY = [
   // `npx playwright test`・`pnpm exec vitest run`・`pnpm dlx svelte-check`・`pnpm vitest` など。
   { regex: `^(?:(?:npx|pnpx|bunx|bun x)${PM_OPTIONS}|${PM_PREFIX}(?: (?:exec|dlx)${PM_OPTIONS})?)(?: --)? (?:playwright|vitest|jest|svelte-check|vite)(?=\\s|$)` },
   // VM を起動する流し手（vm-checks skill）。exec・put・screenshot などは、動いている VM に触るだけなので入れない。
-  { regex: '^(?:bash |sh |pwsh(?: -\\S+)* |powershell(?: -\\S+)* )?\\S*vm-checks/scripts/(?:linux|macos|windows)/vm\\.(?:sh|ps1) (?:run|create|update|stage|setup|start|variant)(?=\\s|$)' },
+  { regex: '^(?:bash |sh |pwsh(?: -\\S+)* |powershell(?: -\\S+)* )?\\S*vm-checks/scripts/(?:linux|macos|windows)/vm\\.(?:sh|ps1) (?:run|create|update|stage|setup|start|variant|warm)(?=\\s|$)' },
   'go build',
   'go test',
   // `docker build`・`docker buildx build`・`docker compose -f x.yml build`・`docker-compose --profile p up` など。オプションを挟んでよい。

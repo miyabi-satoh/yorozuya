@@ -90,7 +90,8 @@ vm.sh run ubuntu-2604 --staging --out <記録の保存先> -- <ホストのコ�
 vm.sh create macos-27 --image ghcr.io/cirruslabs/macos-golden-gate-vanilla:27.3   # 画像から VM を作成する
 vm.sh setup macos-27            # VM の窓を出し、ユーザーが中で許可を与えるのを待つ（呼ぶ側が input-takeover の鍵を取る）
 vm.sh stage macos-27            # 撮影の見た目を当てた別の VM（macos-27-staging）を作成する
-vm.sh run macos-27 [--staging] --out <記録の保存先> -- <ホストのコマンド>   # 使い捨ての複製を起動して実行する
+vm.sh warm macos-27             # 起動済みの状態を別の VM（macos-27-warm）に保存し、run を早く始められるようにする
+vm.sh run macos-27 [--staging] [--cold] --out <記録の保存先> -- <ホストのコマンド>   # 使い捨ての複製を起動して実行する
 "$VM_SH" prepare "$VM_NAME" [--japanese] [--no-notifications] [--node]  # 確認の前に VM の中を整える
 "$VM_SH" exec "$VM_NAME" [-i] <コマンド>                # VM の中で実行する（-i は標準入力を渡す）
 "$VM_SH" put "$VM_NAME" <ホストのファイル> <VM のファイル>  # ファイルを送る（get は逆向き）
@@ -106,6 +107,11 @@ vm.sh status
 - `run` は、ゲストエージェントが答える（ログインしたデスクトップが上がった）まで待ってから、ホストのコマンドに `VM_NAME`・`VM_TART_NAME`（複製の名前）・`VM_OUT_DIR`・`VM_SH` を渡して実行する。ホストのコマンドを流した回の終了コードは、そのコマンドのもの。終わった時の画面 `end.png` を `VM_OUT_DIR` に置く
 - `run` は、ホストのコマンドの前に1度撮り、画面収録の再確認（macOS 15.1 から、`screencapture` のような古い撮り方に定期的に出る。フォーカスも取る）が出れば VM の中で「許可」を押す。replayd の記録に遠い先の日付を書いて止める方法は、macOS 27 ではファイルに書けず使えない。撮影の回では、ゲストエージェントを知らせる通知と、26 の画像がログインのたびに開く Terminal・システム設定も閉じる（`scripts/macos/desktop.js`）
 - フルディスクアクセスは、「プライバシーとセキュリティ」の「フルディスクアクセス」で与える。26 では `tart-guest-agent` が一覧に出ていて、スイッチを入れてパスワード（`admin`）を打つ。27 では「+」→ Command+Shift+G で `/usr/local/bin/tart-guest-agent` → 「追加」→ システムの保護を飛ばすボタン（英語では「Bypass System Protections」）→ 内訳をすべて確認 →「オンにする」→ パスワード。無いと、サンドボックスのアプリのコンテナ（`~/Library/Containers/<識別子>`）の読み書きが `Operation not permitted`（EPERM）になる。27 ではダイアログも出ず、「Data Access Blocked」の通知だけが出る
+- `warm` は、きれいな状態の VM の複製を起動し、デスクトップが落ち着いた所でメモリーごと保存して（`tart suspend`）、`<VM>-warm` に置く。`run` は、使える `<VM>-warm` があれば、その複製を再開し、時計をホストに合わせてから始める。撮影の回（`--staging`）では使わない
+  - 再開の直後の数十秒は、OS の裏の処理が動き、アプリを開くのが初めからの起動の後より数秒遅い（macOS 27 で、窓が出るまで 10〜21秒と 7〜10秒）。始まるまでが約40秒短いので、合わせれば再開のほうが早い。最初のアプリの窓を待つ上限は、30秒より長くする
+  - 保存した状態は、保存したときと同じホストと装置の構成でしか再開できない。`run` は、元の VM・Tart・ホストの macOS のどれかが変わっていれば使わず、初めから起動して、`warm` で作成し直すよう出力する。再開できなかったときも、初めから起動して続ける（そのときの出力は `VM_OUT_DIR` の `tart-warm.log`）
+  - 再開した VM では、起動とログインは保存したときに完了している。起動の直後やログインの直後を見る確認は、`run` に `--cold` を付けて、初めから起動する
+  - 保存した状態は、メモリーの分だけディスクを占める（メモリー 4GB の VM で、差分と合わせて 2〜4GB）
 - `prepare` は、`run` の中で、その回の複製だけを整える（`scripts/macos/prepare-macos.sh`）
   - `--japanese`: きれいな状態の VM は英語で、日本語入力も無い。言語と地域を日本にし、日本語入力を有効にする（選ぶのは英字の配列のまま）。この後に起動するアプリから効き、ログインし直さなくてよい。先に動いているアプリは、終えて起動し直す
   - `--no-notifications`: 右上に出る通知（ログイン項目の追加・OS のヒントなど）は、重なった所へのクリックを受けてしまう。通知センターを止めて、出ないようにする。アプリの出す通知を確かめる回では使わない
@@ -114,7 +120,7 @@ vm.sh status
 - `stage` は、きれいな状態の VM を複製し、画面を 2880×1800（144ppi。`--display` で変更可能）にし、VM の中で 2倍のモードを選び、言語・地域・時刻を日本にし、日本語入力を追加し（選ぶのは英字の配列のまま）、外観をライトにし、デスクトップのアイコンとウィジェットを消し、Dock を Finder・実行中のアプリ・ゴミ箱だけにする（`scripts/macos/stage-macos.sh`）。起動し直して、画面の画素と論理の大きさ・言語・外観を確認してから `<VM>-staging` に置き換える。前に選んだ画面のモードを覚えている VM（26 の画像）は、2倍のモードを一覧に出さないので、覚えた設定を消してから起動し直して選ぶ
 - VM の画面を描く WindowServer は、仮想の GPU のドライバーの呼び出しから戻らなくなることがある。そうなると、`screencapture` と窓の一覧の問い合わせも戻らず、同じ VM ではやり直しても通らない。流し手は、撮影・窓の一覧の問い合わせ・`desktop.js` を 60 秒（`record` の撮影は、録る秒数を足す）、`prepare`・`stage` が VM の中で流すスクリプトを 180 秒で打ち切り、戻らなかったものを標準エラー出力に残す
   - `screenshot`・`record`・`prepare` は 124 で終わる。窓が見つからないなどのほかの失敗は、124 以外で終わる。ホストのコマンドで試し直すときは、124 なら試し直さず、確認の全体を失敗で終わらせ、`run` から流し直す
-  - `run` は、起動の直後の撮影か `desktop.js` が戻らなければ、ホストのコマンドを流さずに 124 で終わる。終わりの `end.png` が戻らないときは、撮れなかったと出力し、ホストのコマンドの終了コードで終わる。`stage` と、`setup` の終わりの片付けも、戻らなければ 124 で終わる
+  - `run` は、起動か再開の直後の撮影か `desktop.js` が戻らなければ、ホストのコマンドを流さずに 124 で終わる。再開した回なら、次の回から `<VM>-warm` を使わず、初めから起動する（`warm` で作成し直すまで）。終わりの `end.png` が戻らないときは、撮れなかったと出力し、ホストのコマンドの終了コードで終わる。`stage`・`warm` と、`setup` の終わりの片付けも、戻らなければ 124 で終わる
   - ホストのコマンドが VM の中で直に流すもの（`exec` で動かす `screencapture`・`osascript` など）には上限が付かないので、確認の側で付ける
 - 失敗や中断でも、VM を止め、複製を消して鍵を外す
 
@@ -205,7 +211,7 @@ vm.ps1 status
 | `scripts/macos/stage-macos.sh` | 撮影の見た目を VM の中で当てる・確認する（`vm.sh stage` が呼ぶ） |
 | `scripts/macos/prepare-macos.sh` | 確認の前に、使い捨ての複製を整える（`vm.sh prepare` が呼ぶ） |
 | `scripts/macos/desktop.js` | VM の中で、画面収録の再確認の「許可」を押す・通知を閉じる（アクセシビリティ。`vm.sh` が `tart exec` で流す） |
-| `scripts/macos/vm.test.cjs` | tart を偽物に置き換えた流し手のテスト。鍵・重い処理の列・複製の作成と後片付け・撮影の VM の扱い・画面が止まったときの打ち切りを見る（`node --test scripts/macos/vm.test.cjs`） |
+| `scripts/macos/vm.test.cjs` | tart を偽物に置き換えた流し手のテスト。鍵・重い処理の列・複製の作成と後片付け・撮影の VM の扱い・起動済みの状態からの再開・画面が止まったときの打ち切りを見る（`node --test scripts/macos/vm.test.cjs`） |
 | `scripts/linux/vm.sh` | Linux の流し手（qemu） |
 | `scripts/linux/user-data-*.yaml` | 共通のイメージの cloud-init の設定 |
 | `scripts/linux/stage-ubuntu.sh` | 撮影の見た目を VM の中で当てる（`vm.sh stage` が呼ぶ） |
