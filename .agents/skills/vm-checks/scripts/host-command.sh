@@ -1,5 +1,5 @@
-# linux/vm.sh・macos/vm.sh が source する、使い方の表示と引数の確かめ、準備の段ごとの時間の出力、ホストのコマンドの動かし方・止め方、重い処理の列の番号の渡し方、VM の鍵の取り方と確かめ方。
-# 呼ぶ側は LOCK (vm-lock.cjs のパス)・action・VM と分のオプションを決め、locked を 0、host_pid を空で用意し、EXIT の trap で、host_pid が残っていれば stop_host を呼び、locked が 1 なら鍵を外す
+# linux/vm.sh・macos/vm.sh が source する、使い方の表示と引数の確かめ、準備の段ごとの時間の出力、VM の停止の待ち方、ホストのコマンドの動かし方・止め方、重い処理の列の番号の渡し方、VM の鍵の取り方と確かめ方。
+# 呼ぶ側は LOCK (vm-lock.cjs のパス)・action・VM と分のオプションを決め、locked を 0、host_pid を空で用意し、EXIT の trap で、host_pid が残っていれば stop_host を呼び、locked が 1 なら鍵を外す。VM が動いているかを見る running も、呼ぶ側が決める
 
 # 頭のコメント (set の前まで) を使い方として出す
 usage() { sed -n '2,/^set /{/^#/s/^# \{0,1\}//p;}' "$0"; }
@@ -34,7 +34,16 @@ take_lock() {
 # show_stages は、始まるまでが長くなったときにどの段かが分かるよう、ホストのコマンドの前に1行で出す
 stage_from=0 stage_times=
 stage_done() { stage_times+="${stage_times:+・}$1 $((SECONDS - stage_from))秒"; stage_from=$SECONDS; }
+# 起動の直後の処理が落ち着くのを待つ段
+settle() { sleep "${VM_CHECKS_SETTLE:-5}"; stage_done 落ち着くまでの待ち; }
 show_stages() { echo "VM の準備にかかった時間: $stage_times" >&2; }
+
+# VM が止まるのを $1 秒まで待つ。止まらなければ 1 で返す
+wait_stopped() {
+  local i
+  for ((i = 0; i < $1 * 10; i++)); do running || return 0; sleep 0.1; done
+  ! running
+}
 
 # シグナルでも EXIT の trap を通して終わる
 exit_on_signals() {

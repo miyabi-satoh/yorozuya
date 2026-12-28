@@ -93,6 +93,11 @@ function start(env, args) {
     child.on('close', (code) => resolve({ code, stdout, stderr }));
   });
 }
+// 起動済みの状態を作る
+async function warm(f) {
+  const result = await start(f.env, ['warm', 'm27']);
+  assert.equal(result.code, 0, result.stderr);
+}
 const NO_DISK = { HEAVY_QUEUE_DISK_GB: '1' };
 const queued = (root) => JSON.parse(fs.readFileSync(path.join(root, '.claude', 'locks', 'heavy-queue.json'), 'utf8')).jobs;
 const lockState = (env) => JSON.parse(spawnSync(script, ['status'], { env, encoding: 'utf8' }).stdout).slots[0].state;
@@ -162,11 +167,10 @@ test('撮影の VM が無ければ --staging は断る。stage で作ると使�
   result = await start(f.env, ['stage', 'm27']);
   assert.equal(result.code, 0, result.stderr);
   assert.deepEqual(f.vms(), ['m27', 'm27-staging']);
-  const calls = fs.readFileSync(path.join(f.root, 'calls'), 'utf8');
-  assert.match(calls, /^set m27-staging-part --display 2880x1800px@144 --no-display-refit$/m);
+  assert.match(f.calls(), /^set m27-staging-part --display 2880x1800px@144 --no-display-refit$/m);
   result = await start(f.env, ['run', 'm27', '--staging', '--out', out, '--', 'true']);
   assert.equal(result.code, 0, result.stderr);
-  assert.match(fs.readFileSync(path.join(f.root, 'calls'), 'utf8'), /^clone m27-staging m27-run-\d+$/m);
+  assert.match(f.calls(), /^clone m27-staging m27-run-\d+$/m);
   assert.equal(lockState(f.env), 'free');
 });
 
@@ -205,11 +209,10 @@ test('stage をやり直すと、前の撮影の VM を新しいものに替え�
 
 test('warm で起動済みの状態を作ると、run はその複製を再開し、時計を合わせる。撮影の VM では使わない', { skip }, async (t) => {
   const f = fixture(t), run = ['run', 'm27', '--out', path.join(f.root, 'out')];
-  let result = await start(f.env, ['warm', 'm27']);
-  assert.equal(result.code, 0, result.stderr);
+  await warm(f);
   assert.deepEqual(f.vms(), ['m27', 'm27-warm']);
   assert.match(f.calls(), /^run --suspendable --no-graphics --no-audio --no-clipboard m27-warm-part$/m);
-  result = await start(f.env, [...run, '--', 'true']);
+  let result = await start(f.env, [...run, '--', 'true']);
   assert.equal(result.code, 0, result.stderr);
   assert.match(result.stderr, /^VM の準備にかかった時間: 再開 \d+秒・画面の片付け \d+秒$/m);
   assert.match(f.calls(), /^clone m27-warm m27-run-\d+$/m);
@@ -225,10 +228,9 @@ test('warm で起動済みの状態を作ると、run はその複製を再開�
 
 test('起動済みの状態を作った後に元の VM が変わっていれば、使わずに初めから起動し、作成し直し方を伝える', { skip }, async (t) => {
   const f = fixture(t);
-  let result = await start(f.env, ['warm', 'm27']);
-  assert.equal(result.code, 0, result.stderr);
+  await warm(f);
   fs.writeFileSync(f.disk, 'changed disk');
-  result = await start(f.env, ['run', 'm27', '--out', path.join(f.root, 'out'), '--', 'true']);
+  let result = await start(f.env, ['run', 'm27', '--out', path.join(f.root, 'out'), '--', 'true']);
   assert.equal(result.code, 0, result.stderr);
   assert.match(result.stderr, /vm\.sh warm m27/);
   assert.match(result.stderr, /準備にかかった時間: 複製 /);
@@ -236,8 +238,7 @@ test('起動済みの状態を作った後に元の VM が変わっていれば�
   assert.doesNotMatch(f.calls(), /^clone m27-warm /m);
   // 作成し直すと、前の状態と入れ替わり、また再開する
   fs.writeFileSync(path.join(f.root, 'vms', 'm27-warm', 'old'), '');
-  result = await start(f.env, ['warm', 'm27']);
-  assert.equal(result.code, 0, result.stderr);
+  await warm(f);
   assert.deepEqual(f.vms(), ['m27', 'm27-warm']);
   assert.equal(fs.existsSync(path.join(f.root, 'vms', 'm27-warm', 'old')), false);
   result = await start(f.env, ['run', 'm27', '--out', path.join(f.root, 'out'), '--', 'true']);
@@ -257,8 +258,7 @@ exec /bin/sleep "$@"
   assert.equal(result.code, 124, result.stderr);
   assert.deepEqual(f.vms(), ['m27']);
   fs.rmSync(frozen);
-  result = await start(f.env, ['warm', 'm27']);
-  assert.equal(result.code, 0, result.stderr);
+  await warm(f);
   fs.writeFileSync(frozen, '');
   result = await start(hung, run);
   assert.equal(result.code, 124, result.stderr);
@@ -274,11 +274,10 @@ exec /bin/sleep "$@"
 
 test('起動済みの状態から再開できなければ、初めから起動して流し、次の回は再開を試さない', { skip }, async (t) => {
   const f = fixture(t), out = path.join(f.root, 'out');
-  let result = await start(f.env, ['warm', 'm27']);
-  assert.equal(result.code, 0, result.stderr);
+  await warm(f);
   fs.writeFileSync(path.join(f.root, 'no-restore'), 'failed to restore\n');
   for (let i = 0; i < 2; i++) {
-    result = await start(f.env, ['run', 'm27', '--out', out, '--', 'sh', '-c', 'exit 7']);
+    const result = await start(f.env, ['run', 'm27', '--out', out, '--', 'sh', '-c', 'exit 7']);
     assert.equal(result.code, 7, result.stderr);
   }
   assert.match(fs.readFileSync(path.join(out, 'tart-warm.log'), 'utf8'), /failed to restore/);
@@ -291,11 +290,10 @@ test('起動済みの状態から再開できなければ、初めから起動�
 test('ホストの画面のロック中で鍵を使えず再開できなければ、初めから起動して流し、使えるようになった回は再開する', { skip }, async (t) => {
   const f = fixture(t), out = path.join(f.root, 'out'), blocked = path.join(f.root, 'no-restore');
   const run = () => start(f.env, ['run', 'm27', '--out', out, '--', 'sh', '-c', 'exit 7']);
-  let result = await start(f.env, ['warm', 'm27']);
-  assert.equal(result.code, 0, result.stderr);
+  await warm(f);
   // 実際に出た tart run の出力
   fs.writeFileSync(blocked, 'restoring VM state from a snapshot...\nError Domain=VZErrorDomain Code=12 "The virtual machine failed to restore with error “permission denied”." UserInfo={}\n');
-  result = await run();
+  let result = await run();
   assert.equal(result.code, 7, result.stderr);
   assert.match(result.stderr, /ロックが解けた後の回は再開します/);
   assert.match(result.stderr, /準備にかかった時間: 再開の失敗 \d+秒・複製 /);
@@ -309,10 +307,9 @@ test('ホストの画面のロック中で鍵を使えず再開できなけれ�
 
 test('再開した VM の時計を合わせられなければ、その VM を止めて、初めから起動する', { skip }, async (t) => {
   const f = fixture(t);
-  let result = await start(f.env, ['warm', 'm27']);
-  assert.equal(result.code, 0, result.stderr);
+  await warm(f);
   fs.writeFileSync(path.join(f.root, 'no-clock'), '');
-  result = await start(f.env, ['run', 'm27', '--out', path.join(f.root, 'out'), '--', 'sh', '-c', '"$VM_SH" exec "$VM_NAME" true && exit 7']);
+  let result = await start(f.env, ['run', 'm27', '--out', path.join(f.root, 'out'), '--', 'sh', '-c', '"$VM_SH" exec "$VM_NAME" true && exit 7']);
   assert.equal(result.code, 7, result.stderr);
   assert.match(result.stderr, /準備にかかった時間: 再開の失敗 \d+秒・複製 /);
   assert.match(f.calls(), /^clone m27 m27-run-\d+$/m);
@@ -322,9 +319,8 @@ test('再開した VM の時計を合わせられなければ、その VM を止
 
 test('--cold は、起動済みの状態があっても初めから起動し、その状態は残す', { skip }, async (t) => {
   const f = fixture(t), run = ['run', 'm27', '--out', path.join(f.root, 'out')];
-  let result = await start(f.env, ['warm', 'm27']);
-  assert.equal(result.code, 0, result.stderr);
-  result = await start(f.env, [...run, '--cold', '--', 'true']);
+  await warm(f);
+  let result = await start(f.env, [...run, '--cold', '--', 'true']);
   assert.equal(result.code, 0, result.stderr);
   assert.doesNotMatch(f.calls(), /^clone m27-warm /m);
   result = await start(f.env, [...run, '--', 'true']);
@@ -340,7 +336,7 @@ test('prepare は、選んだ項目だけを VM の中で整える', { skip }, a
     'for args in "--japanese --no-notifications" "" --unknown; do "$VM_SH" prepare "$VM_NAME" $args; echo "$args=$?" >> "$1"; done', 'sh', codes]);
   assert.equal(result.code, 0, result.stderr);
   assert.equal(fs.readFileSync(codes, 'utf8'), '--japanese --no-notifications=0\n=2\n--unknown=2\n', result.stderr);
-  const prepared = fs.readFileSync(path.join(f.root, 'calls'), 'utf8').match(/^exec -i m27-run-\d+ bash -s.*$/gm);
+  const prepared = f.calls().match(/^exec -i m27-run-\d+ bash -s.*$/gm);
   assert.equal(prepared.length, 1, '断った分は VM に送らない');
   assert.match(prepared[0], / bash -s -- japanese no-notifications$/);
 });
