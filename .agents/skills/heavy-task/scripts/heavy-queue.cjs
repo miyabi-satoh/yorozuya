@@ -164,9 +164,11 @@ function take(jobs, match) {
 // 短い処理として数えるか。短いはずの処理が長引いたら、大きい処理として数え直す。VM は短くてもメモリを大きく取るので、大きい処理に数える。
 const isSmall = (job, now) => job.size === 'small' && !job.vm && !(isRunning(job) && now - job.started > SMALL_MS);
 
-// CPU を使っていなくても枠を使い続けるものか。VM は始めに割り当てたメモリを止めるまで占め（vmStopped は、並んだ処理の中で起動した VM を
-// 止めた印）、outside（Docker）は仕事をデーモンにさせるので、動いているかを CPU で見分けられない。
-const holdsTurn = (job) => Boolean(job.outside || (job.vm && !job.vmStopped));
+// VM を使っていて、まだ止めていないか。vmStopped は、並んだ処理の中で起動した VM を止めた印。
+const holdsVm = (job) => Boolean(job.vm && !job.vmStopped);
+
+// CPU を使っていなくても枠を使い続けるものか。VM は始めに割り当てたメモリを止めるまで占め、outside（Docker）は仕事をデーモンにさせるので、動いているかを CPU で見分けられない。
+const holdsTurn = (job) => Boolean(job.outside || holdsVm(job));
 
 // 動いていても、CPU をほとんど使っていないので枠を空けたものか。測るのは待っている処理なので、古い結果は使わない（また動き出しているかもしれない）。
 const isIdle = (job, now) => job.idleAt !== undefined && !holdsTurn(job) && now - job.idleAt < IDLE_FRESH_MS;
@@ -219,7 +221,7 @@ function start(id, options = {}) {
     const job = byId(jobs, id);
     if (!job || isRunning(job)) return job ?? null;
     if (!turns(jobs, configOf(options), now).get(id).ok) return null;
-    if (isSmall(job, now) && jobs.some((other) => isRunning(other) && other.vm && !other.vmStopped)) job.besideVm = true;
+    if (isSmall(job, now) && jobs.some((other) => isRunning(other) && holdsVm(other))) job.besideVm = true;
     job.state = 'running';
     job.started = now;
     delete job.note;
@@ -306,6 +308,8 @@ function currentTicket(options = {}) {
 // { "<run か kind>": { runs: [ミリ秒, …（新しい順に RUNS_KEPT 個）], at, vm? } }。失敗した回は、途中で終わって短いので覚えない。
 // 失敗が終了コードに出ないコマンド（cargo test | tail など）の短い回も、失敗かもしれないので覚えない。
 
+const hashOf = (value) => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 16);
+
 // 長さを覚える単位。絞ったテストの長さで全体のテストを短いとみなさないよう、場所とコマンドの全体で見分ける（出力の扱いだけの違いは除く）。
 // コマンドには秘密の値が入りうるので、ハッシュにして残す。
 function runId(repo, root, command) {
@@ -315,7 +319,7 @@ function runId(repo, root, command) {
     .replace(/[^\S\n]+/g, ' ')
     .trim();
   const top = repoRoot(root);
-  return crypto.createHash('sha256').update(JSON.stringify([repo, top ? path.relative(top, root) : root, plain])).digest('hex').slice(0, 16);
+  return hashOf([repo, top ? path.relative(top, root) : root, plain]);
 }
 
 // 初めてのコマンドの長さを見積もる単位（commands.cjs の kindOf）。ブランチ名や worktree の違うコマンドも、ここで同じ処理になる。
@@ -334,7 +338,7 @@ function kindId(parts) {
   };
   // push は、どのフォルダーから打っても同じ。
   const plain = parts.map(({ command, cwd }) => (!cwd ? [command] : command === 'git push' ? [command, repoName(cwd)] : [command, ...placeOf(cwd)]));
-  return crypto.createHash('sha256').update(JSON.stringify(['kind', plain])).digest('hex').slice(0, 16);
+  return hashOf(['kind', plain]);
 }
 
 // git は、symlink をたどり、Windows の短い名前を長くしたパスを返すので、比べる前にそろえる（macOS の /tmp など）。
@@ -510,23 +514,23 @@ const repoName = (root) => {
 
 // コマンドから、列に載せる中身を作る。並ばなくてよいものは null。vm は VM の名前で、command の代わりに渡す（vm-checks の流し手）。
 function describe({ command, root, label, session, name, expectMs, vm }, options = {}) {
-  const kind = vm ? { queue: true, vm: true, keys: [`vm ${vm}`] } : classify(command, root, configOf(options).light);
-  if (!kind.queue) return null;
+  const traits = vm ? { queue: true, vm: true, keys: [`vm ${vm}`] } : classify(command, root, configOf(options).light);
+  if (!traits.queue) return null;
   const repo = repoName(root);
   const run = runId(repo, root, vm ? `vm ${vm}` : command);
-  const like = kindId(kind.kind);
+  const kind = kindId(traits.kind);
   const known = usual(run, options);
   // どちらかの記録に長い回があれば、短い処理とみなさない。種類の長さは、ここでだけ使う（終わりの見込みには、呼ぶ側の --expect のほうが合う）。
-  const lengths = [known.ms, like ? usual(like, options).ms : null].filter((ms) => ms !== null);
-  const what = kind.keys.join(' + ') || command;
+  const lengths = [known.ms, kind ? usual(kind, options).ms : null].filter((ms) => ms !== null);
+  const what = traits.keys.join(' + ') || command;
   return {
     repo,
-    keys: kind.keys,
+    keys: traits.keys,
     run,
-    ...(like ? { kind: like } : {}),
+    ...(kind ? { kind } : {}),
     ...(vm || exitTells(command, root) ? {} : { loose: true }),
-    vm: kind.vm || known.vm,
-    ...(kind.outside ? { outside: true } : {}),
+    vm: traits.vm || known.vm,
+    ...(traits.outside ? { outside: true } : {}),
     size: lengths.length > 0 && Math.max(...lengths) <= SMALL_MS ? 'small' : 'big',
     what: what.length > 80 ? `${what.slice(0, 79)}…` : what,
     root,

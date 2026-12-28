@@ -35,6 +35,14 @@ const ok = (jobs, config = CONFIG, now = 0) => [...queue.turns(jobs, config, now
 const small = { size: 'small' };
 const vm = { vm: true };
 
+// fields の処理が、始まってから ms で、終了コード code で終わった回を残す。
+function ran(fields, dir, { ms = 0, code = 0, vm: usesVm } = {}) {
+  const job = queue.join({ ...fields, process: process.pid }, { ...dir, now: 0 });
+  queue.start(job.id, { ...dir, now: 0 });
+  if (usesVm) queue.update(job.id, { vm: true }, dir);
+  queue.leave(job.id, { code, options: { ...dir, now: ms } });
+}
+
 test('種類を問わず、並んだ順に2つまで始める', () => {
   assert.deepEqual(ok([waiting('b1'), waiting('b2'), waiting('b3')]), ['b1', 'b2']);
   assert.deepEqual(ok([running('b1'), waiting('s2', small), waiting('b3')]), ['s2']);
@@ -216,12 +224,9 @@ test('ディスクの空きが下限を切っている間は、大きい処理�
 test('ふだんの長さを覚え、短いと分かった処理を短い処理にする。失敗した回は覚えない', () => {
   const dir = { home: home() };
   const root = dir.home;
-  const size = () => queue.describe({ command: 'cargo test', root }, dir).size;
-  const once = (ms, code) => {
-    const job = queue.join({ ...queue.describe({ command: 'cargo test', root }, dir), process: process.pid }, { ...dir, now: 0 });
-    queue.start(job.id, { ...dir, now: 0 });
-    queue.leave(job.id, { code, options: { ...dir, now: ms } });
-  };
+  const describe = (command, at = root) => queue.describe({ command, root: at }, dir);
+  const size = () => describe('cargo test').size;
+  const once = (ms, code) => ran(describe('cargo test'), dir, { ms, code });
   assert.equal(size(), 'big', '初めての処理は大きいとみなす');
   once(10_000, 1);
   assert.equal(size(), 'big');
@@ -229,11 +234,11 @@ test('ふだんの長さを覚え、短いと分かった処理を短い処理�
   assert.equal(size(), 'small');
   once(5 * MINUTE, 0);
   assert.equal(size(), 'big', '直近のうち一番長い回で決める');
-  assert.equal(queue.describe({ command: 'cargo test one_case', root }, dir).usualMs, undefined, '引数が違えば別の処理');
-  assert.equal(queue.describe({ command: 'ONLY=a cargo test', root }, dir).usualMs, undefined);
-  assert.equal(queue.describe({ command: 'cargo test', root: os.tmpdir() }, dir).usualMs, undefined, '場所が違えば別の処理');
-  assert.equal(queue.describe({ command: 'cargo test 2>&1 | tail -40', root }, dir).usualMs, 5 * MINUTE, '出力の扱いだけの違いは同じ処理');
-  assert.equal(queue.describe({ command: 'cargo test 2>&1 | tail -40\ncargo build', root }, dir).usualMs, undefined, '後ろの行まで見分ける');
+  assert.equal(describe('cargo test one_case').usualMs, undefined, '引数が違えば別の処理');
+  assert.equal(describe('ONLY=a cargo test').usualMs, undefined);
+  assert.equal(describe('cargo test', os.tmpdir()).usualMs, undefined, '場所が違えば別の処理');
+  assert.equal(describe('cargo test 2>&1 | tail -40').usualMs, 5 * MINUTE, '出力の扱いだけの違いは同じ処理');
+  assert.equal(describe('cargo test 2>&1 | tail -40\ncargo build').usualMs, undefined, '後ろの行まで見分ける');
 });
 
 // push を重い処理とする設定のある git のリポジトリと、その worktree を作る。
@@ -254,12 +259,7 @@ function repository() {
     tree,
     describe,
     size: (...args) => describe(...args).size,
-    once(command, ms, { root, vm: usesVm } = {}) {
-      const job = queue.join({ ...describe(command, root), process: process.pid }, { ...dir, now: 0 });
-      queue.start(job.id, { ...dir, now: 0 });
-      if (usesVm) queue.update(job.id, { vm: true }, dir);
-      queue.leave(job.id, { code: 0, options: { ...dir, now: ms } });
-    },
+    once: (command, ms, options) => ran(describe(command), dir, { ms, ...options }),
   };
 }
 
@@ -305,10 +305,7 @@ test('VM を使った処理は、失敗した回からも覚える', () => {
   const dir = { home: home() };
   const describe = () => queue.describe({ command: 'node check.mjs', root: dir.home }, dir);
   assert.equal(describe().vm, false);
-  const job = queue.join({ ...describe(), process: process.pid }, dir);
-  queue.start(job.id, dir);
-  queue.update(job.id, { vm: true }, dir);
-  queue.leave(job.id, { code: 1, options: dir });
+  ran(describe(), dir, { code: 1, vm: true });
   assert.equal(describe().vm, true);
 });
 
@@ -450,9 +447,7 @@ test('コマンド: run は、VM の実行中に始めた短い処理を抑え�
   // 前にすぐ終わった回を覚えさせて、短い処理にする。場所は、流す側の process.cwd() と同じく symlink をたどった形にする。
   const fields = queue.describe({ command, root: fs.realpathSync(dir) }, at);
   assert.ok(fields, '列に並ぶ処理でない');
-  const before = queue.join({ ...fields, process: process.pid }, at);
-  queue.start(before.id, at);
-  queue.leave(before.id, { code: 0, options: at });
+  ran(fields, at);
   queue.start(queue.join({ process: process.pid, size: 'big', what: 'vm', vm: true }, at).id, at);
   const result = cli(dir, 'run', '--', command);
   assert.equal(result.status, 3, result.stderr);

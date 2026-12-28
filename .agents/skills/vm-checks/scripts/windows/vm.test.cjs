@@ -194,14 +194,22 @@ describe('コマンド', { concurrency: 3 }, () => {
     const f = fixture(t); const r = await start(f.env, ['run', 't4', '-Staging', '-Variant', 'sac', '-GuestScript', f.guest]).done; assert.equal(r.code, 2);
   });
 });
-test('VM へのコピーは共有違反のときだけ送り直し、直らなければ止める', { skip }, t => {
-  const f = fixture(t), script = path.join(f.root, 'copy.ps1');
-  // vm.ps1 は読み込むとコマンドを実行するので、関数だけを取り出して、Copy-Item と待ちを偽物にする
+// vm.ps1 は読み込むとコマンドを実行するので、names の関数だけを取り出し、続けて body を流して、出力の行を返す
+function linesOf(t, names, body, options = {}) {
+  const f = fixture(t), script = path.join(f.root, 'body.ps1');
   fs.writeFileSync(script, `\ufeff
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $ast = [Management.Automation.Language.Parser]::ParseFile($args[0], [ref]$null, [ref]$null)
-foreach ($fn in 'Copy-ToGuest', 'Invoke-SharedCopy') { . ([scriptblock]::Create($ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fn }.GetNewClosure(), $true).Extent.Text)) }
+foreach ($fn in ${names.map(name => `'${name}'`).join(', ')}) { . ([scriptblock]::Create($ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fn }.GetNewClosure(), $true).Extent.Text)) }
+${body}`);
+  const r = spawnSync('pwsh', ['-NoProfile', '-File', script, runner], { env: f.env, encoding: 'utf8', ...options });
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout.trim().split(/\r?\n/);
+}
+test('VM へのコピーは共有違反のときだけ送り直し、直らなければ止める', { skip }, t => {
+  // Copy-Item と待ちを偽物にする
+  const lines = linesOf(t, ['Copy-ToGuest', 'Invoke-SharedCopy'], `
 function Start-Sleep { }
 function Copy-Item { param($ToSession, $LiteralPath, $Destination, [switch]$Recurse, [switch]$Force) $script:calls++; if ($script:calls -le $script:failures) { throw $script:failure } }
 function Get-Failure($outer, $inner) {
@@ -218,18 +226,11 @@ foreach ($case in @(
     "$name $result $($script:calls)"
 }
 `);
-  const r = spawnSync('pwsh', ['-NoProfile', '-File', script, runner], { env: f.env, encoding: 'utf8' });
-  assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(r.stdout.trim().split(/\r?\n/), ['内側 ok 3', '遠隔 ok 3', '手元 ok 3', 'ほか throw 1', '直らない throw 5']);
+  assert.deepEqual(lines, ['内側 ok 3', '遠隔 ok 3', '手元 ok 3', 'ほか throw 1', '直らない throw 5']);
 });
 test('VM の時計が途中で変わっても、期限と終わりを経過時間とタスクの結果で決める', { skip, timeout: 60000 }, t => {
-  const f = fixture(t), script = path.join(f.root, 'clock.ps1');
   // VM の中で実行する部分をこのプロセスで実行し、時計・ファイル・プロセス・タスクを偽物にする。偽物は C:\vm-checks にもタスクにも触れない
-  fs.writeFileSync(script, `\ufeff
-$ErrorActionPreference = 'Stop'
-[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-$ast = [Management.Automation.Language.Parser]::ParseFile($args[0], [ref]$null, [ref]$null)
-. ([scriptblock]::Create($ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-GuestRun' }, $true).Extent.Text))
+  const lines = linesOf(t, ['Invoke-GuestRun'], `
 function Get-Date { [datetime]::Now.AddHours($script:shift) }
 function Copy-ToGuest { }
 function Join-Path { 'fake' }
@@ -265,9 +266,7 @@ foreach ($case in @(
     try { $result = Invoke-GuestRun 'fake' 'vm' 'tester' 'g.ps1' '' @() @() $interactive $end $end 6>$null } catch { $result = $_.Exception.Message }
     "$name $result"
 }
-`);
-  const r = spawnSync('pwsh', ['-NoProfile', '-File', script, runner], { env: f.env, encoding: 'utf8', timeout: 50000 });
-  assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(r.stdout.trim().split(/\r?\n/), ['進む 7', '進む・Interactive 7', '戻る・Interactive 7',
+`, { timeout: 50000 });
+  assert.deepEqual(lines, ['進む 7', '進む・Interactive 7', '戻る・Interactive 7',
     '戻って結果なし VM のタスクが結果を書かずに終わりました: 1', '進んで結果なし VM のタスクが結果を書かずに終わりました: 1', '戻って期限切れ タイムアウト: VM の中の確認']);
 });

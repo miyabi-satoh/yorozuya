@@ -77,22 +77,18 @@ overdue_only() { (( $1 != 124 )) || overdue "$1" "$2"; }
 running() { [[ -n "$tart_pid" ]] && kill -0 "$tart_pid" 2>/dev/null; }
 # tart run を止める。TERM で VM を止めて終わり、終わらなければ KILL する
 stop_vm() {
-  local i
   running || return 0
   kill -TERM "$tart_pid" 2>/dev/null || true
-  for ((i = 0; i < 300; i++)); do running || break; sleep 0.1; done
-  if running; then kill -KILL "$tart_pid" 2>/dev/null || true; sleep 1; fi
+  wait_stopped 30 || { kill -KILL "$tart_pid" 2>/dev/null || true; sleep 1; }
   running && return 1
   wait "$tart_pid" 2>/dev/null || true
   return 0
 }
 # 中からシステムを終える (ディスクに書いた設定を残すため)。終わらなければ tart stop で止める
 shutdown_vm() {
-  local i
   running || return 0
   with_timeout 30 "$TART" exec "$TART_NAME" sudo shutdown -h now >/dev/null 2>&1 || true
-  for ((i = 0; i < 1200; i++)); do running || break; sleep 0.1; done
-  if running; then echo 'VM が停止しないので止めます' >&2; with_timeout 60 "$TART" stop "$TART_NAME" --timeout 30 >/dev/null 2>&1 || true; stop_vm || true; return 1; fi
+  if ! wait_stopped 120; then echo 'VM が停止しないので止めます' >&2; with_timeout 60 "$TART" stop "$TART_NAME" --timeout 30 >/dev/null 2>&1 || true; stop_vm || true; return 1; fi
   wait "$tart_pid" 2>/dev/null || true
   started=0
 }
@@ -541,8 +537,7 @@ warm)
   desktop close-notifications || exit
   # 状態を保存すると tart run が終わる
   "$TART" suspend "$TART_NAME"
-  for ((i = 0; i < 1200; i++)); do running || break; sleep 0.1; done
-  if running || ! "$TART" get "$TART_NAME" --format json | grep -q '"suspended"'; then echo "起動済みの状態を保存できませんでした。$STATE/warm.log を見てください" >&2; exit 1; fi
+  if ! wait_stopped 120 || ! "$TART" get "$TART_NAME" --format json | grep -q '"suspended"'; then echo "起動済みの状態を保存できませんでした。$STATE/warm.log を見てください" >&2; exit 1; fi
   started=0
   install_vm "$VM-warm" || exit 1
   printf '%s\n' "$stamp" > "$STATE/warm"
@@ -577,8 +572,7 @@ run)
       echo 'デスクトップの起動が時間切れになりました' >&2; exit 1
     fi
     stage_done 起動
-    sleep "${VM_CHECKS_SETTLE:-5}"
-    stage_done 落ち着くまでの待ち
+    settle
   fi
   write_env
   rc=0; allow_capture || rc=$?

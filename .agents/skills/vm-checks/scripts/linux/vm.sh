@@ -38,13 +38,11 @@ running() {
   [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null && [[ -r /proc/$pid/cmdline ]] && grep -aq qemu "/proc/$pid/cmdline"
 }
 stop_vm() {
-  local pid i
+  local pid
   running || return 0
   read -r pid < "$STATE/qemu.pid"
   kill -KILL "$pid" 2>/dev/null || true
-  for ((i=0;i<100;i++)); do running || break; sleep 0.1; done
-  running && return 1
-  return 0
+  wait_stopped 10
 }
 # ディスクがあれば、上書きせずに断る
 refuse_existing() { [[ ! -e "$DISK" ]] || { echo "$DISK があります" >&2; exit 1; }; }
@@ -348,8 +346,7 @@ run)
     echo 'デスクトップの起動が時間切れになりました' >&2; screenshot "$out/boot-timeout.png" || true; exit 1
   fi
   stage_done 起動
-  sleep "${VM_CHECKS_SETTLE:-5}"
-  stage_done 落ち着くまでの待ち
+  settle
   export_host_env "$out"
   show_stages
   finish_run "$@";;

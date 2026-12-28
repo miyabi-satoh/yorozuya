@@ -531,6 +531,9 @@ const LIGHT_TOOLS = new Set(
     'for while until if elif fi done esac case in break continue shift function kill pgrep ps which basename dirname mktemp pwd id whoami hostname uname df du stat git gh curl ssh scp hc herdr codex claude Start-Sleep Write-Output').split(' '),
 );
 
+// 出力先を除いた語の並び。出力先は、処理の名前と種類に入れない。
+const withoutOutput = (words) => words.join(' ').replace(/(?:(?:^|\s)(?:\d|&))?>>?\s*\S+/g, ' ').split(' ').filter(Boolean);
+
 // すぐ終わり、付いていても処理の長さが変わらないもの。待つもの（sleep・gh run watch・git fetch など）と、後のビルドを長くするもの（git clean など）は入れない。
 const QUICK = /^(?:(?:cd|pushd|popd|echo|printf|true|:|test|\[|export|pwd|date|ls|cat|head|tail|grep|wc)(?=\s|$)|git (?:add|branch|checkout|commit|diff|log|rev-parse|show|status|switch)(?=\s|$)|gh pr (?:create|edit|view|list|comment)(?=\s|$))/;
 
@@ -538,7 +541,7 @@ const QUICK = /^(?:(?:cd|pushd|popd|echo|printf|true|:|test|\[|export|pwd|date|l
 // 除くのは、ブランチや worktree が変わるたびに変わる所（push の送り先とオプション・すぐ終わるもの・絶対パスを渡す *_DIR の環境変数）だけ。
 // ADR: push のほかは、&& でつないだ素直なコマンドだけをまとめる。引用・$( )・heredoc・スクリプトの中身はここから見えず、絞ったテストの長さで
 // 全体のテストを短いとみなしうるため。
-function kindOf(command, segments, withoutOutput) {
+function kindOf(command, segments) {
   const plain = plainText(command).trim();
   const parts = [...plain.matchAll(/(?<=^|[\s;&|(])([A-Za-z_]\w*)=(\S*)/g)]
     .filter(([, name, value]) => !(name.endsWith('_DIR') && /^(?:[\\/~]|[A-Za-z]:)/.test(value)))
@@ -564,9 +567,9 @@ function kindOf(command, segments, withoutOutput) {
 //     後ろに別の処理があれば（サーバーを裏で動かして流すテストなど）、それが終わるのを待つ。
 //   outside: 仕事をデーモンにさせるもの（docker）を含むか。
 //   keys: 処理の種類の名前。
+//   kind: 長さを見積もるときの、処理の種類（kindOf）。
 //   steps: 流れる処理のうち、軽いと分かるもの以外を、流れる順に { key, command, cwd } で。
 //     スクリプトの中で流れるものは、中身でなく、外側のスクリプト1つにする。スクリプトは後で消えたり変わったりするので、中身で名前を付けると、同じ処理が時期によって別の名前になる。
-//   kind: 処理の種類（kindOf）。
 function classify(command, cwd, extraLight = []) {
   let config;
   try {
@@ -595,8 +598,6 @@ function classify(command, cwd, extraLight = []) {
   const queued = [...heavy, ...unknown];
   const last = working.at(-1) ?? heavy.at(-1);
   const residentHere = (segment) => isListed('resident', segment, context, config);
-  // 出力先は、処理の名前に入れない。
-  const withoutOutput = (words) => words.join(' ').replace(/(?:(?:^|\s)(?:\d|&))?>>?\s*\S+/g, ' ').split(' ').filter(Boolean);
   const nameOf = (words) => withoutOutput(words).filter((word) => !word.startsWith('-')).slice(0, 2).map(baseName).join(' ');
   const named = heavy.length > 0 ? heavy.map(({ key }) => key) : unknown.map(({ words }) => nameOf(words));
   const short = (key) => key.split(' ').map((word) => (/[\\/]/.test(word) ? baseName(word) : word)).join(' ');
@@ -615,7 +616,7 @@ function classify(command, cwd, extraLight = []) {
     vm: queued.some(({ words, vm }) => vm || isVm(words)),
     outside: queued.some(({ words }) => isOutside(words)),
     keys: [...new Set(named.map(short))],
-    kind: kindOf(command, segments, withoutOutput),
+    kind: kindOf(command, segments),
     steps: steps.map((step) => ({ key: short(keyOf(step) ?? nameOf(step.words)), command: withoutOutput(step.words).join(' '), cwd: gitCommand(step.words, step.cwd).cwd })),
   };
 }
