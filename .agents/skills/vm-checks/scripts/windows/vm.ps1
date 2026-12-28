@@ -479,19 +479,19 @@ function Invoke-GuestRun($Session, [string]$Name, [string]$User, [string]$GuestS
     $root = 'C:\vm-checks'
     # FIX: メモリーごと残したチェックポイントへ戻した直後の VM の時計は、取ったときの時刻のままで、少し後に実際の時刻へ合わせ直される。
     # 確認の途中で時計が飛ぶと、GuestScript やアプリの時刻で決める待ちも時間切れになるので、始める前にホストの時刻へ合わせる
-    $os, $behind = Invoke-Command -Session $Session -ArgumentList ([DateTime]::UtcNow.Ticks) {
+    $os, $shift = Invoke-Command -Session $Session -ArgumentList ([DateTime]::UtcNow.Ticks) {
         param($ticks)
-        $now = [DateTime]::new($ticks, 'Utc'); $behind = ($now - [DateTime]::UtcNow).TotalSeconds
+        $now = [DateTime]::new($ticks, 'Utc'); $shift = ($now - [DateTime]::UtcNow).TotalSeconds
         Set-Date $now.ToLocalTime() | Out-Null
         $v = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
         "$($v.ProductName) $($v.DisplayVersion) ($($v.CurrentBuild).$($v.UBR))"
         if (-not (Test-Path "$env:ProgramFiles\PowerShell\7\pwsh.exe")) { throw 'VM に PowerShell 7 がありません' }
         if (Test-Path 'C:\vm-checks') { Remove-Item 'C:\vm-checks' -Recurse -Force }
         New-Item -ItemType Directory -Force 'C:\vm-checks\files','C:\vm-checks\scripts','C:\vm-checks\out','C:\vm-checks\lib' | Out-Null
-        $behind
+        $shift
     }
     Write-Host "VM: $Name / $os"
-    Write-Host ('VM の時計の遅れ（ホストの時刻に合わせた）: {0:0}秒' -f $behind)
+    Write-Host ('VM の時計をホストの時刻に合わせた（変えた分: {0:+0;-0;0}秒）' -f $shift)
     # 省いた -Files・-GuestArgs は @($null) で届くので、空の要素を除く
     $Files = @($Files | Where-Object { $_ }); $GuestArgs = @($GuestArgs | Where-Object { $null -ne $_ })
     foreach ($file in $Files) { Copy-ToGuest $Session $file "$root\files" -Recurse }
