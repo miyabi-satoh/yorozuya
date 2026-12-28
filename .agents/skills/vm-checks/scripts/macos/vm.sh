@@ -20,7 +20,7 @@
 # warm は、きれいな状態の VM を起動し、デスクトップが落ち着いた所で止めた状態 (メモリーを含む) を、別の VM (<VM>-warm) に作る
 # run はその回だけの複製 (<VM>-run-<pid>) を起動して、ホストのコマンドに VM_NAME・VM_TART_NAME・VM_OUT_DIR・VM_SH を
 # 渡し、終わったら複製を消す。run の --staging は <VM>-staging から複製する。
-# --staging でない run は、使える <VM>-warm があれば、それを複製して再開する。無い・古い・再開できないとき、--cold を付けたときは、きれいな状態の VM から起動する。
+# --staging でない run は、使える <VM>-warm があれば、それを複製して再開する。無い・古い・再開できない・再開で消えた壁紙が戻らないとき、--cold を付けたときは、きれいな状態の VM から起動する。
 # prepare・exec・put・get・screenshot・record は run の中で使う
 # prepare は、確認に要る分だけ、起動した複製を整える (日本語・通知を出さない・ホストの node を ~/bin/node に置く)
 # 画面を使う呼び出し (撮影・窓の一覧・画面の操作) が 60 秒 (record は録る秒数を足す。prepare・stage のスクリプトは 180 秒) で
@@ -535,6 +535,7 @@ warm)
   sleep "$WARM_SETTLE" >/dev/null 2>&1 & wait $!  # 裏で待ち、止められたらすぐに片付ける
   allow_capture || exit  # 待った後に撮り、画面が止まった状態を保存しない
   desktop close-notifications || exit
+  guest_script restore-wallpaper.sh || exit  # 壁紙の無い状態を保存しない
   # 状態を保存すると tart run が終わる
   "$TART" suspend "$TART_NAME"
   if ! wait_stopped 120 || ! "$TART" get "$TART_NAME" --format json | grep -q '"suspended"'; then echo "起動済みの状態を保存できませんでした。$STATE/warm.log を見てください" >&2; exit 1; fi
@@ -544,6 +545,23 @@ warm)
   exit 0;;
 run)
   TART_NAME="$VM-run-$$"; clone=$TART_NAME
+  # 再開をやめて、複製を消す。その回の tart run の出力は tart-warm.log に残す
+  drop_warm() {
+    stop_vm; started=0; warm=0
+    mv -f "$out/tart.log" "$out/tart-warm.log"
+    "$TART" delete "$TART_NAME"
+    stage_done 再開の失敗
+  }
+  boot_cold() {
+    "$TART" clone "$source_vm" "$TART_NAME"
+    stage_done 複製
+    boot "$out/tart.log" "${RUN_ARGS[@]}"
+    if ! wait_agent "$((boot_minutes * 60))"; then
+      echo 'デスクトップの起動が時間切れになりました' >&2; exit 1
+    fi
+    stage_done 起動
+    settle
+  }
   stage_from=$SECONDS
   warm=0
   if (( ! staging && ! cold )) && warm_ready; then
@@ -558,24 +576,20 @@ run)
         echo "起動済みの状態から再開できないので、初めから起動します。vm.sh warm $VM で作成し直してください" >&2
         rm -f "$STATE/warm"
       fi
-      stop_vm; started=0
-      mv -f "$out/tart.log" "$out/tart-warm.log"
-      "$TART" delete "$TART_NAME"
-      stage_done 再開の失敗
+      drop_warm
     fi
   fi
-  if (( ! warm )); then
-    "$TART" clone "$source_vm" "$TART_NAME"
-    stage_done 複製
-    boot "$out/tart.log" "${RUN_ARGS[@]}"
-    if ! wait_agent "$((boot_minutes * 60))"; then
-      echo 'デスクトップの起動が時間切れになりました' >&2; exit 1
-    fi
-    stage_done 起動
-    settle
+  if (( ! warm )); then boot_cold; fi
+  rc=0; allow_capture || rc=$?
+  # 画面収録の再確認のダイアログが壁紙に重なるので、片付けてから見る
+  if (( rc == 0 && warm )); then guest_script restore-wallpaper.sh >&2 || rc=$?; fi
+  if (( warm && rc && rc != 124 )); then
+    still_holds || exit 1
+    echo '再開した VM の壁紙が戻らないので、初めから起動します' >&2
+    drop_warm; boot_cold
+    rc=0; allow_capture || rc=$?
   fi
   write_env
-  rc=0; allow_capture || rc=$?
   if (( rc == 0 && staging )); then tidy_staging || rc=$?; fi
   if (( rc )); then
     echo '画面が止まっているので、ホストのコマンドを流さずに終わります' >&2

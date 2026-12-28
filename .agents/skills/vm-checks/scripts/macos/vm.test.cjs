@@ -56,6 +56,10 @@ case "$cmd" in
       'mktemp '*) echo /tmp/vm-checks-capture.x;;
       'stat -f %z '*) echo 3;;
       'dd if='*) printf 'PNG';;
+      'bash -s')
+        # 壁紙を確かめるスクリプト。引数を取らないのはこれだけ。no-wallpaper があれば、書いてある名前の VM では戻らない
+        cat >/dev/null
+        if [[ -e "$FAKE_TART_HOME/no-wallpaper" && "$name" == *"$(cat "$FAKE_TART_HOME/no-wallpaper")"* ]]; then echo '壁紙が描かれません' >&2; exit 1; fi;;
       'bash -s'*) cat >/dev/null; echo staged;;
       true) ;;
       'sudo date '*) [[ ! -e "$FAKE_TART_HOME/no-clock" ]];;
@@ -313,6 +317,30 @@ test('再開した VM の時計を合わせられなければ、その VM を止
   assert.equal(result.code, 7, result.stderr);
   assert.match(result.stderr, /準備にかかった時間: 再開の失敗 \d+秒・複製 /);
   assert.match(f.calls(), /^clone m27 m27-run-\d+$/m);
+  assert.deepEqual(f.vms(), ['m27', 'm27-warm']);
+  assert.equal(lockState(f.env), 'free');
+});
+
+test('再開した VM の壁紙が戻らなければ、初めから起動して流し、起動済みの状態は残す。壁紙の無い状態は保存しない', { skip }, async (t) => {
+  const f = fixture(t), out = path.join(f.root, 'out'), blank = path.join(f.root, 'no-wallpaper');
+  const run = () => start(f.env, ['run', 'm27', '--out', out, '--', 'sh', '-c', '"$VM_SH" exec "$VM_NAME" true && exit 7']);
+  fs.writeFileSync(blank, '-warm-part');
+  let result = await start(f.env, ['warm', 'm27']);
+  assert.equal(result.code, 1, result.stderr);
+  assert.deepEqual(f.vms(), ['m27']);
+  fs.rmSync(blank);
+  await warm(f);
+  // 壁紙を見るのは、再開した回だけ (初めから起動した後にも見るなら、下の回は 7 で終わらない)
+  fs.writeFileSync(blank, '-run-');
+  result = await run();
+  assert.equal(result.code, 7, result.stderr);
+  assert.match(result.stderr, /壁紙が戻らないので、初めから起動します/);
+  assert.match(result.stderr, /準備にかかった時間: 再開 \d+秒・再開の失敗 \d+秒・複製 /);
+  assert.ok(fs.existsSync(path.join(out, 'tart-warm.log')));
+  fs.rmSync(blank);
+  result = await run();
+  assert.equal(result.code, 7, result.stderr);
+  assert.match(result.stderr, /準備にかかった時間: 再開 \d+秒・画面の片付け /);
   assert.deepEqual(f.vms(), ['m27', 'm27-warm']);
   assert.equal(lockState(f.env), 'free');
 });
