@@ -168,6 +168,9 @@ warm_ready() {
   echo "使える起動済みの状態が無いので、初めから起動します。vm.sh warm $VM で作成すると、次から早く始まります" >&2
   return 1
 }
+# 再開の失敗が、保存した状態を復号する鍵を使えなかったためか。$1 は tart run の出力。
+# FIX: 鍵はキーチェーンにあり、ホストの画面のロック中は使えない (Virtualization.framework の仕様)。状態は壊れていないので、消さずに残す
+restore_denied() { grep -q 'VZErrorDomain Code=12 .*permission denied' "$1"; }
 # 再開した VM の時計は、保存した時刻から進む。自動で合うまで数秒空くので、ホストの時刻に合わせる
 set_clock() { with_timeout 20 "$TART" exec "$TART_NAME" sudo date -u "$(date -u +%m%d%H%M%Y.%S)" >/dev/null; }
 # ゲストエージェントが答えるまで待つ (ログインしたユーザーの GUI のセッションで動くので、デスクトップが上がった印にもなる)。$2 は見に行く間隔の秒数
@@ -554,8 +557,12 @@ run)
     if wait_agent 60 1 && set_clock; then warm=1; stage_done 再開
     else
       still_holds || exit 1  # 見込みの時間を過ぎて鍵を刈られたのなら、起動し直さない
-      echo "起動済みの状態から再開できないので、初めから起動します。vm.sh warm $VM で作成し直してください" >&2
-      rm -f "$STATE/warm"
+      if restore_denied "$out/tart.log"; then
+        echo "起動済みの状態の鍵を使えないので、初めから起動します。ホストの画面のロック中は使えず、ロックが解けた後の回は再開します。ロックしていないのに出るなら、vm.sh warm $VM で作成し直してください" >&2
+      else
+        echo "起動済みの状態から再開できないので、初めから起動します。vm.sh warm $VM で作成し直してください" >&2
+        rm -f "$STATE/warm"
+      fi
       stop_vm; started=0
       mv -f "$out/tart.log" "$out/tart-warm.log"
       "$TART" delete "$TART_NAME"
