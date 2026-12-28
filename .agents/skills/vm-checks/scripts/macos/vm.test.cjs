@@ -32,7 +32,7 @@ case "$cmd" in
   run)
     name=\${@: -1}
     if [[ -f "$vms/$name/state" ]]; then
-      [[ ! -e "$FAKE_TART_HOME/no-restore" ]] || { echo 'failed to restore' >&2; exit 1; }
+      [[ ! -e "$FAKE_TART_HOME/no-restore" ]] || { cat "$FAKE_TART_HOME/no-restore" >&2; exit 1; }
       rm "$vms/$name/state"
     fi
     trap 'rm -f "$vms/$name/running"; exit 0' TERM
@@ -276,7 +276,7 @@ test('起動済みの状態から再開できなければ、初めから起動�
   const f = fixture(t), out = path.join(f.root, 'out');
   let result = await start(f.env, ['warm', 'm27']);
   assert.equal(result.code, 0, result.stderr);
-  fs.writeFileSync(path.join(f.root, 'no-restore'), '');
+  fs.writeFileSync(path.join(f.root, 'no-restore'), 'failed to restore\n');
   for (let i = 0; i < 2; i++) {
     result = await start(f.env, ['run', 'm27', '--out', out, '--', 'sh', '-c', 'exit 7']);
     assert.equal(result.code, 7, result.stderr);
@@ -284,6 +284,25 @@ test('起動済みの状態から再開できなければ、初めから起動�
   assert.match(fs.readFileSync(path.join(out, 'tart-warm.log'), 'utf8'), /failed to restore/);
   assert.equal(f.calls().match(/^clone m27-warm /gm).length, 1);
   assert.equal(f.calls().match(/^clone m27 m27-run-/gm).length, 2);
+  assert.deepEqual(f.vms(), ['m27', 'm27-warm']);
+  assert.equal(lockState(f.env), 'free');
+});
+
+test('ホストの画面のロック中で鍵を使えず再開できなければ、初めから起動して流し、使えるようになった回は再開する', { skip }, async (t) => {
+  const f = fixture(t), out = path.join(f.root, 'out'), blocked = path.join(f.root, 'no-restore');
+  const run = () => start(f.env, ['run', 'm27', '--out', out, '--', 'sh', '-c', 'exit 7']);
+  let result = await start(f.env, ['warm', 'm27']);
+  assert.equal(result.code, 0, result.stderr);
+  // 実際に出た tart run の出力
+  fs.writeFileSync(blocked, 'restoring VM state from a snapshot...\nError Domain=VZErrorDomain Code=12 "The virtual machine failed to restore with error “permission denied”." UserInfo={}\n');
+  result = await run();
+  assert.equal(result.code, 7, result.stderr);
+  assert.match(result.stderr, /ロックが解けた後の回は再開します/);
+  assert.match(result.stderr, /準備にかかった時間: 再開の失敗 \d+秒・複製 /);
+  fs.rmSync(blocked);
+  result = await run();
+  assert.equal(result.code, 7, result.stderr);
+  assert.match(result.stderr, /準備にかかった時間: 再開 /);
   assert.deepEqual(f.vms(), ['m27', 'm27-warm']);
   assert.equal(lockState(f.env), 'free');
 });
