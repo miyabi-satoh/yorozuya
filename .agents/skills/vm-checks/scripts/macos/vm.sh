@@ -50,7 +50,7 @@ CALL_LIMIT=${VM_CHECKS_CALL_LIMIT:-60}
 # run の tart run の引数
 RUN_ARGS=(--no-graphics --no-audio --no-clipboard)
 # 起動済みの状態を残す前に、起動の後の処理が落ち着くのを待つ秒数。VM_CHECKS_WARM_SETTLE はテスト専用
-# これより長くしても (180秒で測った)、再開の直後の忙しさは減らず、OS の裏の処理の書き込みでディスクの差分が約3GB増える
+# これより長くしても (180秒で測った)、再開の直後の忙しさは減らない
 WARM_SETTLE=${VM_CHECKS_WARM_SETTLE:-60}
 locked=0 started=0 tart_pid= host_pid= clone= creating=
 STATE= VM= TART_NAME=
@@ -330,10 +330,10 @@ quiet_desktop() {
 desktop() {
   with_timeout "$CALL_LIMIT" "$TART" exec -i "$TART_NAME" osascript -l JavaScript - "$@" < "$HERE/desktop.js" >/dev/null 2>&1 || overdue_only $? "画面の操作 (desktop.js $1)"
 }
-# 撮影か「許可」を押す操作が戻らなければ 124 で返す。ほかの失敗では止めない。$1 は、再確認が出るのを待つ秒数
+# 撮影か「許可」を押す操作が戻らなければ 124 で返す。ほかの失敗では止めない
 allow_capture() {
   with_timeout "$CALL_LIMIT" "$TART" exec "$TART_NAME" sh -c 'f=$(mktemp /tmp/vm-checks-allow.XXXXXX) && screencapture -x "$f.png"; rm -f "$f" "$f.png"' >/dev/null 2>&1 || overdue_only $? '起動の直後の撮影 (screencapture)' || return 124
-  desktop allow-capture "${1:-10}"
+  desktop allow-capture
 }
 # 撮影の回で、絵に写る余計なものを片付ける。26 の画像はログインのたびに Terminal とシステム設定を開くので閉じる。
 # ゲストエージェントの LaunchAgent を知らせる「App Background Activity」の通知は、きれいな状態で閉じてあるが、
@@ -574,8 +574,7 @@ run)
     stage_done 落ち着くまでの待ち
   fi
   write_env
-  # 再開した VM はデスクトップが出来上がっているので、再確認が出るなら、撮ってすぐに出る
-  rc=0; allow_capture "$( (( warm )) && echo 3 || echo 10 )" || rc=$?
+  rc=0; allow_capture || rc=$?
   if (( rc == 0 && staging )); then tidy_staging || rc=$?; fi
   if (( rc )); then
     echo '画面が止まっているので、ホストのコマンドを流さずに終わります' >&2

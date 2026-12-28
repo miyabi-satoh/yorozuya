@@ -358,7 +358,7 @@ test('起動の直後に画面が止まっていれば、ホストのコマン�
 
 test('起動の直後の撮影が戻っても、画面の操作が戻らなければ、ホストのコマンドを流さずに 124 で終わる', { skip }, async (t) => {
   const f = fixture(t), marker = path.join(f.root, 'marker');
-  fs.writeFileSync(path.join(f.root, 'frozen'), 'allow-capture 10$');
+  fs.writeFileSync(path.join(f.root, 'frozen'), 'allow-capture$');
   // 撮影は戻るので、混んだマシンで過ぎない長さにする
   const result = await start({ ...f.env, VM_CHECKS_CALL_LIMIT: '5' }, ['run', 'm27', '--out', path.join(f.root, 'out'), '--', 'touch', marker]);
   assert.equal(result.code, 124, result.stderr);
