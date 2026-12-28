@@ -185,7 +185,7 @@ async function runner(dir) {
   const [shell, args] = shellFor(job.command, process.platform, env, fs.existsSync);
   write(process.stdout, `[run-in-tab] shell: ${shell}\n[run-in-tab] $ ${job.command}\n`);
   // 入力を待つコマンドが誰にも気づかれず止まり続けないよう、標準入力は渡さない。
-  child = spawn(shell, args, { cwd: job.cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: queue.OWN_GROUP });
+  child = spawn(...queue.lowered(place, shell, args), { cwd: job.cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: queue.OWN_GROUP });
   child.stdout.on('data', (chunk) => write(process.stdout, chunk));
   child.stderr.on('data', (chunk) => write(process.stderr, chunk));
 

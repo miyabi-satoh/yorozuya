@@ -126,8 +126,9 @@ function configOf(options = {}) {
 }
 
 // --- 列 ---
-// 1件: { id, seq, rank?, state: waiting|running, process, size, vm, outside?, keys, run, kind?, loose?, repo, what, label, root, session, name, since, started?, expectEnd?, vmStopped?, idleAt?, also?, note? }
+// 1件: { id, seq, rank?, state: waiting|running, process, size, vm, outside?, keys, run, kind?, loose?, repo, what, label, root, session, name, since, started?, expectEnd?, besideVm?, vmStopped?, idleAt?, also?, note? }
 // also は、同じ枠で流しているほかの受け持ちのプロセス（並んだ処理の中から作ったタブ。process の子孫にはならない）。
+// besideVm は、VM の実行中に始めた短い処理の印（lowered）。
 
 const isJob = (job) => job && typeof job.id === 'string' && Number.isInteger(job.process) && typeof job.seq === 'number';
 
@@ -218,6 +219,7 @@ function start(id, options = {}) {
     const job = byId(jobs, id);
     if (!job || isRunning(job)) return job ?? null;
     if (!turns(jobs, configOf(options), now).get(id).ok) return null;
+    if (isSmall(job, now) && jobs.some((other) => isRunning(other) && other.vm && !other.vmStopped)) job.besideVm = true;
     job.state = 'running';
     job.started = now;
     delete job.note;
@@ -635,7 +637,10 @@ async function takeTurn(input, { say = () => {}, signal, deadline = Infinity, op
           if (now - openSince >= STUCK_MS) await notifyOnce('blocked', `重い処理を ${mins(now - openSince)} 分始められない。${reason}。待っているのは「${mine.label ?? mine.what}」（${mine.repo}）`, options);
         } else {
           const started = start(job.id, options);
-          if (started) return started;
+          if (started) {
+            if (lowers(started)) say('VM の実行中なので、優先度をさらに下げて流す');
+            return started;
+          }
         }
       }
       failures = 0;
@@ -710,6 +715,16 @@ function yieldToUser(pid = 0) {
     // 下げられなくても流す。
   }
 }
+
+// macOS だけにある。ほかの OS では、yieldToUser の優先度のまま流す。
+const TASKPOLICY = '/usr/sbin/taskpolicy';
+const lowers = (job) => Boolean(job?.besideVm) && fs.existsSync(TASKPOLICY);
+
+// 番が来た処理を起動するコマンドと引数。VM の実行中に始めた短い処理は、QoS を utility に抑えて、VM に CPU を譲る。子孫も引き継ぐ。
+// ADR: 優先度の値（yieldToUser）だけでは足りない。VM の本体も同じ値まで下がるので、短い処理と CPU を対等に取り合う。
+// 2026-12-28 に 8コアの mac で測ると、VM の確認の時間は、抑えたビルドと並べて 1.06〜1.14倍、抑えない処理と重なって 1.5倍だった。
+// taskpolicy は自分を置き換えて起動するので、pid・シグナル・終了コードは、直に起動したときと変わらない。
+const lowered = (job, file, args) => (lowers(job) ? [TASKPOLICY, ['-c', 'utility', file, ...args]] : [file, args]);
 
 // --- 見せる ---
 
@@ -841,7 +856,7 @@ async function runCommand(argv) {
   if (job) yieldToUser();
   const code = await new Promise((resolve) => {
     // グループを分けた処理は端末を読めないので、標準入力が端末のときは渡さない。
-    child = spawn(file, args, { stdio: [process.stdin.isTTY ? 'ignore' : 'inherit', 'inherit', 'inherit'], detached: OWN_GROUP, env: job ? { ...process.env, [TICKET]: job.id } : process.env });
+    child = spawn(...lowered(job, file, args), { stdio: [process.stdin.isTTY ? 'ignore' : 'inherit', 'inherit', 'inherit'], detached: OWN_GROUP, env: job ? { ...process.env, [TICKET]: job.id } : process.env });
     child.on('error', (error) => {
       say(`起動できない: ${error.message}`);
       resolve(127);
@@ -876,4 +891,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { INTERRUPT_GRACE_MS, MINUTE, OWN_GROUP, SPLIT_MS, STATUS_CONTROL_C_EXIT, TARGET_MS, TICKET, configOf, currentTicket, describe, drainGroup, holdReason, idleJobs, isResident, join, leave, leaveOf, markIdle, median, prune, read, readJson, repoName, runsRoot, sampleCpu, signalExit, signalTree, start, takeTurn, tooLong, top, turns, update, watchOverrun, wouldWait, yieldToUser };
+module.exports = { INTERRUPT_GRACE_MS, MINUTE, OWN_GROUP, SPLIT_MS, STATUS_CONTROL_C_EXIT, TARGET_MS, TICKET, configOf, currentTicket, describe, drainGroup, holdReason, idleJobs, isResident, join, leave, leaveOf, lowered, markIdle, median, prune, read, readJson, repoName, runsRoot, sampleCpu, signalExit, signalTree, start, takeTurn, tooLong, top, turns, update, watchOverrun, wouldWait, yieldToUser };

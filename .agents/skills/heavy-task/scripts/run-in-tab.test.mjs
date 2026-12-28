@@ -451,6 +451,26 @@ test('列に並び、番が来たら始める。--expect は始まってから�
   }
 });
 
+test('VM の実行中に始めた短い処理は、抑えた優先度で流す', { skip: process.platform !== 'darwin' && 'taskpolicy は macOS にしか無い' }, () => {
+  const { env, state } = fakeHc();
+  const options = { home: state };
+  const dir = tmp();
+  const cwd = tmp();
+  const command = 'node -e 0 && ps -o pri= -p $$';
+  // 前にすぐ終わった回を覚えさせて、短い処理にする。
+  const fields = queue.describe({ command, root: cwd }, options);
+  assert.ok(fields, '列に並ぶ処理でない');
+  const before = queue.join({ ...fields, process: process.pid }, options);
+  queue.start(before.id, options);
+  queue.leave(before.id, { code: 0, options });
+  queue.start(queue.join({ process: process.pid, size: 'big', what: 'vm', vm: true }, options).id, options);
+  assert.equal(run(env, '--dir', dir, '--cwd', cwd, '--', command).status, 0);
+  const log = fs.readFileSync(path.join(dir, 'output.log'), 'utf8');
+  assert.match(log, /優先度をさらに下げて流す/);
+  // 抑えなければ 31。
+  assert.ok(Number(/^\s*(\d+)\s*$/m.exec(log)?.[1]) <= 20, log);
+});
+
 test('並んだ処理の中から作ったタブは、その枠で流す', () => {
   const { env, state } = fakeHc();
   const options = { home: state };
