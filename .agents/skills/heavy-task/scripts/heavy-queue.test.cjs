@@ -421,6 +421,46 @@ test('コマンド: run は終了コードを返し、中のコマンドに列�
   assert.equal(cli(dir, 'run').status, 2);
 });
 
+test('VM の実行中に始めた短い処理にだけ、優先度をさらに下げる印を付ける', () => {
+  const startBeside = (other, fields) => {
+    const dir = { home: home() };
+    if (other) queue.start(queue.join({ process: process.pid, size: 'big', what: '先の処理', ...other }, dir).id, dir);
+    return Boolean(queue.start(queue.join({ process: process.pid, what: '後の処理', ...fields }, dir).id, dir).besideVm);
+  };
+  assert.equal(startBeside(vm, small), true);
+  assert.equal(startBeside(vm, { size: 'big' }), false, '大きい処理');
+  assert.equal(startBeside({}, small), false, 'VM でない処理の隣');
+  assert.equal(startBeside({ ...vm, vmStopped: true }, small), false, '止めた VM の隣');
+  assert.equal(startBeside(null, small), false);
+});
+
+const onlyMac = { skip: process.platform !== 'darwin' && 'taskpolicy は macOS にしか無い' };
+
+test('印の付いた処理だけを、taskpolicy を通して起動する', onlyMac, () => {
+  assert.deepEqual(queue.lowered({ besideVm: true }, 'sh', ['-c', 'x']), ['/usr/sbin/taskpolicy', ['-c', 'utility', 'sh', '-c', 'x']]);
+  assert.deepEqual(queue.lowered({}, 'sh', ['-c', 'x']), ['sh', ['-c', 'x']]);
+  assert.deepEqual(queue.lowered(null, 'sh', ['-c', 'x']), ['sh', ['-c', 'x']]);
+});
+
+test('コマンド: run は、VM の実行中に始めた短い処理を抑えた優先度で流し、終了コードを返す', onlyMac, () => {
+  const dir = home({ big: 1 });
+  const at = { home: dir };
+  const command = 'sh probe.sh';
+  fs.writeFileSync(path.join(dir, 'probe.sh'), 'node -e 0\nps -o pri= -p $$\nexit 3\n');
+  // 前にすぐ終わった回を覚えさせて、短い処理にする。場所は、流す側の process.cwd() と同じく symlink をたどった形にする。
+  const fields = queue.describe({ command, root: fs.realpathSync(dir) }, at);
+  assert.ok(fields, '列に並ぶ処理でない');
+  const before = queue.join({ ...fields, process: process.pid }, at);
+  queue.start(before.id, at);
+  queue.leave(before.id, { code: 0, options: at });
+  queue.start(queue.join({ process: process.pid, size: 'big', what: 'vm', vm: true }, at).id, at);
+  const result = cli(dir, 'run', '--', command);
+  assert.equal(result.status, 3, result.stderr);
+  assert.match(result.stderr, /優先度をさらに下げて流す/);
+  // utility に抑えたスレッドの優先度は 20 が上限（抑えなければ 31）。
+  assert.ok(Number(result.stdout) <= 20, result.stdout);
+});
+
 test('コマンド: run は、動き続けるものを並ばせずに流し、止めれば子孫まで止める', { skip: process.platform === 'win32' && 'Windows には POSIX のシグナルが無い' }, async () => {
   const dir = home({ big: 1 });
   fs.writeFileSync(path.join(dir, '.claude', 'heavy-commands.json'), JSON.stringify({ resident: ['sh serve.sh'] }));
