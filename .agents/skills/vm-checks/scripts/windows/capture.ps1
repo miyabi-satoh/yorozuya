@@ -75,12 +75,13 @@ function Get-VmWindows([string]$ProcessName, [string]$Title) {
     $found
 }
 function Find-VmWindow([Parameter(Mandatory)][string]$ProcessName, [string]$Title, [int]$Seconds = 30) {
-    $deadline = (Get-Date).AddSeconds($Seconds)
+    # VM の時計は途中で合わせ直されることがあるので、時刻でなく経過時間で待つ
+    $watch = [Diagnostics.Stopwatch]::StartNew()
     do {
         $hwnd = @(Get-VmWindows $ProcessName $Title) | Select-Object -First 1
         if ($hwnd) { return $hwnd }
         Start-Sleep -Milliseconds 300
-    } while ((Get-Date) -lt $deadline)
+    } while ($watch.Elapsed.TotalSeconds -lt $Seconds)
     throw "窓が見つかりません: $ProcessName $Title"
 }
 function Get-VmWindowRect([IntPtr]$Handle) {

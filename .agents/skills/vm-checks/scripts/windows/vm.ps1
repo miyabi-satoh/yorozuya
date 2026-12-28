@@ -477,14 +477,21 @@ function Invoke-SharedCopy([scriptblock]$Copy) {
 }
 function Invoke-GuestRun($Session, [string]$Name, [string]$User, [string]$GuestScript, [string]$AdminScript, [string[]]$Files, [string[]]$GuestArgs, [bool]$Interactive, [datetime]$Deadline, [datetime]$BootDeadline, [bool]$Hidden = $false) {
     $root = 'C:\vm-checks'
-    $os = Invoke-Command -Session $Session {
+    # FIX: メモリーごと残したチェックポイントへ戻した直後の VM の時計は、取ったときの時刻のままで、少し後に実際の時刻へ合わせ直される。
+    # 確認の途中で時計が飛ぶと、GuestScript やアプリの時刻で決める待ちも時間切れになるので、始める前にホストの時刻へ合わせる
+    $os, $shift = Invoke-Command -Session $Session -ArgumentList ([DateTime]::UtcNow.Ticks) {
+        param($ticks)
+        $now = [DateTime]::new($ticks, 'Utc'); $shift = ($now - [DateTime]::UtcNow).TotalSeconds
+        Set-Date $now.ToLocalTime() | Out-Null
         $v = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
         "$($v.ProductName) $($v.DisplayVersion) ($($v.CurrentBuild).$($v.UBR))"
         if (-not (Test-Path "$env:ProgramFiles\PowerShell\7\pwsh.exe")) { throw 'VM に PowerShell 7 がありません' }
         if (Test-Path 'C:\vm-checks') { Remove-Item 'C:\vm-checks' -Recurse -Force }
         New-Item -ItemType Directory -Force 'C:\vm-checks\files','C:\vm-checks\scripts','C:\vm-checks\out','C:\vm-checks\lib' | Out-Null
+        $shift
     }
     Write-Host "VM: $Name / $os"
+    Write-Host ('VM の時計をホストの時刻に合わせた（変えた分: {0:+0;-0;0}秒）' -f $shift)
     # 省いた -Files・-GuestArgs は @($null) で届くので、空の要素を除く
     $Files = @($Files | Where-Object { $_ }); $GuestArgs = @($GuestArgs | Where-Object { $null -ne $_ })
     foreach ($file in $Files) { Copy-ToGuest $Session $file "$root\files" -Recurse }
@@ -529,12 +536,11 @@ try {
 # 書きかけの exit.txt をホストが読まないよう、別の名前で書いてから名前を変える
 finally { Set-Content 'C:\vm-checks\exit.tmp' $code; Move-Item -Force 'C:\vm-checks\exit.tmp' 'C:\vm-checks\exit.txt' }
 '@
-    # FIX: メモリーごと残したチェックポイントへ戻した直後の VM の時計は、取ったときの時刻のままのことがある。
-    # ホストの時刻を渡さず、残りの秒数を渡して VM の時計で期限を決める。
+    # VM の時計は処理の途中でも変わりうる（時計合わせ・確認の中での変更）。期限は時刻でなく残りの秒数で渡し、VM の中では、時計が変わっても進み方の変わらない経過時間と比べる
     $now = Get-Date
     Invoke-Command -Session $Session -ArgumentList $wrapper, $Name, $User, $Interactive, ($Deadline - $now).TotalSeconds, ($BootDeadline - $now).TotalSeconds, $Hidden {
         param($wrapper, $name, $user, $interactive, $deadlineSeconds, $bootSeconds, $hidden)
-        $deadline = (Get-Date).AddSeconds($deadlineSeconds); $bootDeadline = (Get-Date).AddSeconds($bootSeconds)
+        $watch = [Diagnostics.Stopwatch]::StartNew()
         Set-Content 'C:\vm-checks\scripts\wrapper.ps1' $wrapper -Encoding utf8
         $pwsh = "$env:ProgramFiles\PowerShell\7\pwsh.exe"
         $arguments = "-NoProfile -ExecutionPolicy Bypass -File C:\vm-checks\scripts\wrapper.ps1 $name $($interactive.ToString().ToLower())"
@@ -547,24 +553,26 @@ finally { Set-Content 'C:\vm-checks\exit.tmp' $code; Move-Item -Force 'C:\vm-che
                     $locked = $explorer -and @(Get-Process LogonUI -ErrorAction SilentlyContinue | Where-Object SessionId -eq $explorer.SessionId).Count -gt 0
                     $ready = $explorer -and -not $locked
                     if (-not $ready) { Start-Sleep -Seconds 3 }
-                } until ($ready -or (Get-Date) -ge $bootDeadline)
+                } until ($ready -or $watch.Elapsed.TotalSeconds -ge $bootSeconds)
                 if (-not $explorer) { throw 'デスクトップが起動しませんでした' }
                 if ($locked) { throw 'VM の画面がロックされています' }
                 Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
                 # 撮影では、ラッパーのコンソールの窓 (Windows 11 では Windows ターミナル) を画面に出さない
                 $action = if ($hidden) { New-ScheduledTaskAction -Execute "$env:WINDIR\System32\conhost.exe" -Argument "--headless `"$pwsh`" $arguments" } else { New-ScheduledTaskAction -Execute $pwsh -Argument $arguments }
                 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
-                $remaining = $deadline - (Get-Date)
+                $remaining = [TimeSpan]::FromSeconds($deadlineSeconds) - $watch.Elapsed
                 if ($remaining.TotalSeconds -le 0) { throw 'タイムアウト: VM の中の確認' }
                 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit $remaining -AllowStartIfOnBatteries
                 Register-ScheduledTask -TaskName $task -Action $action -Principal $principal -Settings $settings | Out-Null
-                $started = Get-Date; Start-ScheduledTask -TaskName $task; Start-Sleep -Seconds 5
+                Start-ScheduledTask -TaskName $task; Start-Sleep -Seconds 5
             } else { $process = Start-Process -FilePath $pwsh -ArgumentList $arguments -PassThru }
             while (-not (Test-Path 'C:\vm-checks\exit.txt')) {
-                if ((Get-Date) -ge $deadline) { throw 'タイムアウト: VM の中の確認' }
+                if ($watch.Elapsed.TotalSeconds -ge $deadlineSeconds) { throw 'タイムアウト: VM の中の確認' }
                 if ($interactive) {
                     $state = (Get-ScheduledTask -TaskName $task).State; $info = Get-ScheduledTaskInfo -TaskName $task
-                    if ($state -notin 'Running','Queued' -and $info.LastRunTime -ge $started.AddSeconds(-1) -and -not (Test-Path 'C:\vm-checks\exit.txt')) { throw "VM のタスクが結果を書かずに終わりました: $($info.LastTaskResult)" }
+                    # 始まる前と終わった後は、どちらも状態が Ready になる。始まった時刻は時計が変わると比べられないので、直前に登録し直したタスクの結果のコードで見分ける。
+                    # 267009・267011・267045 は、実行中・まだ実行していない・順番待ち（SCHED_S_TASK_RUNNING・HAS_NOT_RUN・QUEUED）
+                    if ($state -notin 'Running','Queued' -and $info.LastTaskResult -notin 267009, 267011, 267045 -and -not (Test-Path 'C:\vm-checks\exit.txt')) { throw "VM のタスクが結果を書かずに終わりました: $($info.LastTaskResult)" }
                 } elseif ($process.HasExited) { throw 'VM のプロセスが結果を書かずに終わりました' }
                 Start-Sleep -Seconds 2
             }
