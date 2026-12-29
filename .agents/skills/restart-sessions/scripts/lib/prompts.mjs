@@ -51,7 +51,7 @@ export function withChildGuide(request, { home } = {}) {
   const guided = `${request.trimEnd()} ${CHILD_RULES}`;
   if (!home) return guided;
   const dir = `${String(home).replaceAll('\\', '/').replace(/\/+$/, '')}/.claude/skills/restart-sessions`;
-  return `${guided}ただし、ページ（artifact や手元の HTML）を見て案を選んでもらう・指摘してもらう問いは、ダイアログを出さずに "${dir}/sessions.md" の「ページを見て答える問いを hub に送る」に従う。終わるときは "${dir}/exit-self.md" に従う。親の宛名は「node "${dir}/scripts/sessions.mjs" parent」で引き、終わるのは「node "${dir}/scripts/exit-self.mjs" <要約>」。`;
+  return `${guided}ただし、ページ（artifact や、手元のサーバーで見せる HTML）を見て案を選んでもらう・指摘してもらう問いは、ダイアログを出さずに "${dir}/sessions.md" の「ページを見て答える問いを hub に送る」に従う。終わるときは "${dir}/exit-self.md" に従う。親の宛名は「node "${dir}/scripts/sessions.mjs" parent」で引き、終わるのは「node "${dir}/scripts/exit-self.mjs" <要約>」。`;
 }
 
 // launch.mjs の `-- claude [引数] "<依頼>"` の依頼に withChildGuide を当てた、新しい引数の並びを返す。
