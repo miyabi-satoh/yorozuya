@@ -105,12 +105,21 @@ Playwright は、`playwright install` を実行したプロジェクトの `play
    - 同じリポジトリのほかの作業フォルダー（`git worktree list`）の出力先と重ならない。clone の中に作成した worktree は、親をたどって clone の設定を読み、clone と同じ出力先を使うことがある。
 3. 外したものと、`Cargo.toml` の隣にあるが現在の出力先でない `target/` は、消さずにパスと大きさを結果に書く。
 
-## Docker
+## Docker と Podman
 
 | もの | 場所の引き方 | 消し方 | 失うもの |
 | --- | --- | --- | --- |
-| ビルドキャッシュ | `docker system df` | `docker builder prune -f` | 次のビルド時間。Docker Desktop ではディスクのファイル（`Docker.raw`・`docker_data.vhdx`）が縮まず、空きが増えないことがある |
-| 宙に浮いたイメージ（タグのないもの） | `docker images -f dangling=true` | 一覧を見せてから `docker image prune -f` | **（聞いてから）** なし（一覧をユーザーが見てから消す） |
+| Docker のビルドキャッシュ | `docker system df` | `docker builder prune -f` | 次のビルド時間。Docker Desktop ではディスクのファイル（`Docker.raw`・`docker_data.vhdx`）が縮まず、空きが増えないことがある |
+| Playwright の公式コンテナのイメージのうち、どのプロジェクトも使っていないバージョン | 下の「Playwright の公式コンテナのイメージ」 | 同左 | そのバージョンに戻したときの再ダウンロード（1つ約 2.6GB）。VM の中にイメージを置く環境（macOS・Windows）では、ビルドキャッシュと同じく空きが増えないことがある |
+| Docker の宙に浮いたイメージ（タグのないもの） | `docker images -f dangling=true` | 一覧を見せてから `docker image prune -f` | **（聞いてから）** なし（一覧をユーザーが見てから消す） |
+
+### Playwright の公式コンテナのイメージ
+
+Playwright を上げるたびに、前のバージョンのイメージが残る。Docker と Podman の両方があれば、イメージを持つほうのコマンドで、それぞれ行う（下は Podman の例。Docker は `podman` を `docker` に読み替える）。
+
+1. `podman images mcr.microsoft.com/playwright` で、残っているバージョンを出す。置き場所は `podman info --format '{{.Store.GraphRoot}}'`（Docker は `docker info --format '{{.DockerRootDir}}'`）。
+2. ホームと、clone を置いているほかの場所のすべてから `mcr.microsoft.com/playwright` を検索し、設定やスクリプトでイメージを指定しているプロジェクトを見つける（消す場所が限られていても、探す範囲は狭めない。文書に名前が出るだけのものは数えない）。見つけた clone ごとに、`git worktree list` に出る worktree の分も含めて、使っているバージョンを集める。設定に書かれたタグと、lockfile の `@playwright/test`・`playwright`・`playwright-core` のバージョンの両方を、使っているものに数える。使うプロジェクトが1つも見つからないか、バージョンを読めないプロジェクトがあれば、消さずに結果に書く。タグのないイメージも、どのバージョンか分からないので残す。
+3. どれにも当たらず、`podman ps -a` にも出ないイメージを、`podman rmi mcr.microsoft.com/playwright:<タグ>` で1つずつ消す。使用中と断られたら残す（`-f` は付けない）。
 
 ## OS
 

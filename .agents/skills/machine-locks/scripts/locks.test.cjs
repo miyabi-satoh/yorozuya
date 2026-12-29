@@ -5,13 +5,23 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
+const { after } = test;
 
 const locks = require('./locks.cjs');
+
+// 作ったフォルダーは、終わったら消す。
+const temps = [];
+after(() => temps.forEach((dir) => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 })));
+function tempDir(prefix) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  temps.push(dir);
+  return dir;
+}
 
 const CLI = path.join(__dirname, 'locks.cjs');
 
 function home() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'locks-'));
+  const dir = tempDir('locks-');
   fs.mkdirSync(path.join(dir, '.claude', 'sessions'), { recursive: true });
   return dir;
 }
