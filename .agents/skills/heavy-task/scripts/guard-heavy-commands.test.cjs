@@ -4,10 +4,19 @@ const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { test } = require('node:test');
+const { after, test } = require('node:test');
 const { classify, exitTells, commandSegments, heavySegments, segmentContext } = require('./commands.cjs');
 const { hasPrePushHookAt, isHeavy, loadConfig, outsideReason } = require('./guard-heavy-commands.cjs');
 const queue = require('./heavy-queue.cjs');
+
+// 作ったフォルダーは、終わったら消す。
+const temps = [];
+after(() => temps.forEach((dir) => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 })));
+function tempDir(prefix) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  temps.push(dir);
+  return dir;
+}
 
 // 資源は測らずに固定する（マシンの忙しさで結果が変わらないように）。
 process.env.HEAVY_QUEUE_DISK_GB = '100';
@@ -16,7 +25,7 @@ process.env.HEAVY_QUEUE_DISK_GB = '100';
 const outsideOf = (command, config) => heavySegments(command, config, () => true).some(({ via }) => via !== 'tab' && via !== 'queue');
 
 test('Git Bash の /c/... の先でも pre-push を見つける', { skip: process.platform !== 'win32' }, () => {
-  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-heavy-repo-'));
+  const repo = tempDir('guard-heavy-repo-');
   assert.equal(spawnSync('git', ['init', '-q', repo]).status, 0);
   fs.writeFileSync(path.join(repo, '.git', 'hooks', 'pre-push'), '#!/bin/sh\n');
   const msys = repo.replace(/^([a-zA-Z]):/, (_, drive) => `/${drive.toLowerCase()}`).replaceAll('\\', '/');
@@ -24,7 +33,7 @@ test('Git Bash の /c/... の先でも pre-push を見つける', { skip: proces
 });
 
 function projectWith(config) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-heavy-'));
+  const dir = tempDir('guard-heavy-');
   if (config !== undefined) {
     fs.mkdirSync(path.join(dir, '.claude'));
     fs.writeFileSync(path.join(dir, '.claude', 'heavy-commands.json'), config);
@@ -216,7 +225,7 @@ test('defaults が false なら、書いたものだけを見る', () => {
 });
 
 // ほんとうの列と設定に触れないホーム。
-const emptyHome = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-home-'));
+const emptyHome = tempDir('guard-home-');
 
 // 試す側が hc の端末や Herdr の中でも、タブへ回す判定に入らないよう、既定ではどれも外す。
 function runHook(projectDir, command, env = {}) {
@@ -346,7 +355,7 @@ test('案内のパスは、Windows でもスラッシュで区切る', () => {
 });
 
 test('止める理由は、流す先に合わせて案内する', () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-home-'));
+  const home = tempDir('guard-home-');
   const project = projectWith(JSON.stringify({ heavy: ['just ci'], resident: ['just serve'] }));
   assert.match(hookIn(home, project, 'just ci').permissionDecisionReason, /^重い処理は、hc の別の端末[\s\S]*見つけた重い処理: just ci[\s\S]*run-in-tab\.mjs/);
   assert.match(hookIn(home, project, 'just ci', { env: { HC_TERMINAL_ID: '' } }).permissionDecisionReason, /^重い処理は、[\s\S]*heavy-queue\.cjs run --/);
@@ -354,7 +363,7 @@ test('止める理由は、流す先に合わせて案内する', () => {
 });
 
 test('並ぶ形は通す。すぐ始まらないときだけ、前景を止めて run_in_background を求める', () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-home-'));
+  const home = tempDir('guard-home-');
   fs.mkdirSync(path.join(home, '.claude'));
   fs.writeFileSync(path.join(home, '.claude', 'heavy-queue.json'), JSON.stringify({ big: 1 }));
   const project = projectWith(JSON.stringify({ heavy: ['just ci'] }));
@@ -377,7 +386,7 @@ test('並ぶ形は通す。すぐ始まらないときだけ、前景を止め�
 });
 
 test('15分を超えそうな処理は、止めずに、分けるよう案内する', () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-home-'));
+  const home = tempDir('guard-home-');
   const project = projectWith(JSON.stringify({ heavy: ['just ci'], resident: ['just serve'] }));
   const hook = (command) => hookIn(home, project, command, { background: true, env: { HEAVY_QUEUE_DISK_GB: '100' } });
   const advised = (command) => {
@@ -405,7 +414,7 @@ test('15分を超えそうな処理は、止めずに、分けるよう案内す
 });
 
 test('列の順番を変えるのは、設定した場所のセッションだけが確かめずにできる', () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-home-'));
+  const home = tempDir('guard-home-');
   const project = projectWith();
   for (const command of ['node ~/x/heavy-queue.cjs top ab12', 'node "$HOME/x/heavy-queue.cjs" top ab12', 'cd /x && node heavy-queue.cjs top ab12']) {
     assert.equal(hookIn(home, project, command).permissionDecision, 'ask', command);
@@ -542,12 +551,12 @@ test('実行先のリポジトリごとに設定と pre-push を見る', () => {
 });
 
 test('サブシェルの中の cd と popd は、外のコマンドの場所に持ち越さない', () => {
-  const light = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-heavy-light-'));
+  const light = tempDir('guard-heavy-light-');
   assert.equal(spawnSync('git', ['init', '-q', light]).status, 0);
   fs.writeFileSync(path.join(light, '.git', 'hooks', 'pre-push'), '#!/bin/sh\n');
   fs.mkdirSync(path.join(light, '.claude'));
   fs.writeFileSync(path.join(light, '.claude', 'heavy-commands.json'), JSON.stringify({ light: ['git push'] }));
-  const here = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-heavy-here-'));
+  const here = tempDir('guard-heavy-here-');
   assert.equal(spawnSync('git', ['init', '-q', here]).status, 0);
   fs.writeFileSync(path.join(here, '.git', 'hooks', 'pre-push'), '#!/bin/sh\n');
   const config = loadConfig(here);
@@ -559,12 +568,12 @@ test('サブシェルの中の cd と popd は、外のコマンドの場所に�
 });
 
 test('cd の先のリポジトリの設定が読めなければ、セッションの light でなく既定で見る', () => {
-  const broken = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-heavy-broken-'));
+  const broken = tempDir('guard-heavy-broken-');
   assert.equal(spawnSync('git', ['init', '-q', broken]).status, 0);
   fs.writeFileSync(path.join(broken, '.git', 'hooks', 'pre-push'), '#!/bin/sh\n');
   fs.mkdirSync(path.join(broken, '.claude'));
   fs.writeFileSync(path.join(broken, '.claude', 'heavy-commands.json'), '{ broken');
-  const here = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-heavy-here-'));
+  const here = tempDir('guard-heavy-here-');
   fs.mkdirSync(path.join(here, '.claude'));
   fs.writeFileSync(path.join(here, '.claude', 'heavy-commands.json'), JSON.stringify({ light: ['git push'] }));
   const config = loadConfig(here);
