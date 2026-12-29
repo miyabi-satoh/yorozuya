@@ -24,7 +24,7 @@ drawn() { local n; n=$(colors); (( n >= 16 )); }
 if drawn; then exit 0; fi
 echo '壁紙が描かれていないので、WindowManager を起動し直します'
 # FIX: 再開すると、仮想の画面が別の画面として繋ぎ直される。macOS 27 では壁紙の窓を WindowManager が持ち、
-# まれに新しい画面に壁紙を結び付けそこなう。WallpaperAgent や Dock を起動し直しても戻らない。終えると launchd が起動し直す
+# 新しい画面に壁紙を結び付けそこなうことがある。WallpaperAgent や Dock を起動し直しても戻らない。終えると launchd が起動し直す
 killall WindowManager || true
 for ((i = 0; i < 10; i++)); do
   sleep 1

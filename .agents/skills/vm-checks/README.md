@@ -111,7 +111,7 @@ vm.sh status
   - 再開の直後の数十秒は、OS の裏の処理が動き、アプリを開くのが初めからの起動の後より数秒遅い（macOS 27 で、窓が出るまで 10〜21秒と 7〜10秒）。始まるまでが約40秒短いので、合わせれば再開のほうが早い。最初のアプリの窓を待つ上限は、30秒より長くする
   - 保存した状態は、保存したときと同じホストと装置の構成でしか再開できない。`run` は、元の VM・Tart・ホストの macOS のどれかが変わっていれば使わず、初めから起動して、`warm` で作成し直すよう出力する。再開できなかったときも、初めから起動して続ける（そのときの `tart run` の出力は `VM_OUT_DIR` の `tart-warm.log`）
   - 保存した状態を復号する鍵は、ホストのキーチェーンにあり、ホストの画面のロック中は使えない（Virtualization.framework の仕様）。ロック中の `run` は、すぐに再開をやめて、初めから起動する（始まるまでが約40秒長い）。`<VM>-warm` は残すので、ロックが解けた後の `run` は再開する
-  - macOS 27 では、再開したときに、まれに壁紙が消える（仮想の画面が別の画面として繋ぎ直され、WindowManager が壁紙を結び付けそこなう。2026-12-29 の実測で13回中3回）。`run` は、ホストのコマンドの前に画素で壁紙を確かめ、なければ WindowManager を起動し直し、それでも戻らなければ初めから起動する（`scripts/macos/restore-wallpaper.sh`）。`warm` は、壁紙のない状態を保存せずに終わる。単色の壁紙は、壁紙がないものとみなす
+  - macOS 27 では、再開した回の3回に1回ほどで壁紙が消える（仮想の画面が別の画面として繋ぎ直され、WindowManager が壁紙を結び付けそこなう）。`run` は、ホストのコマンドの前に画素で壁紙を確かめ、なければ WindowManager を起動し直し、それでも戻らなければ初めから起動する（`scripts/macos/restore-wallpaper.sh`）。`warm` は、壁紙のない状態を保存せずに終わる。単色の壁紙は、壁紙がないものとみなす
   - 再開した VM では、起動とログインは保存したときに完了している。起動の直後やログインの直後を見る確認は、`run` に `--cold` を付けて、初めから起動する
   - 保存した状態は、メモリーの分だけディスクを占める（メモリー 4GB の VM で、差分と合わせて 2〜4GB）
 - `prepare` は、`run` の中で、その回の複製だけを整える（`scripts/macos/prepare-macos.sh`）
@@ -213,7 +213,8 @@ vm.ps1 status
 | `scripts/macos/stage-macos.sh` | 撮影の見た目を VM の中で当てる・確認する（`vm.sh stage` が呼ぶ） |
 | `scripts/macos/prepare-macos.sh` | 確認の前に、使い捨ての複製を整える（`vm.sh prepare` が呼ぶ） |
 | `scripts/macos/desktop.js` | VM の中で、画面収録の再確認の「許可」を押す・通知を閉じる（アクセシビリティ。`vm.sh` が `tart exec` で流す） |
-| `scripts/macos/vm.test.cjs` | tart を偽物に置き換えた流し手のテスト。鍵・重い処理の列・複製の作成と後片付け・撮影の VM の扱い・起動済みの状態からの再開・画面が止まったときの打ち切りを見る（`node --test scripts/macos/vm.test.cjs`） |
+| `scripts/macos/restore-wallpaper.sh` | VM の中で、再開したときに消えた壁紙を見つけ、描き直させる（`vm.sh` の `run`・`warm` が `tart exec` で流す） |
+| `scripts/macos/vm.test.cjs` | tart を偽物に置き換えた流し手のテスト。鍵・重い処理の列・複製の作成と後片付け・撮影の VM の扱い・起動済みの状態からの再開・壁紙が戻らないときの起動し直し・画面が止まったときの打ち切りを見る（`node --test scripts/macos/vm.test.cjs`） |
 | `scripts/linux/vm.sh` | Linux の流し手（qemu） |
 | `scripts/linux/user-data-*.yaml` | 共通のイメージの cloud-init の設定 |
 | `scripts/linux/stage-ubuntu.sh` | 撮影の見た目を VM の中で当てる（`vm.sh stage` が呼ぶ） |
