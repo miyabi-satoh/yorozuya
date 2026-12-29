@@ -10,7 +10,7 @@
 //   {"kind":"unknown"}（自分が一覧に無い。依頼文に宛名があればそこへ返す）
 //   {"kind":"session","name":"my-mac-local-quiet-comet","live":true,"title":…,"sid":…}（name は SendMessage の宛名。live が false で unreachable が無ければ、親は終わっている）
 //   {"kind":"session","name":"","live":false,"unreachable":true,…}（親の行は開いているが、親のマシンがつながっていない。生死は分からない）
-// `hub` も同じ形で、親をたどった先頭が相談役（hub）のとき、その宛名を返す。artifact を見て答えてもらう問いを送る先を引くのに使う（sessions.md「artifact を見て答える問いを hub に送る」）。
+// `hub` も同じ形で、親をたどった先頭が相談役（hub）のとき、その宛名を返す。ページを見て答えてもらう問いを送る先を引くのに使う（sessions.md「ページを見て答える問いを hub に送る」）。
 //   {"kind":"none"}（たどった先が hub でない。自分が hub のときも）。ほかは parent と同じ。
 // `claim <12桁>`・`release <12桁>`・`claims` は、着手の印を付ける・外す・並べる（sessions.md「着手のマーク」）。呼び出し元の端末から自分の行を引いて渡す。
 // 結果は JSON を標準出力に1行で出す。失敗は SKIP で終了コード 1。届かずに溜めた書き込みは {"queued":true} で終了コード 0。
