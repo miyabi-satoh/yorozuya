@@ -118,7 +118,7 @@ Playwright は、`playwright install` を実行したプロジェクトの `play
 Playwright を上げるたびに、前のバージョンのイメージが残る。Docker と Podman の両方があれば、イメージを持つほうのコマンドで、それぞれ行う（下は Podman の例。Docker は `podman` を `docker` に読み替える）。
 
 1. `podman images mcr.microsoft.com/playwright` で、残っているバージョンを出す。
-2. このマシンのすべての clone と worktree（`git worktree list`）から、`mcr.microsoft.com/playwright` を使うプロジェクトを探し、使っているバージョンを集める。設定に書かれたタグと、lockfile の `@playwright/test`・`playwright`・`playwright-core` のバージョンの両方を、使っているものに数える。使うプロジェクトが1つも見つからないか、バージョンを読めないプロジェクトがあれば、消さずに結果に書く。
+2. ホームと、clone を置いているほかの場所のすべてから `mcr.microsoft.com/playwright` を検索し、使うプロジェクトを見つける（消す場所が限られていても、探す範囲は狭めない）。見つけた clone ごとに、`git worktree list` に出る worktree の分も含めて、使っているバージョンを集める。設定に書かれたタグと、lockfile の `@playwright/test`・`playwright`・`playwright-core` のバージョンの両方を、使っているものに数える。使うプロジェクトが1つも見つからないか、バージョンを読めないプロジェクトがあれば、消さずに結果に書く。タグのないイメージも、どのバージョンか分からないので残す。
 3. どれにも当たらず、`podman ps -a` にも出ないイメージを、`podman rmi mcr.microsoft.com/playwright:<タグ>` で1つずつ消す。使用中と断られたら残す（`-f` は付けない）。
 
 ## OS
