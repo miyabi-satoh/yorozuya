@@ -35,17 +35,18 @@ export function readTranscript(text) {
 // 会話の始まり（ISO の時刻）の後に、ほかのセッションが起動したか終わったか。selfId は自分の行の id。
 // 再起動した先で何も始めていないのに、「ほかのセッションがいない」だけで再起動を繰り返さないために見る。
 // 始まりの前から動いていて後で終わったものも数える（ほかのセッションを残したまま再起動した後、それが終わったとき）。
+// 消えた時刻（vanished_at）は、消えたのでなく突き合わせが気づいた時刻なので、始まりの前に消えたものを取り違えないよう数えない。
 export function workedSince(rows, selfId, startedAt) {
   const from = Date.parse(startedAt);
   if (!Number.isFinite(from)) return false;
-  return rows.some((row) => row.id !== selfId && [row.started_at, row.ended_at, row.stopped_at, row.vanished_at].some((at) => at && Date.parse(at) > from));
+  return rows.some((row) => row.id !== selfId && [row.started_at, row.ended_at, row.stopped_at].some((at) => at && Date.parse(at) > from));
 }
 
 // 突き合わせ（reconcile.mjs の judge）の report に、まだユーザーに伝えていない行が残っているか。
 export const hasUntold = (report) => Object.values(report).some((list) => list.length > 0);
 
 // ほかの claude のセッションがどのマシンにもなく、その結果をすべてユーザーに伝えてあり、この会話の間に作業があったか。
-// つながらない・答えないマシンや、動いているかを決められない端末があって数えきれないときは false。読むだけで、一覧には書かない。
+// つながらない・答えないマシンや、動いているかを決められない端末があって数えきれないときは false。一覧は読むだけにする（ほかのマシンの一覧に溜めた書き込みが残っていれば、読む前に送られる）。
 // deps はテストで差し替える（describe は addUnlisted の既定を使うので、ここには無い）。
 const DEPS = { hc, hcErrorKind, terminalInfo, machineMap, liveClaudeTerminals, callRegistry };
 export function aloneAfterWork({ self, sessionId, startedAt }, deps = DEPS) {

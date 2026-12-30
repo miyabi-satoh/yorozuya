@@ -104,9 +104,14 @@ for (;;) {
   const now = sessionOf(info);
   if (now && now !== sessionId) process.exit(0);
   if (!now) continue;
-  if (draft && settledDraft(self) !== '') {
-    knownDraft = draft;
-    continue;
+  if (draft) {
+    const settled = settledDraft(self);
+    // 確かめに打った字を消せたか分からない。見直すたびに打って字を増やさないよう、見張りをやめる。次の手番の終わりに、また始まる。
+    if (settled === null) process.exit(0);
+    if (settled) {
+      knownDraft = draft;
+      continue;
+    }
   }
   // 調べている間に手番が始まっていれば、終わるのを待ち直す。
   if (superseded()) process.exit(0);

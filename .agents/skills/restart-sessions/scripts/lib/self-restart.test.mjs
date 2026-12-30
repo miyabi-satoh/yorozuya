@@ -29,7 +29,8 @@ test('会話の始まりの後に、ほかのセッションが起動したか�
   assert.equal(workedSince([{ id: 1, started_at: after }], 1, start), false);
   assert.equal(workedSince([{ id: 2, started_at: before, ended_at: before }], 1, start), false);
   assert.equal(workedSince([{ id: 2, started_at: after }], 1, start), true);
-  for (const column of ['ended_at', 'stopped_at', 'vanished_at']) assert.equal(workedSince([{ id: 2, started_at: before, [column]: after }], 1, start), true, column);
+  for (const column of ['ended_at', 'stopped_at']) assert.equal(workedSince([{ id: 2, started_at: before, [column]: after }], 1, start), true, column);
+  assert.equal(workedSince([{ id: 2, started_at: before, vanished_at: after }], 1, start), false);
   assert.equal(workedSince([{ id: 2, started_at: after }], 1, ''), false);
 });
 
