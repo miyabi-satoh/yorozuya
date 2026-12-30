@@ -91,6 +91,9 @@ export function claudeVerdict(info, kind = '') {
   return Number.isInteger(info.pid) && info.foreground?.pid === info.pid ? 'gone' : 'unsure';
 }
 
+// 端末の前面のプログラムの名前。端末を読めなければ空。
+const frontOf = (info) => (info ? info.foreground?.name || '名前の分からないプログラム' : '');
+
 // 全マシンの、生きていて claude が動いている端末。hc ls はつながっているほかのマシンの端末も並べる（`linux/t5`）。
 // セッションIDは、マシンごとに claude agents を1回だけ引いて当てる。
 // 返すのは { terminals, unsure }。unsure は、hc ls に claude の端末として載っていたのに、動いているかを決められなかった（claudeVerdict）端末で、
@@ -107,7 +110,7 @@ export function liveClaudeTerminals(map) {
     if (verdict === 'live') infos.push(info);
     else if (verdict === 'unsure') {
       const where = splitAddress(t.address, map);
-      if (where) unsure.push({ address: t.address, ...where, cwd: t.cwd ?? '', program: info?.foreground?.name ?? '' });
+      if (where) unsure.push({ address: t.address, ...where, cwd: t.cwd ?? '', program: frontOf(info) });
     }
   }
   return { terminals: describeTerminals(infos, map), unsure };
@@ -121,16 +124,19 @@ export function addUnlisted(fleet, rows, map, { get = terminalInfo, errorKind = 
   const infos = [];
   const unsure = [...fleet.unsure];
   const silent = new Set();
+  // 閉じられなかった行と、その端末で後から始まった会話の行は、同じ端末を指す。
+  const asked = [];
   for (const row of rows) {
     if (!mayHaveTerminal(row) || !map.connected.has(row.machine)) continue;
-    if ([...fleet.terminals, ...unsure].some((t) => sameTerminal(t, row))) continue;
+    if ([...fleet.terminals, ...unsure, ...asked].some((t) => sameTerminal(t, row))) continue;
+    asked.push(row);
     const address = addressOf(row, map);
     const skipped = !address || silent.has(row.machine);
     const info = skipped ? null : get(address);
     const verdict = skipped ? 'unsure' : claudeVerdict(info, errorKind());
     if (verdict === 'live') infos.push(info);
     else if (verdict === 'unsure') {
-      unsure.push({ address: address ?? '', machine: row.machine, terminal: row.terminal, cwd: row.cwd ?? '', program: info?.foreground?.name ?? '' });
+      unsure.push({ address: address ?? '', machine: row.machine, terminal: row.terminal, cwd: row.cwd ?? '', program: frontOf(info) });
       if (!info) silent.add(row.machine);
     }
   }

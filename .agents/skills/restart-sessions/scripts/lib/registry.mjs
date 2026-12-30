@@ -287,9 +287,10 @@ export function snapshot(db) {
   return [...rows, ...parents];
 }
 
-// running は、端末がまだ動いていうる行だけにする。
-function list(db, { running = false } = {}) {
+// open は終わっていない行だけ、running は端末がまだ動いていうる行だけにする。
+function list(db, { open = false, running = false } = {}) {
   const rows = db.prepare('SELECT * FROM sessions ORDER BY id').all().map(parseRow);
+  if (open) return rows.filter(isOpenRow);
   return running ? rows.filter(mayHaveTerminal) : rows;
 }
 
@@ -378,7 +379,7 @@ const OPS = {
     return { ensured };
   },
   list(db, args) {
-    return { rows: list(db, { running: Boolean(args?.running) }) };
+    return { rows: list(db, { open: Boolean(args?.open), running: Boolean(args?.running) }) };
   },
   seen(db, args) {
     markSeen(db, 'sessions', args.ids ?? []);

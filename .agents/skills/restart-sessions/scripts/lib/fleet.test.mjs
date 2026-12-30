@@ -75,6 +75,7 @@ test('hc ls に載らない行の端末は1つずつ引き直し、答えない�
   const fleet = { terminals: [{ machine: 'my-mac', terminal: 't1' }], unsure: [] };
   const rows = [
     row('my-mac', 't1'),
+    row('my-mac', 't2', { ended_at: 'x', close_failed_at: 'y' }),
     row('my-mac', 't2'),
     row('my-mac', 't3'),
     row('my-mac', 't4'),

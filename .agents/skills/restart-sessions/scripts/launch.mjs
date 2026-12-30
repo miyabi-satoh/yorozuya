@@ -79,7 +79,7 @@ const blockerOn = (host) =>
     ? sameMachineBlocker({ host, others: running, self: me && repoKey(me.cwd) === repo ? me : null, alongside: opts.alongside && !auto })
     : '';
 if (running.length && !opts.alongside) {
-  const rowOf = (t) => rows.find((row) => sameTerminal(row, t));
+  const rowOf = (t) => rows.findLast((row) => sameTerminal(row, t));
   const parentName = (row) => (row?.parent == null ? 'ユーザー' : (rows.find((r) => r.id === row.parent)?.name ?? `行 ${row.parent}`));
   const items = running.map((t) => {
     const row = rowOf(t);

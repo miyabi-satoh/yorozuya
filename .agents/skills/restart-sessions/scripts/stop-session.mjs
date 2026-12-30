@@ -33,7 +33,11 @@ const found = findTarget(target, fleet, listed.result?.rows ?? [], map);
 const hits = [...found.terminals, ...found.unsure];
 if (hits.length > 1) skip(`${target} に当たる端末が複数ある（${hits.map((t) => t.address).join('・')}）。address で指す`);
 const [terminal] = hits;
-if (!terminal) skip(`${target} に当たる、claude が動いている端末が無い${listed.result ? '' : '（一覧を読めないので、答えの遅いマシンの端末は探せていない）'}`);
+if (!terminal) {
+  const away = found.rows.find((row) => !map.connected.has(row.machine));
+  if (away) skip(`${target} のマシン（${away.machine}）につながっていないので、動いているかが分からない。つながってから流し直す`);
+  skip(`${target} に当たる、claude が動いている端末が無い${listed.error ? '（一覧を読めないので、答えの遅いマシンの端末は探せていない）' : ''}`);
+}
 // 動いているかを決められない端末。前面のプログラムの名前が無ければ、端末を読めていない。
 const undecided = found.unsure.length > 0;
 if (undecided && !terminal.program) skip(`${terminal.address || target} を引けない（マシンが答えない）。少し待って流し直す`);
@@ -43,7 +47,7 @@ const me = selfWho(map);
 if (me && sameTerminal(me, where)) skip('自分自身は止めない。仕事が完了したら exit-self.mjs で終わる');
 
 // 端末からセッションIDを引けなければ、一覧の行のものを使う。引けたら、端末が同じでも今のセッションで行を引く（別の作業に変わっていれば、前の行の親は止められない）。
-const sid = terminal.sid || found.rows.find((r) => sameTerminal(r, where))?.sid || '';
+const sid = terminal.sid || found.rows.findLast((r) => sameTerminal(r, where))?.sid || '';
 const looked = callRegistry('whoami', { sid, ...where }).result;
 const row = looked?.self ?? null;
 const parent = looked?.parent ?? null;
