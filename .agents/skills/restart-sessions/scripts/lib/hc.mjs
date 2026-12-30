@@ -102,8 +102,16 @@ function runCli(program, argv, { env, timeout, payload }) {
 
 export const selfId = () => process.env.HC_TERMINAL_ID ?? '';
 
+// 端末の様子（hc get の結果）。title の前の印は外し、titleMark に分ける。
 export function terminalInfo(t) {
-  return hc(['get', t]);
+  return unmarked(hc(['get', t]));
+}
+
+// 状態を知らせない claude（silentNote）が、title の名前の前に付ける印。作業中は ◐ と ◑ の交互、それ以外は ✳（Claude Code 2.1.358 で実測）。
+// 付けたままだと、title を名前として読む所（宛名・名前での指定）が外れる。
+export function unmarked(info) {
+  const mark = /^([◐◑✳]) /.exec(info?.title ?? '')?.[1];
+  return mark ? { ...info, title: info.title.slice(mark.length + 1), titleMark: mark } : info;
 }
 
 // status は claude が OSC 7501 で知らせる語（idle・working・done・blocked・error）。知らせていなければ ''。
@@ -493,7 +501,7 @@ export function markRestarting(t, on = true) {
 }
 
 // 起動した claude が依頼を受け取って動き出したか（startedOf は1回分の見方、waitForStart が待つ）。返すのは次のどれか。
-// - { result: 'started' }: working になった、またはターンが進んだ（短いターンは見る前に終わる）。
+// - { result: 'started' }: working になった、またはターンが進んだ（短いターンは見る前に終わる）。状態を知らせない claude は、title の作業中の印で見る。
 // - { result: 'blocked' }: 起動の時のダイアログ（フォルダーの信頼など）で止まっている。答えれば依頼の文を読み始める。
 // - { result: 'exited', info }: claude が終わって端末が閉じた。
 // - { result: 'unknown' }: 時間内にどれにもならなかった。
@@ -504,6 +512,7 @@ export function startedOf(info) {
   if (info.state === 'finished') return 'exited';
   const status = statusOf(info);
   if (status === 'working' || (Number.isInteger(info.turn) && info.turn > 0)) return 'started';
+  if (info.reported === false && /[◐◑]/.test(info.titleMark ?? '')) return 'started';
   if (status === 'blocked') return 'blocked';
   return null;
 }
@@ -517,6 +526,22 @@ export function waitForStart(t, seconds = 60) {
     if (seen !== null) return { result: seen, info };
   }
   return { result: 'unknown' };
+}
+
+// 起動した claude が、hc に状態を知らせないまま動いていれば、呼び出し元に伝える文。知らせていれば ''。
+// Claude Code は、起動のときに端末が OSC 7501 を受けるかを1回だけ問い合わせ、2秒以内に返事を読めないと、終わるまで状態を知らせない（負荷の高いマシンで起きる。
+// anthropics/claude-code #110826）。知らせないと、ユーザーへの問いが入力待ち（blocked）として出ない。直すには起動し直すしかない。
+// 問い合わせの間は、知らせる claude にも印が付くので、間をあけて2回見る。
+// ADR: 自動では起動し直さない。依頼の作業を始めた後なので、途中で止めることになるため。
+export function silentNote(t, sid, { get = terminalInfo, wait = sleep } = {}) {
+  const silent = () => {
+    const info = get(t);
+    return info?.reported === false && Boolean(info.titleMark);
+  };
+  if (!silent()) return '';
+  wait(5);
+  if (!silent()) return '';
+  return `${t} の claude は hc に状態を知らせていないので、ユーザーへの問いが入力待ちとして出ない。会話を引き継いで起動し直すなら、作業の切れ目に終わらせて 'claude --resume ${sid || '<セッションID>'}'`;
 }
 
 // 端末を閉じる。kill は終わるまで待って結果を返す（実測）が、kill が失敗しても rm は試す（既に終わっていれば rm だけで済む）。

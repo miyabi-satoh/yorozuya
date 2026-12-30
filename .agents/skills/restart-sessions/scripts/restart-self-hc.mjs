@@ -31,6 +31,7 @@ import {
   readScreen,
   selfId,
   sessionOf,
+  silentNote,
   slugName,
   startClaude,
   successorName,
@@ -125,5 +126,7 @@ if (started.result !== 'started') {
   );
 }
 
+const silent = silentNote(created, sessionOf(terminalInfo(created)));
+if (silent) log(silent);
 process.stdout.write(`OK\t${self}\t${created}\t${name}\t${handoff}\tresume:${sid}\n`);
 log('ここで止まる。報告は不要（この先の出力は読まれないまま消える）');

@@ -23,9 +23,11 @@ import {
   rawEnv,
   sessionIdOf,
   slugName,
+  silentNote,
   startedOf,
   statusOf,
   successorName,
+  unmarked,
 } from './hc.mjs';
 
 const border = '─'.repeat(40);
@@ -155,6 +157,30 @@ test('動き出したかは、working・done・ターンが進んだかで見る
   assert.equal(startedOf(claudeInfo({ state: 'finished' })), 'exited');
   assert.equal(startedOf(claudeInfo({ status: { state: 'idle' } })), null);
   assert.equal(startedOf(null), null);
+  // 状態を知らせない claude は、title の作業中の印で見る
+  const silent = (title) => unmarked(claudeInfo({ status: null, reported: false, title }));
+  assert.equal(startedOf(silent('◐ repo-ab/mac')), 'started');
+  assert.equal(startedOf(silent('✳ repo-ab/mac')), null);
+  assert.equal(startedOf(unmarked(claudeInfo({ reported: true, title: '◐ repo-ab/mac' }))), null);
+});
+
+test('title の前の印を外し、印の無い title はそのままにする', () => {
+  for (const mark of ['◐', '◑', '✳']) assert.deepEqual(unmarked({ title: `${mark} repo-ab/mac` }), { title: 'repo-ab/mac', titleMark: mark });
+  for (const info of [{ title: 'repo-ab/mac' }, { title: '✳repo' }, {}, null]) assert.equal(unmarked(info), info);
+});
+
+test('状態を知らせないままの claude だけを、2回見てから伝える', () => {
+  const silent = { reported: false, title: 'repo-ab/mac', titleMark: '✳' };
+  const note = (...infos) => {
+    const waits = [];
+    const text = silentNote('t9', 's1', { get: () => infos.shift(), wait: (seconds) => waits.push(seconds) });
+    return [text, waits.length];
+  };
+  const [text, waits] = note(silent, silent);
+  assert.match(text, /^t9 .*claude --resume s1/);
+  assert.equal(waits, 1);
+  assert.deepEqual(note(silent, { reported: true, title: 'repo-ab/mac' }), ['', 1]);
+  for (const info of [{ reported: true, title: 'x' }, { reported: false, title: 'x' }, { title: 'x', titleMark: '✳' }, null]) assert.deepEqual(note(info), ['', 0]);
 });
 
 test('hc に渡す環境から CLAUDE*・HERDR_* を外す（core を起動すると全部の端末に引き継がれるため）。送るときは HC_TERMINAL_ID も外す', () => {
@@ -174,7 +200,7 @@ printf '%s|%s|%s\\n' "\${HC_TERMINAL_ID-unset}" "\${CLAUDE_CODE_CHILD_SESSION-un
 case "$1" in
   send) echo '{"started":true,"status":"idle","turn":0}' ;;
   run) echo '{"address":"t9","agent":"claude","cwd":"/w","name":"x","state":"live","turn":0}' ;;
-  get) if [ -e '${bin}/killed' ]; then echo '{"address":"t9","state":"finished"}'; else echo '{"address":"t9","state":"live"}'; fi ;;
+  get) if [ -e '${bin}/killed' ]; then echo '{"address":"t9","state":"finished"}'; else echo '{"address":"t9","state":"live","title":"✳ repo-ab/mac"}'; fi ;;
   kill) touch '${bin}/killed'; echo '{"address":"t9","state":"finished"}' ;;
   rm) echo '{"removed":"t9"}' ;;
   ls) echo '{"terminals":[],"hidden_finished":0,"machines":[]}' ;;
@@ -222,6 +248,12 @@ exec '${bin}/hc' run "$@"
   const seen = () => fs.readFileSync(calls, 'utf8').trim().split('\n');
   return { call, seen, bin };
 }
+
+test('端末の様子は、title の前の印を外して返す', { skip: process.platform === 'win32' }, (t) => {
+  const { call } = fakeHc(t);
+  const result = call(`console.log(JSON.stringify(hc.terminalInfo('t9')));`);
+  assert.deepEqual(JSON.parse(result.stdout), { address: 't9', state: 'live', title: 'repo-ab/mac', titleMark: '✳' });
+});
 
 test('送る文は -- の後に置き、呼び出し元の端末を外して hc send に渡す（包まれると /exit が効かない）', { skip: process.platform === 'win32' }, (t) => {
   const { call, seen } = fakeHc(t);

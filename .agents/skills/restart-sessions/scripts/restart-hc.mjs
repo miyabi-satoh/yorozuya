@@ -34,6 +34,7 @@ import {
   SEND_REFUSED,
   sessionOf,
   settledDraft,
+  silentNote,
   sleep,
   startClaude,
   statusOf,
@@ -174,4 +175,6 @@ if (started.result !== 'started') {
   fail(`起動はしたが資料を読み始めたのを確かめられない。'hc read ${created}' で見て、入力欄に依頼が残っていれば 'hc keys ${created} enter'、空なら「${request}」と打つ`);
 }
 
+const silent = silentNote(created, sessionOf(terminalInfo(created)));
+if (silent) log(silent);
 process.stdout.write(`OK\t${created}\t${newName || created}\t${handoff}\tresume:${sid}\n`);
