@@ -102,8 +102,16 @@ function runCli(program, argv, { env, timeout, payload }) {
 
 export const selfId = () => process.env.HC_TERMINAL_ID ?? '';
 
+// 端末の様子（hc get の結果）。title の前の印は外し、titleMark に分ける。
 export function terminalInfo(t) {
-  return hc(['get', t]);
+  return unmarked(hc(['get', t]));
+}
+
+// 状態を知らせない claude（silentNote）が、title の名前の前に付ける印。作業中は ◐ と ◑ の交互、それ以外は ✳（Claude Code 2.1.358 で実測）。
+// 付けたままだと、title を名前として読む所（宛名・名前での指定）が外れる。
+export function unmarked(info) {
+  const mark = /^([◐◑✳]) /.exec(info?.title ?? '')?.[1];
+  return mark ? { ...info, title: info.title.slice(mark.length + 1), titleMark: mark } : info;
 }
 
 // status は claude が OSC 7501 で知らせる語（idle・working・done・blocked・error）。知らせていなければ ''。
@@ -111,6 +119,12 @@ export function statusOf(info) {
   const status = info?.status;
   return typeof status === 'string' ? status : (status?.state ?? '');
 }
+
+// 作業中か。状態を知らせない claude は、title の印で見る。
+export const isWorking = (info) => statusOf(info) === 'working' || (info?.reported === false && /[◐◑]/.test(info.titleMark ?? ''));
+
+// 案内に載せるコマンドの引数。シェルに貼っても $ や ` が展開されないよう、POSIX のシングルクォートで包む（中の ' は '\'' にする）。
+export const shellQuote = (value) => `'${String(value).replace(/'/g, `'\\''`)}'`;
 
 // claude のプロセスを引くときに見る pid。前景（claude をシェルから起動したもの）を先に、次に端末のプログラム。
 // claude を端末のプログラムとして起動したものは、どのマシンも両方が claude 本体の pid と一致する（macOS・Linux・Windows で実測）。
@@ -493,7 +507,7 @@ export function markRestarting(t, on = true) {
 }
 
 // 起動した claude が依頼を受け取って動き出したか（startedOf は1回分の見方、waitForStart が待つ）。返すのは次のどれか。
-// - { result: 'started' }: working になった、またはターンが進んだ（短いターンは見る前に終わる）。
+// - { result: 'started' }: 作業中になった（isWorking）、またはターンが進んだ（短いターンは見る前に終わる）。
 // - { result: 'blocked' }: 起動の時のダイアログ（フォルダーの信頼など）で止まっている。答えれば依頼の文を読み始める。
 // - { result: 'exited', info }: claude が終わって端末が閉じた。
 // - { result: 'unknown' }: 時間内にどれにもならなかった。
@@ -502,9 +516,8 @@ export function markRestarting(t, on = true) {
 export function startedOf(info) {
   if (!info) return null;
   if (info.state === 'finished') return 'exited';
-  const status = statusOf(info);
-  if (status === 'working' || (Number.isInteger(info.turn) && info.turn > 0)) return 'started';
-  if (status === 'blocked') return 'blocked';
+  if (isWorking(info) || (Number.isInteger(info.turn) && info.turn > 0)) return 'started';
+  if (statusOf(info) === 'blocked') return 'blocked';
   return null;
 }
 
@@ -517,6 +530,27 @@ export function waitForStart(t, seconds = 60) {
     if (seen !== null) return { result: seen, info };
   }
   return { result: 'unknown' };
+}
+
+// 終わらせた claude の会話を、同じ場所・名前・引数（claudeFlagsOf）の新しい端末で開き直すコマンド。
+export function resumeCommand({ machine, cwd, name, flags, sid }) {
+  const options = [...(machine ? ['--on', machine] : []), '--cwd', shellQuote(cwd), ...(name ? ['--name', name] : [])];
+  return ['hc run --bg --no-parent', ...options, '-- claude', ...flags.map(shellQuote), '--resume', sid || '<セッションID>'].join(' ');
+}
+
+// 起動した claude が、hc に状態を知らせないまま動いていれば、呼び出し元に伝える文。知らせていれば ''。
+// Claude Code は、起動のときに端末が OSC 7501 を受けるかを1回だけ問い合わせ、2秒以内に返事を読めないと、終わるまで状態を知らせない（負荷の高いマシンで起きる。
+// anthropics/claude-code #110826）。知らせないと、ユーザーへの問いが入力待ち（blocked）として出ない。直すには起動し直すしかない。
+// 問い合わせの間は、知らせる claude にも印が付くので、間をあけて2回見る。
+// ADR: 自動では起動し直さない。依頼の作業を始めた後なので、途中で止めることになるため。
+export function silentNote(t, sid, { get = terminalInfo, wait = sleep } = {}) {
+  const isSilent = (info) => info?.reported === false && Boolean(info.titleMark);
+  if (!isSilent(get(t))) return '';
+  wait(5);
+  const info = get(t);
+  if (!isSilent(info)) return '';
+  const command = resumeCommand({ machine: machineOf(t), cwd: cwdOf(info), name: info.name, flags: claudeFlagsOf(info), sid });
+  return `${t} の claude は hc に状態を知らせていないので、ユーザーへの問いが入力待ちとして出ない。会話を引き継いで起動し直すなら、作業の切れ目に終わらせてから「${command}」`;
 }
 
 // 端末を閉じる。kill は終わるまで待って結果を返す（実測）が、kill が失敗しても rm は試す（既に終わっていれば rm だけで済む）。

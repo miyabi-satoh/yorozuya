@@ -302,6 +302,8 @@ function hcTabLabel({ self, name }) {
 test('hc では、呼び出し元の端末の title の名前をタブ名の頭に付ける', () => {
   const claude = { state: 'live', status: { app: 'claude-code', state: 'working' }, title: 'repo-ab/mac' };
   assert.equal(hcTabLabel({ self: claude, name: 'my-mac-local-quiet-comet' }), 'repo-ab: build');
+  const silent = { state: 'live', status: null, reported: false, title: '✳ repo-ab/mac' };
+  assert.equal(hcTabLabel({ self: silent, name: 'my-mac-local-quiet-comet' }), 'repo-ab: build');
 });
 
 test('title を読めなければ、`<リポジトリ>-XX` の形の名前か、リポジトリの名前を付ける', () => {

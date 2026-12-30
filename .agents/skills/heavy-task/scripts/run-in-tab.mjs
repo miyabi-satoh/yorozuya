@@ -424,7 +424,9 @@ function ownerName(cwd) {
   if (tabTool() === 'hc') {
     try {
       const self = hc('get', process.env.HC_TERMINAL_ID);
-      const name = self.status?.app === 'claude-code' && /^([^/\s]+)\/[^/\s]+$/.exec(self.title ?? '')?.[1];
+      // 状態を知らせない claude は、status が無く、title の名前の前に印が付く（restart-sessions の lib/hc.mjs の unmarked）。
+      const [, mark, title] = /^([◐◑✳] )?(.*)$/s.exec(self.title ?? '');
+      const name = (mark || self.status?.app === 'claude-code') && /^([^/\s]+)\/[^/\s]+$/.exec(title)?.[1];
       if (name) return name;
     } catch {
       // 名前を引けなくても、処理は流す。

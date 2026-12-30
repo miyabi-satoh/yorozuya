@@ -23,6 +23,7 @@ import {
   hcError,
   hcErrorKind,
   isClaude,
+  isWorking,
   lastStartNote,
   liveNames,
   machineOf,
@@ -34,6 +35,8 @@ import {
   SEND_REFUSED,
   sessionOf,
   settledDraft,
+  shellQuote,
+  silentNote,
   sleep,
   startClaude,
   statusOf,
@@ -101,8 +104,6 @@ if (guideProblem) skip(guideProblem);
 
 // --- ここから後戻りできない ---
 
-// 案内に載せるコマンドの引数。シェルに貼っても $ や ` が展開されないよう、POSIX のシングルクォートで包む（中の ' は '\'' にする）。
-const shellQuote = (value) => `'${String(value).replace(/'/g, `'\\''`)}'`;
 const request = restartRequest(sent);
 // 起動の --model・--effort は旧の端末から引き継ぐ（/model で後から変えた分は引き継げない）。
 const flags = claudeFlagsOf(info);
@@ -130,11 +131,11 @@ if (!prompt(target, '/exit')) {
 
 // 終わったかは、端末が終わったか（claude が端末のプログラム）、前景が claude でなくなったか（シェルに戻った）で見る。
 let after = null;
-let wasWorking = statusOf(info) === 'working';
+let wasWorking = isWorking(info);
 for (let i = 0; i < 60; i += 1) {
   sleep(1);
   const now = terminalInfo(target);
-  if (now && statusOf(now) === 'working') wasWorking = true;
+  if (now && isWorking(now)) wasWorking = true;
   if (now && !isClaude(now)) {
     after = now;
     break;
@@ -170,6 +171,8 @@ if (started.result === 'exited') fail(`新しい端末 ${created} の claude が
 // 一覧の行を新しい端末へ移す（親子のつながりと作業の題を、立て直した後のセッションへ引き継ぐ）。記録できなくても立て直しは進める。
 moveRow({ from: target, to: created, sid, name: newName }, log);
 if (started.result === 'blocked') fail(`新しい端末 ${created} がダイアログで止まっている。端末で答えてもらえば、資料を読み始める`);
+const silent = silentNote(created, sessionOf(terminalInfo(created)));
+if (silent) log(silent);
 if (started.result !== 'started') {
   fail(`起動はしたが資料を読み始めたのを確かめられない。'hc read ${created}' で見て、入力欄に依頼が残っていれば 'hc keys ${created} enter'、空なら「${request}」と打つ`);
 }
