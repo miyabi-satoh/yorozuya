@@ -13,7 +13,7 @@
 
 import { basename, isAbsolute } from 'node:path';
 
-import { DIALOG_STOP_MESSAGE, dialogOpen, draftPresentMessage, selfBackgroundStopMessage } from './lib/screen.mjs';
+import { DIALOG_STOP_MESSAGE, dialogOpen, draftPresentMessage, draftUnreadableMessage, selfBackgroundStopMessage } from './lib/screen.mjs';
 import { reporter } from './lib/cli.mjs';
 import { handoffProblem, selfRestartArgs } from './lib/handoff.mjs';
 import {
@@ -81,8 +81,8 @@ if (name && taken.has(name)) skip(`名前 ${name} はほかの端末が使用中
 const screen = readScreen(self);
 if (dialogOpen(screen)) skip(DIALOG_STOP_MESSAGE);
 // 入力欄の書きかけは、旧の端末と一緒に消える。薄字の候補は手番の間は出ないので、呼び出し元が作業中の今は、字があれば書きかけとみなす。
-// 入力欄を読めないときは止めない（書きかけがあると分かったときだけ止める）。
 const draft = draftFromHcScreen(screen);
+if (draft === null) skip(draftUnreadableMessage(`自分の端末 ${self}`, '端末', hcError()));
 if (draft) skip(draftPresentMessage(`自分の端末 ${self}`, draft));
 
 if (!allowBackground) {
