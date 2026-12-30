@@ -87,6 +87,11 @@ test('設定に書いたものと既定を重いとみなす', () => {
     'docker buildx bake',
     "# don't skip this\njust ci",
     "echo ok # it's fine\njust ci",
+    'pnpm test --help',
+    'just ci --help',
+    'cargo run -- --version',
+    'cargo install ripgrep --version 14.0',
+    'npx playwright test --reporter=list',
   ]) {
     assert.equal(heavy(bash(command)), true, command);
   }
@@ -130,6 +135,10 @@ test('引用・heredoc・here-string の中の語や、軽いものは見逃す'
     'git commit -m "herdr pane run w1:p1 just ci を足す"',
     'herdr pane run w1:p1 "just fmt"',
     'herdr pane read w1:p1',
+    'cargo build --help',
+    'cargo test --version 2>&1 | head -1',
+    'npx playwright test --list',
+    'pnpm exec playwright test e2e/a.spec.ts --list > list.txt',
   ]) {
     assert.equal(heavy(bash(command)), false, command);
   }
@@ -359,7 +368,7 @@ test('止める理由は、流す先に合わせて案内する', () => {
   const project = projectWith(JSON.stringify({ heavy: ['just ci'], resident: ['just serve'] }));
   assert.match(hookIn(home, project, 'just ci').permissionDecisionReason, /^重い処理は、hc の別の端末[\s\S]*見つけた重い処理: just ci[\s\S]*run-in-tab\.mjs/);
   assert.match(hookIn(home, project, 'just ci', { env: { HC_TERMINAL_ID: '' } }).permissionDecisionReason, /^重い処理は、[\s\S]*heavy-queue\.cjs run --/);
-  assert.match(hookIn(home, project, 'hc run --on my-mac -- just ci').permissionDecisionReason, /^重い処理は、ほかのマシンへ直に送らず/);
+  assert.match(hookIn(home, project, 'hc run --on my-mac -- just ci').permissionDecisionReason, /^重い処理は、ほかのマシンへ直に送らず[\s\S]*--timeout/);
 });
 
 test('並ぶ形は通す。すぐ始まらないときだけ、前景を止めて run_in_background を求める', () => {
@@ -439,6 +448,9 @@ test('bash -c・スクリプトのファイル・heredoc で書いたスクリ�
   assert.deepEqual(found('zsh -lc "just ci"'), ['just ci']);
   assert.deepEqual(found('bash x.sh'), ['cargo build']);
   assert.deepEqual(found('./x.sh a'), ['cargo build']);
+  for (const command of ['bash -n x.sh', 'sh -en x.sh', "bash -n -c 'cargo build'"]) assert.deepEqual(found(command), [], `構文を調べるだけ: ${command}`);
+  assert.deepEqual(found('bash x.sh -n'), ['cargo build'], 'スクリプトに渡す -n は別');
+  assert.deepEqual(found('bash --norc x.sh'), ['cargo build']);
   assert.deepEqual(found("cat > y.sh <<'E'\njust ci\nE\nbash y.sh"), ['just ci']);
   assert.deepEqual(found('bash light.sh'), []);
   assert.deepEqual(found('source x.sh'), [], '関数を読み込むだけのことが多いので見ない');
@@ -465,6 +477,7 @@ test('設定に無い just のレシピは、流れるコマンドで見る', { 
   const found = (command) => heavySegments(command, project, () => true, segmentContext(dir, project)).map(({ key }) => key);
   assert.deepEqual(found('just release'), ['just release']);
   assert.deepEqual(found('just fmt'), []);
+  for (const command of ['just release 2>&1 | tail', 'just release > x.log', 'just release > x.log 2>&1']) assert.deepEqual(found(command), ['just release'], command);
 });
 
 test('列に並ぶか・種類の名前・動き続けるものを見分ける', () => {

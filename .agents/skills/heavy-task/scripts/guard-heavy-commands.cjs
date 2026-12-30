@@ -41,7 +41,8 @@ function outsideReason(segments, tool = tabTool(), dir) {
       '重い処理は、ほかのマシンへ直に送らず、そのマシンの列に並ばせてください。直に送ると、向こうで実行中の処理に重なります。',
       names,
       'そのマシンのセッションに依頼するか、向こうの列を通して流します:',
-      `hc run --on <マシン> --cwd <向こうのフォルダー> -- node <向こうのホーム>/.claude/skills/heavy-task/scripts/heavy-queue.cjs run -- '<コマンド>'`,
+      `${process.platform === 'win32' ? 'MSYS_NO_PATHCONV=1 ' : ''}hc run --on <マシン> --cwd <向こうのフォルダー> --timeout <順番待ちも含めた見込みの秒> -- node <向こうのホーム>/.claude/skills/heavy-task/scripts/heavy-queue.cjs run -- '<コマンド>'`,
+      '--timeout を過ぎると終了コード 124 で戻りますが、処理は向こうで続いています。流し直さず、`hc wait <出た address> --timeout <秒>` で待ち直し、`ended` が true になったら `exit_code` を見ます。',
     ].join('\n');
   }
   if (!tool) {
@@ -90,7 +91,7 @@ async function decide(input, projectDir) {
   let long = null;
   for (const { sent, via } of commandSegments(command, { cwd })) {
     // 別の端末やほかのマシンの中で並ぶものは、ここでは待たず、長さも分からない。
-    const fields = sent && !via && queue.describe({ command: sent.command, root: sent.cwd ?? cwd });
+    const fields = sent && !via && queue.describe({ command: sent.command, root: sent.cwd ?? cwd, expectMs: sent.expectMinutes * queue.MINUTE });
     if (!fields) continue;
     const why = !input.tool_input.run_in_background && queue.wouldWait(fields);
     if (why) return { permissionDecision: 'deny', permissionDecisionReason: waitReason(why) };

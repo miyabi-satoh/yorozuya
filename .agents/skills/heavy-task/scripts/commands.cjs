@@ -270,6 +270,9 @@ function innerOf(words, segment, quotes, cwd) {
     return first && !LOCAL_HOST.test(first) ? { text: after(1), via: 'remote', cwd: null } : null;
   }
   if (SHELLS.has(tool)) {
+    // sh の -n は、構文を調べるだけで流さない。
+    const options = words.slice(1, words.findIndex((word, i) => i > 0 && !/^[-+]/.test(word)) >>> 0);
+    if (!/^(?:pwsh|powershell)$/.test(tool) && options.some((word) => /^-[A-Za-z]*n[A-Za-z]*$/.test(word))) return null;
     const at = words.findIndex((word, i) => i > 0 && (/^-[a-z]*c$/.test(word) || /^-Command$/i.test(word)));
     if (at > 0) {
       const { text, one } = tail(segment, quotes, offset + at + 1, /^$/);
@@ -469,12 +472,20 @@ function segmentContext(cwd, sessionConfig) {
 // 設定に無い just のレシピは、流れるコマンド（依存するレシピを含む）を just に出させて見る。設定への書き忘れで素通りしないように。
 // --dry-run は、レシピを流さずにコマンドを標準エラーへ出す。
 function justCommands(words, cwd) {
-  if (words[0] !== 'just' || !cwd || !words[1] || words[1].startsWith('-')) return '';
-  const result = spawnSync('just', ['--dry-run', ...words.slice(1)], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 2000 });
+  const args = withoutOutput(words).slice(1);
+  if (words[0] !== 'just' || !cwd || !args[0] || args[0].startsWith('-')) return '';
+  const result = spawnSync('just', ['--dry-run', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 2000 });
   return result.status === 0 ? result.stderr : '';
 }
 
 const isVm = (words) => /(?:^|[\\/])vm\.(?:sh|ps1)(?:\s|$)|^just \S*-vm(?:\s|$)/.test(words.join(' '));
+
+// 版・使い方・テストの一覧を出すだけで、仕事をしない形。値を取る --version（cargo install x --version 1.2）は仕事をするので、最後の語のときだけ版とみなす。引数をスクリプトやレシピに渡す道具（pnpm test --help・just など）は、先で何が動くか分からないので除く。
+const TASK_RUNNERS = /^(?:just|make|(?:pnpm|npm|yarn|bun)(?!.* (?:exec|dlx) ))(?=\s|$)/;
+function isInfo(words) {
+  const line = withoutOutput(words).join(' ').replace(/ -- .*$/, '');
+  return (/ --(?:help(?=\s|$)|version$)/.test(line) && !TASK_RUNNERS.test(line)) || /(?:^|\s)playwright test(?=\s).* --list(?=\s|$)/.test(line);
+}
 
 // 仕事をデーモンにさせ、CPU が自分の子孫に出ないもの。up は、開いたまま見るのに使うことが多いので入れない（CPU で見る）。
 const isOutside = (words) => /^docker(?:-compose)?(?=\s)(?!.*\sup(?:\s|$))/.test(words.join(' '));
@@ -497,7 +508,7 @@ function heavySegments(command, config, prePush, context) {
     const git = gitCommand(segment.words, segment.cwd);
     const current = context ? context.configAt(git.cwd) : config;
     const first = (matchers) => matchers.reduce((key, match) => key ?? match(git.words), null);
-    if (isListed('light', segment, context, config)) continue;
+    if (isListed('light', segment, context, config) || isInfo(git.words)) continue;
     let key = first(current.resident) ?? first(current.heavy);
     if (key === null && current.defaults) {
       const pushDir = gitPushDir(segment.words);

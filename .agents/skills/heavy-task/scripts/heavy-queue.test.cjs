@@ -241,6 +241,18 @@ test('ふだんの長さを覚え、短いと分かった処理を短い処理�
   assert.equal(describe('cargo test 2>&1 | tail -40\ncargo build').usualMs, undefined, '後ろの行まで見分ける');
 });
 
+test('記録がそろうまでは、--expect の普段の長さが3分を超えていれば大きい処理とみなす', () => {
+  const dir = { home: home() };
+  const size = (minutes) => queue.describe({ command: 'cargo build', root: dir.home, expectMs: minutes * MINUTE }, dir).size;
+  const once = () => ran(queue.describe({ command: 'cargo build', root: dir.home }, dir), dir, { ms: 1000, code: 0 });
+  once();
+  assert.equal(size(60), 'big', 'すぐ終わった1回だけでは、短い処理にしない');
+  assert.equal(size(6), 'small', '--expect は普段の2倍を書く');
+  assert.equal(size(undefined), 'small');
+  for (let i = 0; i < 4; i += 1) once();
+  assert.equal(size(60), 'small', '5回そろえば、記録で決める');
+});
+
 // push を重い処理とする設定のある git のリポジトリと、その worktree を作る。
 function repository() {
   const dir = { home: home() };
@@ -355,6 +367,17 @@ test('既定では2つまで同時に始まり、3つめは待つ', async () => 
   assert.equal((await take('cargo build')).state, 'running');
   assert.equal((await take('cargo test')).state, 'running');
   assert.equal(await take('cargo clippy'), undefined);
+});
+
+test('順番を待つ間に作業フォルダーが消えたら、列から外れて、そう分かる理由で止まる', async () => {
+  const dir = { home: home({ big: 1 }) };
+  const root = path.join(dir.home, 'worktree');
+  fs.mkdirSync(root);
+  await queue.takeTurn({ command: 'cargo build', root: dir.home }, { options: dir });
+  const turn = queue.takeTurn({ command: 'cargo test', root }, { options: dir, deadline: Date.now() + 5000 });
+  setTimeout(() => fs.rmSync(root, { recursive: true }), 60);
+  await assert.rejects(turn, /作業フォルダーが無い/);
+  assert.equal(queue.read(dir).length, 1);
 });
 
 test('待つのをやめたら、列から外れる', async () => {
