@@ -179,7 +179,7 @@ test('状態を知らせないままの claude だけを、2回見てから伝�
   };
   const [text, waits] = note(silent, silent);
   assert.ok(text.startsWith('t9 '));
-  assert.ok(text.endsWith("「hc run --bg --no-parent --cwd '/w' -- claude '--model' 'opus' --resume s1」"));
+  assert.ok(text.endsWith("「hc run --bg --no-parent --cwd '/w' --name knowledge-4b -- claude '--model' 'opus' --resume s1」"));
   assert.ok(noteOf('linux/t9', silent, silent)[0].includes("--no-parent --on linux --cwd '/w'"));
   assert.equal(waits, 1);
   assert.deepEqual(note(silent, { reported: true, title: 'repo-ab/mac' }), ['', 1]);

@@ -29,6 +29,7 @@ import {
   noSessionMessage,
   notClaudeMessage,
   readScreen,
+  resumeCommand,
   selfId,
   sessionOf,
   silentNote,
@@ -85,20 +86,20 @@ if (!allowBackground) {
   }
 }
 
+// 起動の --model・--effort は旧の端末から引き継ぐ（/model で後から変えた分は引き継げない）。
+const flags = claudeFlagsOf(info);
 const steps = selfRestartSteps({
   where: `hc の端末 ${self}`,
   sid,
   close: `'hc kill ${self}' のあと 'hc rm ${self}' で前セッションの端末を閉じる`,
   old: '旧の端末',
   // 動き出した後は旧の端末が閉じられるので、状態を知らせない claude（lib/hc.mjs の silentNote）かは、新セッションに見させる。
-  also: `。'hc get --json "$HC_TERMINAL_ID"' の reported が false なら、状態が hc に伝わらず、問いが入力待ちとして出ないので、claude を終わらせて 'claude --resume' で起動し直すと直ることも伝える`,
+  also: `。'hc get --json "$HC_TERMINAL_ID"' の reported が false なら、状態が hc に伝わらず、問いが入力待ちとして出ないので、claude を終わらせてから「${resumeCommand({ cwd, name, flags })}」で起動し直すと直ることも、セッションID を入れて伝える`,
 });
 const { path: sent, error: guideProblem } = attachGuide(handoff, note, steps);
 if (guideProblem) skip(guideProblem);
 
 const request = selfRestartRequest(sent);
-// 起動の --model・--effort は旧の端末から引き継ぐ（/model で後から変えた分は引き継げない）。
-const flags = claudeFlagsOf(info);
 if (flags.length) log(`旧の端末の起動の引数を引き継ぐ: ${flags.join(' ')}`);
 const created = startClaude({ cwd, name, request, replaces: info.address, flags });
 if (lastStartNote()) log(lastStartNote());

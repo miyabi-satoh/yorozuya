@@ -532,6 +532,12 @@ export function waitForStart(t, seconds = 60) {
   return { result: 'unknown' };
 }
 
+// 終わらせた claude の会話を、同じ場所・名前・引数（claudeFlagsOf）の新しい端末で開き直すコマンド。
+export function resumeCommand({ machine, cwd, name, flags, sid }) {
+  const options = [...(machine ? ['--on', machine] : []), '--cwd', shellQuote(cwd), ...(name ? ['--name', name] : [])];
+  return ['hc run --bg --no-parent', ...options, '-- claude', ...flags.map(shellQuote), '--resume', sid || '<セッションID>'].join(' ');
+}
+
 // 起動した claude が、hc に状態を知らせないまま動いていれば、呼び出し元に伝える文。知らせていれば ''。
 // Claude Code は、起動のときに端末が OSC 7501 を受けるかを1回だけ問い合わせ、2秒以内に返事を読めないと、終わるまで状態を知らせない（負荷の高いマシンで起きる。
 // anthropics/claude-code #110826）。知らせないと、ユーザーへの問いが入力待ち（blocked）として出ない。直すには起動し直すしかない。
@@ -543,9 +549,8 @@ export function silentNote(t, sid, { get = terminalInfo, wait = sleep } = {}) {
   wait(5);
   const info = get(t);
   if (!isSilent(info)) return '';
-  const on = machineOf(t);
-  const args = [...(on ? ['--on', on] : []), '--cwd', shellQuote(cwdOf(info)), '--', 'claude', ...claudeFlagsOf(info).map(shellQuote), '--resume', sid || '<セッションID>'];
-  return `${t} の claude は hc に状態を知らせていないので、ユーザーへの問いが入力待ちとして出ない。会話を引き継いで起動し直すなら、作業の切れ目に終わらせてから「hc run --bg --no-parent ${args.join(' ')}」`;
+  const command = resumeCommand({ machine: machineOf(t), cwd: cwdOf(info), name: info.name, flags: claudeFlagsOf(info), sid });
+  return `${t} の claude は hc に状態を知らせていないので、ユーザーへの問いが入力待ちとして出ない。会話を引き継いで起動し直すなら、作業の切れ目に終わらせてから「${command}」`;
 }
 
 // 端末を閉じる。kill は終わるまで待って結果を返す（実測）が、kill が失敗しても rm は試す（既に終わっていれば rm だけで済む）。
