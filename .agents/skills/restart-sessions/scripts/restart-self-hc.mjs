@@ -94,7 +94,7 @@ const steps = selfRestartSteps({
   close: `'hc kill ${self}' のあと 'hc rm ${self}' で前セッションの端末を閉じる`,
   old: '旧の端末',
   // 動き出した後は旧の端末が閉じられるので、状態を知らせない claude（lib/hc.mjs の silentNote）かは、新セッションに見させる。
-  also: `。'hc get --json "$HC_TERMINAL_ID"' の reported が false なら、状態が hc に伝わらず、問いが入力待ちとして出ないので、claude を終わらせてから「${resumeCommand({ cwd, name, flags })}」で起動し直すと直ることも、セッションID を入れて伝える`,
+  also: `。'hc get --json "$HC_TERMINAL_ID"' の reported が false なら、状態が hc に伝わらず、問いが入力待ちとして出ないので、claude を終わらせてから、このマシンで「${resumeCommand({ cwd, name, flags, sid: '<新セッションのID>' })}」を実行すると直ることも伝える（<新セッションのID> は、前セッションのものでなく、$CLAUDE_CODE_SESSION_ID の値に置き換える）`,
 });
 const { path: sent, error: guideProblem } = attachGuide(handoff, note, steps);
 if (guideProblem) skip(guideProblem);
