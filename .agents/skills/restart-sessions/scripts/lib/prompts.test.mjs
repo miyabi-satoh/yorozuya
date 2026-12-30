@@ -128,6 +128,13 @@ test('依頼の引数だけに足し、オプションの値や依頼の無い�
   assert.ok(!guided(['claude', '--allowedTools', 'Bash', 'Edit']));
   assert.deepEqual(appendChildGuide(['claude', '作業して。'], null), ['claude', '作業して。 途中経過は送らない。問いはこのペインで聞き、答えを待つ。']);
   assert.deepEqual(appendChildGuide(['claude', '--resume', 'abc'], null), ['claude', '--resume', 'abc']);
+  // - で始まる依頼は、区切りを挟んで渡す。
+  const dashed = appendChildGuide(['claude', '--model', 'opus', '- テストを直す\n- PR を出す'], null);
+  assert.deepEqual(dashed.slice(0, 4), ['claude', '--model', 'opus', '--']);
+  assert.ok(dashed.length === 5 && dashed[4].startsWith('- テストを直す\n- PR を出す 途中経過は送らない。'));
+  assert.deepEqual(appendChildGuide(['claude', '--', '- 直す'], null).slice(0, 2), ['claude', '--']);
+  assert.equal(appendChildGuide(['claude', '--', '- 直す'], null).length, 3);
+  for (const args of [['--append-system-prompt=be concise'], ['--append-system-prompt', '- 短く']]) assert.deepEqual(appendChildGuide(['claude', ...args], null), ['claude', ...args]);
   const program = ['claude', '作業して。'];
   appendChildGuide(program, '/home/me');
   assert.deepEqual(program, ['claude', '作業して。']);

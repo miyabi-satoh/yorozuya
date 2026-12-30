@@ -209,6 +209,11 @@ test('消えたと記録すると伝えた印が外れ、開き直しても外�
     applyOp(db, 'apply', { reopen: [{ id, ...mac('t2', 'a') }] });
     assert.equal(getRow(db, id).vanished_at, null);
     assert.equal(getRow(db, id).seen_at, null);
+    // 消えたと記録する前に別の端末へ移った行は、名前と作業フォルダーも移り、伝えた印は残る。
+    applyOp(db, 'seen', { ids: [id] });
+    applyOp(db, 'apply', { reopen: [{ id, ...mac('t9', 'a'), name: 'again', cwd: '/other' }] });
+    const { terminal, name, cwd, seen_at } = getRow(db, id);
+    assert.deepEqual([terminal, name, cwd, Boolean(seen_at)], ['t9', 'again', '/other', true]);
   });
 });
 

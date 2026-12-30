@@ -12,7 +12,7 @@ export const hasTerminal = (keys, { machine, terminal }) => keys.has(key(machine
 export const withTitle = (name, row) => `${name}${row.title ? `「${row.title}」` : ''}`;
 
 // 行の状態。live は liveClaudeTerminals の要素（マシン・端末で引く）、connected はつながっているマシン（canonicalHost）。
-// - live: 端末が生きていて claude が動いている（terminal に hc の様子）。
+// - live: 端末が生きていて claude が動いている（terminal に hc の様子）。別の端末で見つけた行は moved も付く（stateReader）。
 // - ended: 最終報告がある。undelivered は要約に「返信は未達」、closeFailed は閉じられなかった記録があって、端末がまだ生きているか、（止めた記録が無く）生きているかを決められない。
 // - stopped: 親か hub が止めた。
 // - vanished: 報告の無いまま端末が消えた（fresh は今回見つけたもの。記録する）。
@@ -33,10 +33,18 @@ export function rowState(row, live, connected, unsure = new Set()) {
 }
 
 // 行から rowState を引く関数を作る。
-function stateReader({ liveTerminals, connected, unsure }) {
+// 端末が消えた行のセッションが、どの行のものでもない端末で動いていれば（別の端末で `claude --resume` した）、そちらへ移ったものとして live にし、moved を付ける。
+function stateReader({ rows, liveTerminals, connected, unsure }) {
   const unsureKeys = terminalKeys(unsure);
   const live = new Map(liveTerminals.map((t) => [key(t.machine, t.terminal), t]));
-  return (row) => rowState(row, live, connected, unsureKeys);
+  const owned = terminalKeys(rows);
+  const strays = liveTerminals.filter((t) => t.sid && !hasTerminal(owned, t));
+  return (row) => {
+    const state = rowState(row, live, connected, unsureKeys);
+    if (!state.fresh) return state;
+    const terminal = strays.find((t) => t.sid === row.sid) ?? strays.find((t) => row.past_sids?.includes(t.sid));
+    return terminal ? { kind: 'live', terminal, moved: true } : state;
+  };
 }
 
 // 親が生きているか（結果を受け取れるか）。つながっていないマシンの親は、生きているものとして扱う（分からないものを「いない」と言わない）。
@@ -46,22 +54,30 @@ function parentAlive(parent, states) {
   return state ? state.kind === 'live' || state.kind === 'unknown' : isOpen(parent);
 }
 
+// 親が最終報告を残す前に子が終わったか。親は子の結果を受けてから終わっている。
+const endedBefore = (row, parent) => Boolean(parent?.ended_at) && row.ended_at < parent.ended_at;
+
 // rows は一覧の行（snapshot）、liveTerminals は liveClaudeTerminals の結果、hubId は hub の行の id。
 // 返すのは、行ごとの状態と、hub の見出しごとの行と、一覧へ書くこと（apply の引数）。
 export function judge({ rows, liveTerminals, connected, hubId = null, unsure = [] }) {
-  const stateOf = stateReader({ liveTerminals, connected, unsure });
+  const stateOf = stateReader({ rows, liveTerminals, connected, unsure });
   const byId = new Map(rows.map((row) => [row.id, row]));
   const states = new Map(rows.map((row) => [row.id, stateOf(row)]));
   // 行のある端末は足さない（閉じられずに残った、終わった行の端末も含む）。伝え済みで材料に無い行の端末は、一覧の側（ensureRow）がセッションIDで見つけて足さない。
   const known = new Set(rows.map((row) => key(row.machine, row.terminal)));
+  const movedTo = terminalKeys([...states.values()].filter((state) => state.moved).map((state) => state.terminal));
   const apply = { ensure: [], reopen: [], sids: [], vanished: [], seen: [] };
   const report = { vanished: [], closeFailed: [], orphans: [], finished: [] };
 
   for (const t of liveTerminals) {
-    if (!known.has(key(t.machine, t.terminal))) apply.ensure.push({ sid: t.sid, machine: t.machine, terminal: t.terminal, name: t.name, cwd: t.cwd });
+    if (!known.has(key(t.machine, t.terminal)) && !movedTo.has(key(t.machine, t.terminal))) apply.ensure.push({ sid: t.sid, machine: t.machine, terminal: t.terminal, name: t.name, cwd: t.cwd });
   }
   for (const row of rows) {
     const state = states.get(row.id);
+    if (state.moved) {
+      const { sid, machine, terminal, name, cwd } = state.terminal;
+      apply.reopen.push({ id: row.id, sid, machine, terminal, name, cwd });
+    }
     if (state.kind === 'live' && state.terminal.sid && state.terminal.sid !== row.sid) apply.sids.push({ id: row.id, sid: state.terminal.sid });
     if (state.kind === 'vanished' && state.fresh) apply.vanished.push(row.id);
     // 消えたと記録した後に端末が見えた（マシンとのつながりが一時切れていた）なら、一覧の側で開き直す。
@@ -83,9 +99,9 @@ export function judge({ rows, liveTerminals, connected, hubId = null, unsure = [
     } else if (state.kind === 'live' && row.parent != null && !parentAlive(parent, states)) {
       report.orphans.push(entry);
     } else if (state.kind === 'ended') {
-      // 親がセッションで生きていれば、結果は親へ返っている（hub 自身が親なら SendMessage で受けている）。伝えずに伝えたことにする。
+      // 親がセッションで生きていれば、結果は親へ返っている（hub 自身が親なら SendMessage で受けている）。親が後から終わったときも同じ。伝えずに伝えたことにする。
       // ただし to_user の印（親でないセッションから受けた依頼の結果）があれば、親は結果を使わないので、ユーザーへ伝える。
-      const toUser = row.parent == null || state.undelivered || Boolean(row.to_user) || (row.parent !== hubId && !parentAlive(parent, states));
+      const toUser = row.parent == null || state.undelivered || Boolean(row.to_user) || (row.parent !== hubId && !parentAlive(parent, states) && !endedBefore(row, parent));
       if (toUser) report.finished.push(entry);
       else apply.seen.push(row.id);
     } else if (state.kind === 'stopped') {
@@ -98,7 +114,7 @@ export function judge({ rows, liveTerminals, connected, hubId = null, unsure = [
 
 // 子の一覧（--children）。親が自分の子の様子を見るためのもので、伝えたかどうかは見ない。
 export function judgeChildren({ children, liveTerminals, connected, unsure = [] }) {
-  const stateOf = stateReader({ liveTerminals, connected, unsure });
+  const stateOf = stateReader({ rows: children, liveTerminals, connected, unsure });
   return children.map((row) => ({ row, state: stateOf(row) }));
 }
 

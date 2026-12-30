@@ -31,7 +31,7 @@ import { basename } from 'node:path';
 import { reporter } from './lib/cli.mjs';
 import { appendChildGuide } from './lib/prompts.mjs';
 import { addUnlisted, listedAsClaude, refOf, requireFleet, rowAt, sameTerminal, selfWho, splitAddress } from './lib/fleet.mjs';
-import { loadConfig } from './lib/config.mjs';
+import { expandHome, loadConfig } from './lib/config.mjs';
 import { CLAUDE_NAME, cwdForMachine, execStdout, folderExists, hc, hcError, hcErrorKind, machineHome, NAME_PATTERN, noTerminalsMessage, sessionOf, shellArgv, sleep, slugName, terminalInfo, waitForStart } from './lib/hc.mjs';
 import { badMemoryMinReason, candidatesFor, choose, gitBlocker, loadPlacement, oneSessionPerMachine, parseProbe, PROBE_SCRIPT, sameMachineBlocker } from './lib/placement.mjs';
 import { callRegistryLogged } from './lib/registry-client.mjs';
@@ -55,6 +55,8 @@ for (let i = 0; i < dash; i += 1) {
 }
 if (!opts.title?.trim()) skip(`--title（作業の題）が要る。${USAGE}`);
 if (!opts.cwd) skip(`--cwd が要る。${USAGE}`);
+// 引用符で囲んだ ~ は、シェルが展開せずに渡ってくる。
+opts.cwd = expandHome(opts.cwd, os.homedir());
 if (!/^(\/|[A-Za-z]:[\\/])/.test(opts.cwd)) skip(`--cwd は絶対パスにする: ${opts.cwd}`);
 if (!CLAUDE_NAME.test(program[0] ?? '')) skip(`-- の後は claude の起動にする（${program[0] ?? '空'}）`);
 
@@ -100,7 +102,7 @@ if (auto) {
   targetHomeDir = picked.home;
 }
 const targetHost = opts.on ? map.byName.get(opts.on) : map.local;
-if (!targetHost) skip(`hc のマシン ${opts.on} が無い（hc machine ls）`);
+if (!targetHost) skip(`hc のマシン ${opts.on} が無い。渡せるのは ${[...map.byName.keys()].join('・') || '（つないだマシンが無い）'}。このマシン（${map.local}）で起動するなら --on を付けない`);
 if (!map.connected.has(targetHost)) skip(`マシン ${opts.on} につながっていない`);
 const blocker = blockerOn(targetHost);
 if (blocker) skip(`${opts.on ?? 'このマシン'} では起動しない: ${blocker}。${sameMachineAdvice()}`);
