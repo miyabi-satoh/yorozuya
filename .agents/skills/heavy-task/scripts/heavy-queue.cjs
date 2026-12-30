@@ -8,7 +8,7 @@
 // 始める決まり:
 // - 枠。合わせて2つまでで、そのうち VM を使う処理は1つまで。始めてから終わるまで枠を使う。
 // - 設定の big を 1 にしたマシンでは、大きい処理（ふだん SMALL_MS より長いか、長さの分からないもの）を1つずつにし、もう1つの枠は短い処理だけが使う。
-// - 待っている処理があれば、動いている処理の CPU の使い方を1分ごとに測り、ほとんど使っていないものは枠を空けたものとして数える。
+// - 待っている処理があれば、動いている処理の CPU の使い方を1分ごとに測り、2回続けてほとんど使っていないものは枠を空けたものとして数える。
 // - ディスクの空きが下限を切っている間は、大きい処理を始めない。
 // ADR: 2つまで重ねる。1つずつでは、長い処理（VM の確認は1時間近くかかることがある）の後ろで、数分のビルドや push がどれも待つため。
 // 重ねると CPU を取り合い、時間切れでテストが落ちることがある（2026-12-23 に、16 GiB のマシンで、ほかのビルドと重なって CPU の空きが 0% になり、
@@ -126,8 +126,9 @@ function configOf(options = {}) {
 }
 
 // --- 列 ---
-// 1件: { id, seq, rank?, state: waiting|running, process, size, vm, outside?, keys, run, kind?, loose?, repo, what, label, root, session, name, since, started?, expectEnd?, besideVm?, vmStopped?, idleAt?, also?, note? }
+// 1件: { id, seq, rank?, state: waiting|running, process, size, vm, outside?, keys, run, kind?, loose?, repo, what, label, root, session, name, since, started?, expectEnd?, besideVm?, vmStopped?, quietAt?, idleAt?, also?, note? }
 // also は、同じ枠で流しているほかの受け持ちのプロセス（並んだ処理の中から作ったタブ。process の子孫にはならない）。
+// quietAt は、CPU をほとんど使っていないと測った時刻。続けてもう1回そう測ったら、枠を空けた時刻を idleAt に書く（markIdle）。
 // besideVm は、VM の実行中に始めた短い処理の印（lowered）。
 
 const isJob = (job) => job && typeof job.id === 'string' && Number.isInteger(job.process) && typeof job.seq === 'number';
@@ -466,14 +467,24 @@ function idleJobs(jobs, before, after) {
     .map(({ id }) => id);
 }
 
-// 測った結果を列に書く。また動き出したものは、枠を使うものに戻す。
+// 測った結果を列に書く。枠を空けるのは、重ならない2回の間で続けてほとんど使っていなかったもの。また動き出したものは、1回で枠を使うものに戻す。
+// ADR: 1回では決めない。長く動いたプロセスが測る直前に終わると、その間に使った CPU はどのプロセスにも残らず、2コアまでなら使っていないように
+// 見える（unseenLimit）。2026-12-30 に、release のビルドが終わったところで枠を空け、続く e2e がほかの2つと重なって時間切れになった。
 function markIdle(jobs, before, after, options = {}) {
   const idle = new Set(idleJobs(jobs, before, after));
-  if (!jobs.some((job) => idle.has(job.id) || job.idleAt !== undefined)) return;
+  if (!jobs.some((job) => idle.has(job.id) || job.quietAt !== undefined || job.idleAt !== undefined)) return;
   change(options, (current) => {
     for (const job of current.filter(isRunning)) {
-      if (idle.has(job.id)) job.idleAt = after.at;
-      else delete job.idleAt;
+      if (!idle.has(job.id)) {
+        delete job.quietAt;
+        delete job.idleAt;
+        continue;
+      }
+      // 前の回の終わりから、この回の始まりまで。測る処理が入れ替わると少し空くので、その分は続けて測ったものとみなす。
+      const gap = before.at - (job.quietAt ?? -Infinity);
+      if (isIdle(job, after.at) || (gap >= 0 && gap <= IDLE_FRESH_MS - IDLE_MS)) job.idleAt = job.quietAt = after.at;
+      // 前の回と重なる間を測ったとき（gap が負）は、同じプロセスの終わりを2回見ているかもしれないので、前の回のまま待つ。
+      else if (gap >= 0) job.quietAt = after.at;
     }
   });
 }

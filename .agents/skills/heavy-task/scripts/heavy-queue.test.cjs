@@ -150,7 +150,7 @@ test('待っている処理が測り、CPU を使わなくなった処理の枠�
   const first = await queue.takeTurn({ command: 'cargo build', root: dir.home }, { options: dir });
   let used = 0;
   let step = 0;
-  // 始めは CPU を使い、5回目に測るまでに待つだけになる。時刻を1分前にして、間隔を待たずに続けて測らせる。
+  // 始めは CPU を使い、5回目に測るまでに待つだけになる。枠が空くのは、続けて2回目の6回目。時刻を1分前にして、間隔を待たずに続けて測らせる。
   const sampleCpu = () => {
     step += 1;
     if (step <= 4) used += 300;
@@ -159,18 +159,60 @@ test('待っている処理が測り、CPU を使わなくなった処理の枠�
   queue.update(first.id, { started: 0 }, dir);
   const second = await queue.takeTurn({ command: 'cargo test', root: dir.home }, { options: { ...dir, sampleCpu }, deadline: Date.now() + 20_000 });
   assert.equal(second?.state, 'running');
-  assert.ok(step >= 5, `使っている間は始めない（${step} 回目で始めた）`);
+  assert.ok(step >= 6, `使っている間は始めない（${step} 回目で始めた）`);
 });
 
-test('また CPU を使い始めた処理は、枠を使うものに戻す', () => {
+// from 分から1分の間に used 秒使ったと測らせ、枠を空けた時刻（分）を返す関数を作る。
+function marker() {
   const dir = { home: home() };
   const mine = queue.join({ process: process.pid, size: 'big' }, dir);
   queue.start(mine.id, { ...dir, now: 0 });
-  const idleAt = () => queue.read(dir).find(({ id }) => id === mine.id).idleAt;
-  queue.markIdle(queue.read(dir), ...samples({ [process.pid]: 1 }), dir);
-  assert.equal(idleAt(), 2 * MINUTE);
-  queue.markIdle(queue.read(dir), ...samples({ [process.pid]: 60 }), dir);
-  assert.equal(idleAt(), undefined);
+  return (from, used) => {
+    const pair = samples({ [process.pid]: used }).map((sample) => ({ ...sample, at: sample.at + (from - 1) * MINUTE }));
+    queue.markIdle(queue.read(dir), ...pair, dir);
+    const { idleAt } = queue.read(dir).find(({ id }) => id === mine.id);
+    return idleAt === undefined ? null : idleAt / MINUTE;
+  };
+}
+
+test('続けて2回、CPU をほとんど使っていなければ枠を空け、また使い始めたら1回で戻す', () => {
+  const mark = marker();
+  assert.equal(mark(1, 1), null, '1回だけでは空けない');
+  assert.equal(mark(2, 60), null);
+  assert.equal(mark(3, 1), null, '間に使っていたら、数え直す');
+  assert.equal(mark(4, 1), 5);
+  assert.equal(mark(5, 1), 6, '空けた後は、測るたびに延ばす');
+  assert.equal(mark(6, 60), null);
+  assert.equal(mark(7, 1), null);
+});
+
+test('枠を空けるかは、重ならない、間の空きすぎない2回で決める', () => {
+  const overlapped = marker();
+  assert.equal(overlapped(1, 1), null);
+  assert.equal(overlapped(1.5, 1), null, '重なる間を測った2回では、1つのプロセスの終わりを2回見ていることがある');
+  assert.equal(overlapped(2.5, 1), 3.5);
+  const handed = marker();
+  handed(1, 1);
+  assert.equal(handed(2.5, 1), 3.5, '測る処理が入れ替わって少し空いても、続けて測ったものとみなす');
+  const apart = marker();
+  apart(1, 1);
+  assert.equal(apart(3, 1), null, '間が空きすぎたら、測っていない間に動いていたかもしれないので、数え直す');
+  assert.equal(apart(4, 1), 5);
+});
+
+test('長く動いたプロセスが測る直前に終わっても、枠を空けない', () => {
+  const dir = { home: home() };
+  const mine = queue.join({ process: process.pid, size: 'big' }, dir);
+  queue.start(mine.id, { ...dir, now: 0 });
+  const parents = { 77: process.pid, 78: process.pid };
+  // 1コアを使い続けたビルド（77）が消え、次のテスト（78）が始まる。
+  const sample = (at, idle, seconds) => ({ at: at * MINUTE, table: new Map(Object.entries({ [process.pid]: 0, ...seconds }).map(([pid, used]) => [Number(pid), { parent: parents[pid] ?? 1, seconds: used }])), machine: { cores: 8, idle, all: at * 480 } });
+  const steps = [sample(1, 420, { 77: 60 }), sample(2, 840, { 77: 120 }), sample(3, 1260, {}), sample(4, 1620, { 78: 120 })];
+  assert.deepEqual(queue.idleJobs(queue.read(dir), steps[1], steps[2]), [mine.id], '終わったビルドの CPU は見えない');
+  for (let i = 1; i < steps.length; i += 1) {
+    queue.markIdle(queue.read(dir), steps[i - 1], steps[i], dir);
+    assert.equal(queue.read(dir)[0].idleAt, undefined, `${i} 回目`);
+  }
 });
 
 test('測った値に、自分のプロセスの CPU とマシン全体の CPU が入る', () => {
