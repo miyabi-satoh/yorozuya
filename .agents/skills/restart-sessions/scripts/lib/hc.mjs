@@ -120,6 +120,12 @@ export function statusOf(info) {
   return typeof status === 'string' ? status : (status?.state ?? '');
 }
 
+// 作業中か。状態を知らせない claude は、title の印で見る。
+export const isWorking = (info) => statusOf(info) === 'working' || (info?.reported === false && /[◐◑]/.test(info.titleMark ?? ''));
+
+// 案内に載せるコマンドの引数。シェルに貼っても $ や ` が展開されないよう、POSIX のシングルクォートで包む（中の ' は '\'' にする）。
+export const shellQuote = (value) => `'${String(value).replace(/'/g, `'\\''`)}'`;
+
 // claude のプロセスを引くときに見る pid。前景（claude をシェルから起動したもの）を先に、次に端末のプログラム。
 // claude を端末のプログラムとして起動したものは、どのマシンも両方が claude 本体の pid と一致する（macOS・Linux・Windows で実測）。
 export const claudePids = (info) => [info?.foreground?.pid, info?.pid].filter(Number.isInteger);
@@ -501,7 +507,7 @@ export function markRestarting(t, on = true) {
 }
 
 // 起動した claude が依頼を受け取って動き出したか（startedOf は1回分の見方、waitForStart が待つ）。返すのは次のどれか。
-// - { result: 'started' }: working になった、またはターンが進んだ（短いターンは見る前に終わる）。状態を知らせない claude は、title の作業中の印で見る。
+// - { result: 'started' }: 作業中になった（isWorking）、またはターンが進んだ（短いターンは見る前に終わる）。
 // - { result: 'blocked' }: 起動の時のダイアログ（フォルダーの信頼など）で止まっている。答えれば依頼の文を読み始める。
 // - { result: 'exited', info }: claude が終わって端末が閉じた。
 // - { result: 'unknown' }: 時間内にどれにもならなかった。
@@ -510,10 +516,8 @@ export function markRestarting(t, on = true) {
 export function startedOf(info) {
   if (!info) return null;
   if (info.state === 'finished') return 'exited';
-  const status = statusOf(info);
-  if (status === 'working' || (Number.isInteger(info.turn) && info.turn > 0)) return 'started';
-  if (info.reported === false && /[◐◑]/.test(info.titleMark ?? '')) return 'started';
-  if (status === 'blocked') return 'blocked';
+  if (isWorking(info) || (Number.isInteger(info.turn) && info.turn > 0)) return 'started';
+  if (statusOf(info) === 'blocked') return 'blocked';
   return null;
 }
 
@@ -534,14 +538,14 @@ export function waitForStart(t, seconds = 60) {
 // 問い合わせの間は、知らせる claude にも印が付くので、間をあけて2回見る。
 // ADR: 自動では起動し直さない。依頼の作業を始めた後なので、途中で止めることになるため。
 export function silentNote(t, sid, { get = terminalInfo, wait = sleep } = {}) {
-  const silent = () => {
-    const info = get(t);
-    return info?.reported === false && Boolean(info.titleMark);
-  };
-  if (!silent()) return '';
+  const isSilent = (info) => info?.reported === false && Boolean(info.titleMark);
+  if (!isSilent(get(t))) return '';
   wait(5);
-  if (!silent()) return '';
-  return `${t} の claude は hc に状態を知らせていないので、ユーザーへの問いが入力待ちとして出ない。会話を引き継いで起動し直すなら、作業の切れ目に終わらせて 'claude --resume ${sid || '<セッションID>'}'`;
+  const info = get(t);
+  if (!isSilent(info)) return '';
+  const on = machineOf(t);
+  const args = [...(on ? ['--on', on] : []), '--cwd', shellQuote(cwdOf(info)), '--', 'claude', ...claudeFlagsOf(info).map(shellQuote), '--resume', sid || '<セッションID>'];
+  return `${t} の claude は hc に状態を知らせていないので、ユーザーへの問いが入力待ちとして出ない。会話を引き継いで起動し直すなら、作業の切れ目に終わらせてから「hc run --bg --no-parent ${args.join(' ')}」`;
 }
 
 // 端末を閉じる。kill は終わるまで待って結果を返す（実測）が、kill が失敗しても rm は試す（既に終わっていれば rm だけで済む）。

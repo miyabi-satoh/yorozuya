@@ -90,6 +90,8 @@ const steps = selfRestartSteps({
   sid,
   close: `'hc kill ${self}' のあと 'hc rm ${self}' で前セッションの端末を閉じる`,
   old: '旧の端末',
+  // 動き出した後は旧の端末が閉じられるので、状態を知らせない claude（lib/hc.mjs の silentNote）かは、新セッションに見させる。
+  also: `。'hc get --json "$HC_TERMINAL_ID"' の reported が false なら、状態が hc に伝わらず、問いが入力待ちとして出ないので、claude を終わらせて 'claude --resume' で起動し直すと直ることも伝える`,
 });
 const { path: sent, error: guideProblem } = attachGuide(handoff, note, steps);
 if (guideProblem) skip(guideProblem);
@@ -120,13 +122,14 @@ if (started.result === 'blocked') {
   );
 }
 if (started.result !== 'started') {
+  const reason = hcError() || '60秒たっても動き出さない';
+  const silent = silentNote(created, sessionOf(terminalInfo(created)));
+  if (silent) log(silent);
   fail(
-    `新しい端末 ${created} の新セッションが資料を読み始めたのを確かめられない（${hcError() || '60秒たっても動き出さない'}）。呼び直さない（端末が増える）。` +
+    `新しい端末 ${created} の新セッションが資料を読み始めたのを確かめられない（${reason}）。呼び直さない（端末が増える）。` +
       `'hc read ${created}' で画面を見て、ダイアログには答え、入力欄に依頼が残っていれば Enter を押す（'hc keys ${created} enter'）。claude が終わっていれば 'hc rm ${created}' で外してから呼び直す。旧セッションはそのまま`,
   );
 }
 
-const silent = silentNote(created, sessionOf(terminalInfo(created)));
-if (silent) log(silent);
 process.stdout.write(`OK\t${self}\t${created}\t${name}\t${handoff}\tresume:${sid}\n`);
 log('ここで止まる。報告は不要（この先の出力は読まれないまま消える）');

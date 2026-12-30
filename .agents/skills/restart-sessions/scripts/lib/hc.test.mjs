@@ -170,14 +170,17 @@ test('title の前の印を外し、印の無い title はそのままにする'
 });
 
 test('状態を知らせないままの claude だけを、2回見てから伝える', () => {
-  const silent = { reported: false, title: 'repo-ab/mac', titleMark: '✳' };
-  const note = (...infos) => {
+  const silent = claudeInfo({ reported: false, title: 'repo-ab/mac', titleMark: '✳', foreground: { name: 'claude', argv: ['claude', '--model', 'opus'], cwd: '/w' } });
+  const note = (...infos) => noteOf('t9', ...infos);
+  const noteOf = (address, ...infos) => {
     const waits = [];
-    const text = silentNote('t9', 's1', { get: () => infos.shift(), wait: (seconds) => waits.push(seconds) });
+    const text = silentNote(address, 's1', { get: () => infos.shift(), wait: (seconds) => waits.push(seconds) });
     return [text, waits.length];
   };
   const [text, waits] = note(silent, silent);
-  assert.match(text, /^t9 .*claude --resume s1/);
+  assert.ok(text.startsWith('t9 '));
+  assert.ok(text.endsWith("「hc run --bg --no-parent --cwd '/w' -- claude '--model' 'opus' --resume s1」"));
+  assert.ok(noteOf('linux/t9', silent, silent)[0].includes("--no-parent --on linux --cwd '/w'"));
   assert.equal(waits, 1);
   assert.deepEqual(note(silent, { reported: true, title: 'repo-ab/mac' }), ['', 1]);
   for (const info of [{ reported: true, title: 'x' }, { reported: false, title: 'x' }, { title: 'x', titleMark: '✳' }, null]) assert.deepEqual(note(info), ['', 0]);
