@@ -91,8 +91,7 @@ test('設定に書いたものと既定を重いとみなす', () => {
     'just ci --help',
     'cargo run -- --version',
     'cargo run serve --help',
-    'cargo +nightly run serve --help',
-    'cargo +nightly test',
+    'pnpm -r run vite --help',
     'cargo install ripgrep --version 14.0',
     'npx playwright test --reporter=list',
   ]) {

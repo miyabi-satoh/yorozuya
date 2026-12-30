@@ -33,8 +33,7 @@ const TEST_TOOLS = '(?:playwright|vitest|jest|svelte-check|vite)';
 // ADR: package.json の重いスクリプトによくある名前 (test:e2e・verify:merge・check・lint・dev など) と、テストやビルドの道具を直に呼ぶ形は、既定で拾う。
 // プロジェクトの heavy-commands.json を置き忘れても、それらが見張りを素通りしないため (2026-12-11 に、素通りした処理がメモリ不足で打ち切られた)。
 const DEFAULT_HEAVY = [
-  // `cargo test`・`cargo +nightly test` など。
-  { regex: '^cargo (?:\\+\\S+ )?(?:b|build|t|test|c|check|clippy|r|run|install)(?=\\s|$)' },
+  ...['b', 'build', 't', 'test', 'c', 'check', 'clippy', 'r', 'run', 'install'].map((sub) => `cargo ${sub}`),
   // `pnpm install`・`pnpm --filter web add zod`・`pnpm -r install`・`npm --prefix web ci` など。オプションはスクリプトの既定と同じく挟んでよい。
   { regex: `^${PM_PREFIX} (?:install|i|ci|add)(?=\\s|$)` },
   // `pnpm test`・`npm t`・`npm run test:e2e`・`pnpm --filter web run build:web`・`yarn workspace web verify:merge` など。
@@ -487,7 +486,7 @@ const isVm = (words) => /(?:^|[\\/])vm\.(?:sh|ps1)(?:\s|$)|^just \S*-vm(?:\s|$)/
 
 // 版・使い方・テストの一覧を出すだけで、仕事をしない形。値を取る --version（cargo install x --version 1.2）は仕事をするので、最後の語のときだけ版とみなす。
 // --help・--version は、自分で読んで終わると分かっている道具だけで見る。スクリプト・レシピ・作ったプログラム（pnpm test・just・cargo run・docker run）は、引数を見ずに仕事をしうるため。
-const READS_OWN_FLAGS = new RegExp(`^(?:cargo (?!(?:\\+\\S+ )?(?:r|run)(?=\\s|$))|go (?:build|test) |docker(?!.* (?:run|exec) )|git push |(?:${TOOL_PREFIX} )?${TEST_TOOLS} )`);
+const READS_OWN_FLAGS = new RegExp(`^(?:cargo (?!\\+|(?:r|run)(?=\\s|$))|go (?:build|test) |docker(?!.* (?:run|exec) )|git push |(?!.* run )(?:${TOOL_PREFIX} )?${TEST_TOOLS} )`);
 function isInfo(words) {
   const line = withoutOutput(words).join(' ').replace(/ -- .*$/, '');
   return (/ --(?:help(?=\s|$)|version$)/.test(line) && READS_OWN_FLAGS.test(line)) || /(?:^|\s)playwright test(?=\s).* --list(?=\s|$)/.test(line);
