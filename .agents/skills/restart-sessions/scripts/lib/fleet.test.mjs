@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { addUnlisted, claudeVerdict, findTarget, listedAsClaude, peerName } from './fleet.mjs';
+import { addUnlisted, claudeVerdict, findTarget, listedAsClaude, peerName, rowAt } from './fleet.mjs';
 
 function homeWith(t, files) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-test-'));
@@ -118,4 +118,15 @@ test('止める相手は、端末の名前・前のセッションID・address �
   assert.deepEqual(find('editing'), { asked: ['linux/t4'], terminals: [], unsure: [['linux/t4', 'vim']] });
   assert.deepEqual(find('local'), { asked: [], terminals: ['t9'], unsure: [] });
   for (const target of ['old', 'done', 'linux/t3', 'linux/t8', 'dev', 'a/b c']) assert.deepEqual(find(target), { asked: [], terminals: [], unsure: [] }, target);
+});
+
+test('同じ端末の行が2つあれば、並びの順によらず終わっていない行を選び、無ければ後の行を選ぶ', () => {
+  const at = { machine: 'my-mac', terminal: 't2' };
+  const row = (id, over) => ({ ...at, id, ended_at: null, vanished_at: null, stopped_at: null, ...over });
+  const open = row(1);
+  const ended = row(2, { ended_at: 'x' });
+  assert.equal(rowAt([open, ended], at), open);
+  assert.equal(rowAt([ended, open], at), open);
+  assert.equal(rowAt([row(1, { ended_at: 'x' }), ended], at), ended);
+  assert.equal(rowAt([open], { ...at, terminal: 't3' }), null);
 });

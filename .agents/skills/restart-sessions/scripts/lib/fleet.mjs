@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { callRegistry, localHost } from './registry-client.mjs';
-import { canonicalHost, mayHaveTerminal } from './registry.mjs';
+import { canonicalHost, isOpenRow, mayHaveTerminal } from './registry.mjs';
 import { agentsFor, CLAUDE_NAME, claudePids, cwdOf, hc, hcError, hcErrorKind, isClaude, machineOf, noMachinesMessage, noTerminalsMessage, selfId, sessionIdOf, sessionOf, statusOf, terminalInfo } from './hc.mjs';
 
 // hc の名前とマシン（canonicalHost）の対応と、つながっているマシン。取れなければ null。
@@ -141,6 +141,12 @@ export function addUnlisted(fleet, rows, map, { get = terminalInfo, errorKind = 
     }
   }
   return { terminals: [...fleet.terminals, ...describe(infos, map)], unsure };
+}
+
+// 端末の今のセッションの行。閉じられなかった端末で次のセッションが始まると、同じ端末の行が2つになるので、終わっていない行を先に見る。
+export function rowAt(rows, where) {
+  const here = rows.filter((row) => sameTerminal(row, where));
+  return here.findLast(isOpenRow) ?? here.at(-1) ?? null;
 }
 
 // セッションを止めるときの指し方（端末の address・端末の名前・宛名・セッションID）に当たる端末を、{ terminals, unsure, rows } で返す。rows は当たった一覧の行。

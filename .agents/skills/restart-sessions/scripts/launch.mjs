@@ -30,7 +30,7 @@ import { basename } from 'node:path';
 
 import { reporter } from './lib/cli.mjs';
 import { appendChildGuide } from './lib/prompts.mjs';
-import { addUnlisted, listedAsClaude, refOf, requireFleet, sameTerminal, selfWho, splitAddress } from './lib/fleet.mjs';
+import { addUnlisted, listedAsClaude, refOf, requireFleet, rowAt, sameTerminal, selfWho, splitAddress } from './lib/fleet.mjs';
 import { loadConfig } from './lib/config.mjs';
 import { CLAUDE_NAME, cwdForMachine, execStdout, folderExists, hc, hcError, hcErrorKind, machineHome, NAME_PATTERN, noTerminalsMessage, sessionOf, shellArgv, sleep, slugName, terminalInfo, waitForStart } from './lib/hc.mjs';
 import { badMemoryMinReason, candidatesFor, choose, gitBlocker, loadPlacement, oneSessionPerMachine, parseProbe, PROBE_SCRIPT, sameMachineBlocker } from './lib/placement.mjs';
@@ -79,10 +79,9 @@ const blockerOn = (host) =>
     ? sameMachineBlocker({ host, others: running, self: me && repoKey(me.cwd) === repo ? me : null, alongside: opts.alongside && !auto })
     : '';
 if (running.length && !opts.alongside) {
-  const rowOf = (t) => rows.findLast((row) => sameTerminal(row, t));
   const parentName = (row) => (row?.parent == null ? 'ユーザー' : (rows.find((r) => r.id === row.parent)?.name ?? `行 ${row.parent}`));
   const items = running.map((t) => {
-    const row = rowOf(t);
+    const row = rowAt(rows, t);
     return { address: t.address, session: t.title, status: t.status, cwd: t.cwd, title: row?.title || t.task, parent: row ? parentName(row) : '不明' };
   });
   process.stdout.write(`${JSON.stringify({ running: items })}\n`);
