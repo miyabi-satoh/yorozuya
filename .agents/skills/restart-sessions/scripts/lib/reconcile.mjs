@@ -33,7 +33,7 @@ export function rowState(row, live, connected, unsure = new Set()) {
 }
 
 // 行から rowState を引く関数を作る。
-// 端末が消えた行のセッションが、どの行のものでもない端末で動いていれば（別の端末で `claude --resume` した）、そちらへ移ったものとして live にし、moved を付ける。
+// 端末が消えた行（前に消えたと記録した行も）のセッションが、どの行のものでもない端末で動いていれば（別の端末で `claude --resume` した）、そちらへ移ったものとして live にし、moved を付ける。
 function stateReader({ rows, liveTerminals, connected, unsure }) {
   const unsureKeys = terminalKeys(unsure);
   const live = new Map(liveTerminals.map((t) => [key(t.machine, t.terminal), t]));
@@ -41,7 +41,7 @@ function stateReader({ rows, liveTerminals, connected, unsure }) {
   const strays = liveTerminals.filter((t) => t.sid && !hasTerminal(owned, t));
   return (row) => {
     const state = rowState(row, live, connected, unsureKeys);
-    if (!state.fresh) return state;
+    if (state.kind !== 'vanished' || state.terminal) return state;
     const terminal = strays.find((t) => t.sid === row.sid) ?? strays.find((t) => row.past_sids?.includes(t.sid));
     return terminal ? { kind: 'live', terminal, moved: true } : state;
   };

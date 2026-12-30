@@ -108,6 +108,11 @@ test('別の端末で開き直したセッションは、消えたとせず、�
     assert.deepEqual(apply.reopen, [{ id: moved.id, sid, machine: moved.machine, terminal: 't99', name: 'again', cwd: '/other' }]);
     assert.equal(judgeChildren({ children: [moved], liveTerminals: [stray(sid)], connected })[0].state.kind, 'live');
   }
+  // 消えたと記録した後に開き直したときも同じ
+  const gone = { ...moved, vanished_at: 'x' };
+  const later = judge({ rows: [gone], liveTerminals: [stray(gone.sid)], connected, hubId: null });
+  assert.deepEqual([later.report.vanished, later.apply.ensure, later.apply.reopen.map((e) => e.terminal)], [[], [], ['t99']]);
+  assert.equal(judgeChildren({ children: [gone], liveTerminals: [stray(gone.sid)], connected })[0].state.kind, 'live');
   // 元の端末がまだ生きていれば、行はそのまま（再起動の間は、新旧の端末が並ぶ）。別のセッションの端末へは移さない。
   assert.deepEqual(judge({ rows: [moved], liveTerminals: [term(moved), stray(moved.sid)], connected, hubId: null }).apply.reopen, []);
   assert.deepEqual(judge({ rows: [moved], liveTerminals: [stray('other')], connected, hubId: null }).apply.vanished, [moved.id]);
