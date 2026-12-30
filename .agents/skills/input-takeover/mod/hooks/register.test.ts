@@ -761,6 +761,8 @@ describe('入力を奪う操作', () => {
       jxa('ObjC.import("AppKit"); $.NSWorkspace.sharedWorkspace.openURL(u)'),
       jxa('ObjC.import("ScriptingBridge"); $.SBApplication.applicationWithBundleIdentifier("x").playpause'),
       jxa('ObjC.import("CoreServices"); $.LSOpenCFURLRef(u, null)'),
+      jxa('ObjC.import("CoreGraphics"); $.CGDisplayFade(t, 1, 0, 1, 0, 0, 0, true)'),
+      jxa('ObjC.import("AppKit"); $.NSWorkspace.sharedWorkspace.showSearchResultsForQueryString("x")'),
       jxa('ObjC.import("AppKit"); const q=$; q.LSOpenCFURLRef(u, null)'),
       jxa('ObjC.import("AppKit"); $["LSOpenCFURLRef"](u, null)'),
       jxa('ObjC.import("AppKit"); ObjC.bindFunction("LSOpenCFURLRef", [])'),

@@ -454,9 +454,9 @@ function Start-VmIfOff([string]$Name) {
     if ((Get-VmState $Name) -ne 'Running') { Start-VM -Name $Name }
 }
 function Open-GuestSession([string]$Name, [pscredential]$Credential, [datetime]$Deadline) {
-    # 長い手順の間に鍵を失っていれば、つなぐ先は次の流し手の VM になる
-    Assert-VmLockHeld 'ここで止めます'
     do {
+        # 長い手順や起動待ちの間に鍵を失っていれば、つなぐ先は次の流し手の VM になる
+        Assert-VmLockHeld 'ここで止めます'
         $session = $null
         try {
             $session = New-PSSession -VMName $Name -Credential $Credential -ErrorAction Stop

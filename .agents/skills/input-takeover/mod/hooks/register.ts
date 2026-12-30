@@ -234,10 +234,10 @@ export const takesInputInBash = (command: string): boolean => {
 
 // osascript の JavaScript が、画面とアプリの情報を読むのに使う API の名前（$. の後ろ）。ここに無い名前は、何をするか分からないので止める。
 const SCRIPT_READS =
-  /^(?:kCG\w+|CGWindowList\w+|CGEventSource\w+|CGMainDisplayID|CGDisplay(?!MoveCursor|HideCursor|ShowCursor|Capture|Release)\w+|CGGet(?:Active|Online)DisplayList|CG(?:Rect|Point|Size)\w+|CGPreflight\w+|CGSessionCopyCurrentDictionary|CFRelease|CFBridgingRelease|AXIsProcessTrusted|NS(?:Event|Screen|Workspace|RunningApplication|ProcessInfo|String|MutableString|Array|Dictionary|Number|Date|URL|FileManager|FileHandle|UTF8StringEncoding|Make\w+)|exit)$/
+  /^(?:kCG\w+|CGWindowList\w+|CGEventSource\w+|CGMainDisplayID|CGDisplay(?:Bounds|Copy\w+|Is\w+|ModeGet\w+|Pixels\w+|Rotation|ScreenSize)|CGGet(?:Active|Online)DisplayList|CG(?:Rect|Point|Size)\w+|CGPreflight\w+|CGSessionCopyCurrentDictionary|CFRelease|CFBridgingRelease|AXIsProcessTrusted|NS(?:Event|Screen|Workspace|RunningApplication|ProcessInfo|String|MutableString|Array|Dictionary|Number|Date|URL|FileManager|FileHandle|UTF8StringEncoding|Make\w+)|exit)$/
 // 読むのに使う API の先で、アプリを動かす・前に出す・終わらせる名前と、中身の見えないものを読み込む名前。
 const SCRIPT_TAKES_INPUT =
-  /\b(?:Application|Library|Automation|Function|eval)\b|activate|\b(?:un)?hide|open(?:URL|File|App|Untitled)|selectFile|launchApp|[tT]erminate|perform(?:Selector|Action)/
+  /\b(?:Application|Library|Automation|Function|eval)\b|activate|\b(?:un)?hide|open(?:URL|File|App|Untitled)|selectFile|showSearch|launchApp|[tT]erminate|perform(?:Selector|Action)/
 
 // osascript が、画面やファイルの情報を読むだけか。内容を -e に書いた JavaScript で、上の読む API だけを使うものを通す。
 // AppleScript（相手のアプリに頼んで動く）と、内容の見えないもの（ファイル・標準入力・変数）は、読むだけと言い切れないので止める。

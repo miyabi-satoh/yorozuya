@@ -26,16 +26,21 @@ const PM_OPTIONS = '(?: -\\S+(?: [^-\\s]\\S*)?)*';
 // パッケージマネージャーとオプション。yarn の workspace・workspaces (foreach) を挟んだ形も含める。
 const PM_PREFIX = `(?:(?:pnpm|npm|yarn|bun)${PM_OPTIONS}|yarn workspace \\S+|yarn workspaces(?: foreach)?${PM_OPTIONS})`;
 
+// 道具を直に呼ぶ形の、道具の名前の前までと、その道具。
+const TOOL_PREFIX = `(?:(?:npx|pnpx|bunx|bun x)${PM_OPTIONS}|${PM_PREFIX}(?: (?:exec|dlx)${PM_OPTIONS})?)(?: --)?`;
+const TEST_TOOLS = '(?:playwright|vitest|jest|svelte-check|vite)';
+
 // ADR: package.json の重いスクリプトによくある名前 (test:e2e・verify:merge・check・lint・dev など) と、テストやビルドの道具を直に呼ぶ形は、既定で拾う。
 // プロジェクトの heavy-commands.json を置き忘れても、それらが見張りを素通りしないため (2026-12-11 に、素通りした処理がメモリ不足で打ち切られた)。
 const DEFAULT_HEAVY = [
-  ...['b', 'build', 't', 'test', 'c', 'check', 'clippy', 'r', 'run', 'install'].map((sub) => `cargo ${sub}`),
+  // `cargo test`・`cargo +nightly test` など。
+  { regex: '^cargo (?:\\+\\S+ )?(?:b|build|t|test|c|check|clippy|r|run|install)(?=\\s|$)' },
   // `pnpm install`・`pnpm --filter web add zod`・`pnpm -r install`・`npm --prefix web ci` など。オプションはスクリプトの既定と同じく挟んでよい。
   { regex: `^${PM_PREFIX} (?:install|i|ci|add)(?=\\s|$)` },
   // `pnpm test`・`npm t`・`npm run test:e2e`・`pnpm --filter web run build:web`・`yarn workspace web verify:merge` など。
   { regex: `^${PM_PREFIX}(?: run(?:-script)?${PM_OPTIONS})? (?:t|build|test|e2e|verify|check|lint|dev)(?:[:._-][\\w:.-]*)?(?=\\s|$)` },
   // `npx playwright test`・`pnpm exec vitest run`・`pnpm dlx svelte-check`・`pnpm vitest` など。
-  { regex: `^(?:(?:npx|pnpx|bunx|bun x)${PM_OPTIONS}|${PM_PREFIX}(?: (?:exec|dlx)${PM_OPTIONS})?)(?: --)? (?:playwright|vitest|jest|svelte-check|vite)(?=\\s|$)` },
+  { regex: `^${TOOL_PREFIX} ${TEST_TOOLS}(?=\\s|$)` },
   // VM を起動する流し手（vm-checks skill）。exec・put・screenshot などは、動いている VM に触るだけなので入れない。
   { regex: '^(?:bash |sh |pwsh(?: -\\S+)* |powershell(?: -\\S+)* )?\\S*vm-checks/scripts/(?:linux|macos|windows)/vm\\.(?:sh|ps1) (?:run|create|update|stage|setup|start|variant|warm)(?=\\s|$)' },
   'go build',
@@ -172,9 +177,8 @@ function existingDir(dir) {
   return null;
 }
 
-// git の大域オプションと、cargo のツールチェーンの指定 (+nightly) を除き、設定の語と照合できる形と実行先を返す。
+// git の大域オプションを除き、設定の語と照合できる形と実行先を返す。
 function gitCommand(words, cwd) {
-  if (words[0] === 'cargo' && words[1]?.startsWith('+')) return { words: ['cargo', ...words.slice(2)], cwd };
   if (words[0] !== 'git') return { words, cwd };
   let i = 1;
   while (words[i]?.startsWith('-')) {
@@ -482,8 +486,8 @@ function justCommands(words, cwd) {
 const isVm = (words) => /(?:^|[\\/])vm\.(?:sh|ps1)(?:\s|$)|^just \S*-vm(?:\s|$)/.test(words.join(' '));
 
 // 版・使い方・テストの一覧を出すだけで、仕事をしない形。値を取る --version（cargo install x --version 1.2）は仕事をするので、最後の語のときだけ版とみなす。
-// --help・--version は、自分で読んで終わると分かっている道具だけで見る。スクリプト・レシピ・作ったプログラム（pnpm test・just・cargo run）は、引数を見ずに仕事をしうるため。
-const READS_OWN_FLAGS = /^(?:cargo (?!(?:r|run)(?=\s|$))|go |docker[ -]|(?:(?:npx|pnpx|bunx|bun x|(?:pnpm|npm|yarn|bun)(?: (?:exec|dlx))?)(?: -\S+)* )?(?:playwright|vitest|jest|svelte-check|vite) )/;
+// --help・--version は、自分で読んで終わると分かっている道具だけで見る。スクリプト・レシピ・作ったプログラム（pnpm test・just・cargo run・docker run）は、引数を見ずに仕事をしうるため。
+const READS_OWN_FLAGS = new RegExp(`^(?:cargo (?!(?:\\+\\S+ )?(?:r|run)(?=\\s|$))|go (?:build|test) |docker(?!.* (?:run|exec) )|git push |(?:${TOOL_PREFIX} )?${TEST_TOOLS} )`);
 function isInfo(words) {
   const line = withoutOutput(words).join(' ').replace(/ -- .*$/, '');
   return (/ --(?:help(?=\s|$)|version$)/.test(line) && READS_OWN_FLAGS.test(line)) || /(?:^|\s)playwright test(?=\s).* --list(?=\s|$)/.test(line);

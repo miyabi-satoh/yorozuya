@@ -100,12 +100,12 @@ cleanup() {
   trap - EXIT
   if [[ -n "$host_pid" ]]; then stop_host; fi
   # 見込みの時間を過ぎて鍵を刈られていたら、同じ VM と状態のフォルダーを次の流し手が使っているので、触れない。
-  if (( locked )) && ! still_holds; then echo 'VM の鍵がほかの流し手に移ったので、VM と状態のフォルダーには触れません' >&2; locked=0; creating=
-    # 回ごとの名前の複製は、この流し手だけのものなので、止めて消す
-    if [[ "$clone" != *"-run-$$" ]]; then started=0; clone=; fi
+  if (( locked )) && ! still_holds; then echo 'VM の鍵がほかの流し手に移ったので、その VM と状態のフォルダーには触れません' >&2; locked=0
+    # 回ごとの名前の複製と、create の作りかけ (あれば、ほかの流し手の create は断られる) は、この流し手だけのものなので、止めて消す
+    if [[ "$clone" != *"-run-$$" && -z "$creating" ]]; then started=0; clone=; fi
   fi
   if (( started )); then
-    if [[ -z "$clone" ]]; then shutdown_vm || true; fi
+    if [[ -z "$clone" ]] && (( locked )); then shutdown_vm || true; fi
     stop_vm || echo 'tart run を止められませんでした' >&2
   fi
   if [[ -n "$clone" ]] && ! running; then "$TART" delete "$clone" >/dev/null 2>&1 || echo "$clone を消せませんでした" >&2; fi
@@ -484,7 +484,8 @@ create)
   refuse_existing
   # 画像を引くのは鍵の中。引いた画像 (~/.tart/cache/OCIs) は、VM を作った後に消してよい
   creating=$VM
-  TART_NO_AUTO_PRUNE= "$TART" clone "$image" "$VM"
+  # 失敗したら、$VM はまだ無いか、鍵を失った間にほかの流し手が作ったものなので、消さない
+  TART_NO_AUTO_PRUNE= "$TART" clone "$image" "$VM" || { creating=; exit 1; }
   "$TART" set "$VM" --cpu "${VM_CHECKS_CPUS:-4}" --memory "${VM_CHECKS_MEM_MB:-4096}"
   TART_NAME=$VM
   boot "$STATE/create.log" --no-graphics
