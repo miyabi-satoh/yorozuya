@@ -92,6 +92,7 @@ test('設定に書いたものと既定を重いとみなす', () => {
     'cargo run -- --version',
     'cargo run serve --help',
     'pnpm -r run vite --help',
+    'pnpm -r run --if-present vitest --help',
     'cargo install ripgrep --version 14.0',
     'npx playwright test --reporter=list',
   ]) {
@@ -142,6 +143,7 @@ test('引用・heredoc・here-string の中の語や、軽いものは見逃す'
     'pnpm --filter web exec vitest --version',
     'yarn workspace web vitest --help',
     'npx vitest run --help',
+    'vitest run --help',
     'git push --help',
     'cargo test --version 2>&1 | head -1',
     'npx playwright test --list',
