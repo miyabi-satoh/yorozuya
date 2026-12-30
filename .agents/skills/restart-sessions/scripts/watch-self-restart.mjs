@@ -20,7 +20,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 import { reporter } from './lib/cli.mjs';
-import { draftFromHcScreen, hcErrorKind, isClaude, readScreen, selfId, sessionOf, settledDraft, terminalInfo } from './lib/hc.mjs';
+import { hcErrorKind, isClaude, selfId, sessionOf, terminalInfo } from './lib/hc.mjs';
 import { aloneAfterWork, readTranscript, shouldWatch, trackQuiet } from './lib/self-restart.mjs';
 
 const { skip } = reporter('watch-self-restart');
@@ -77,7 +77,6 @@ function transcriptFacts() {
 
 let quiet = null;
 let aloneSeen = 0;
-let knownDraft = '';
 for (;;) {
   await delay(seconds['--poll'] * 1000);
   if (superseded()) process.exit(0);
@@ -97,26 +96,10 @@ for (;;) {
   if (aloneSeen >= 2) reasons.push('ほかの claude のセッションがどのマシンにもなくなった');
   if (!reasons.length) continue;
 
-  // 入力欄の書きかけは、端末と一緒に消える。確かめには1字打つので、同じ書きかけには繰り返さない。
-  const draft = draftFromHcScreen(readScreen(self));
-  if (draft === null || (draft && draft === knownDraft)) continue;
   // /clear などで端末の会話が替わっていれば、この見張りの材料は古い。
   const now = sessionOf(info);
   if (now && now !== sessionId) process.exit(0);
   if (!now) continue;
-  if (draft) {
-    const settled = settledDraft(self);
-    if (settled === null) {
-      // 入力欄が元のままなら、画面を読み損ねただけなので見直す。変わっていれば、確かめに打った字が残ったかもしれない。
-      // 見直すたびに打って字を増やさないよう、見張りをやめる（次の手番の終わりに、また始まる）。
-      if (draftFromHcScreen(readScreen(self)) === draft) continue;
-      process.exit(0);
-    }
-    if (settled) {
-      knownDraft = draft;
-      continue;
-    }
-  }
   // 調べている間に手番が始まっていれば、終わるのを待ち直す。
   if (superseded()) process.exit(0);
   const again = trackQuiet(quiet, terminalInfo(self), Date.now());
