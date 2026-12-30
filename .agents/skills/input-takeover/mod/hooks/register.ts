@@ -232,11 +232,14 @@ export const takesInputInBash = (command: string): boolean => {
   return capture && (open || /[<>]\(/.test(command))
 }
 
-// osascript の JavaScript が、キー・クリック・ポインタ・フォーカス・ほかのアプリの操作に使う名前。別のプログラムやスクリプトを起動するものも、先が見えないので入れる。
+// osascript の JavaScript が、画面とアプリの情報を読むのに使う API の名前（$. の後ろ）。ここに無い名前は、何をするか分からないので止める。
+const SCRIPT_READS =
+  /^(?:kCG\w+|CGWindowList\w+|CGEventSource\w+|CGMainDisplayID|CGDisplay(?!MoveCursor|HideCursor|ShowCursor|Capture|Release)\w+|CGGet(?:Active|Online)DisplayList|CG(?:Rect|Point|Size)\w+|CGPreflight\w+|CGSessionCopyCurrentDictionary|CFRelease|CFBridgingRelease|AXIsProcessTrusted|NS(?:Event|Screen|Workspace|RunningApplication|ProcessInfo|String|MutableString|Array|Dictionary|Number|Date|URL|FileManager|FileHandle|UTF8StringEncoding|Make\w+)|exit)$/
+// 読むのに使う API の先で、アプリを動かす・前に出す・終わらせる名前と、中身の見えないものを読み込む名前。
 const SCRIPT_TAKES_INPUT =
-  /\bApplication\b|CGEvent(?!Source)|CGPost|CGWarp|CGDisplayMoveCursor|CGAssociateMouse|AXUIElement|IOHID|activate|setActivationPolicy|\b(?:un)?hide|orderFront|makeKey|NSAlert|NSPanel|NS(?:Open|Save)Panel|runModal|NSWindow\b|open(?:URL|File|App|Untitled)|selectFile|launchApp|[tT]erminate|perform(?:Selector|Action)|NSTask|NSUserUnixTask|AppleScript|OSAScript|\bsystem\b|popen|posix_spawn|\bexec[lv]|\beval\b/
+  /\b(?:Application|Library|Automation|Function|eval)\b|activate|\b(?:un)?hide|open(?:URL|File|App|Untitled)|selectFile|launchApp|[tT]erminate|perform(?:Selector|Action)/
 
-// osascript が、画面やファイルの情報を読むだけか。内容を -e に書いた JavaScript で、ObjC の API を読み込み、上の名前を使わないものだけを通す。
+// osascript が、画面やファイルの情報を読むだけか。内容を -e に書いた JavaScript で、上の読む API だけを使うものを通す。
 // AppleScript（相手のアプリに頼んで動く）と、内容の見えないもの（ファイル・標準入力・変数）は、読むだけと言い切れないので止める。
 function readsWithoutInput(args: string[]) {
   let language = '', source = ''
@@ -246,7 +249,10 @@ function readsWithoutInput(args: string[]) {
     else if (args[i] === '-e') source += `${args[i + 1] ?? ''}\n`
     else return false
   }
-  return language === 'JavaScript' && !source.includes(EXPANDS) && source.includes('ObjC.import') && !SCRIPT_TAKES_INPUT.test(source)
+  if (language !== 'JavaScript' || source.includes(EXPANDS) || SCRIPT_TAKES_INPUT.test(source)) return false
+  // $ と ObjC は、名前がそのまま見える形（$.CGMainDisplayID・$(…)・テンプレートの ${…}）でだけ読む。別の名前に入れる・[ ] で引く形は止める。
+  if (/\$(?![.({])/.test(source) || /\bObjC\b(?!\.(?:import|unwrap|deepUnwrap|wrap|castRefToObject|castObjectToRef)\b)/.test(source)) return false
+  return source.includes('ObjC.import') && [...source.matchAll(/\$\.(\w*)/g)].every(([, name]) => SCRIPT_READS.test(name))
 }
 
 // screencapture -h の選択肢のうち、選ばせる（-i・-w・-s・-W・-J・-U）、撮った後に開く・画面を出す（-P・-B・-M・-u・-d）、

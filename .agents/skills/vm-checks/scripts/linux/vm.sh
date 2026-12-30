@@ -26,7 +26,7 @@ VMS=$(realpath -m "$VMS")
 QEMU=${VM_CHECKS_QEMU:-qemu-system-x86_64}
 # BatchMode: 鍵が通らないときにパスワードを聞いて止まらないように (VM は e2e のパスワードでも入れる)
 SSH_OPTS='-o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5'
-locked=0 started=0 http_pid= foreground_pid= create_pending=0 host_pid= qemu_log_shown=0
+locked=0 started=0 http_pid= foreground_pid= foreground_qemu= create_pending=0 host_pid= qemu_log_shown=0
 STATE= DISK= VM= VM_OS= VM_SSH_PORT= VM_EGL=0 staging=0 disk_part=
 # 撮影の画面。倍率 200% で論理 1920x1080 になる (Microsoft Store が受ける 3840x2160)
 STAGING_RES='xres=3840,yres=2160'
@@ -61,7 +61,11 @@ cleanup() {
   trap - EXIT
   if [[ -n "$host_pid" ]]; then stop_host; fi
   # 見込みの時間を過ぎて鍵を刈られていたら、同じ状態のフォルダーで次の流し手が起動しているので、VM に触れない。
-  if { (( started )) || [[ -n "$disk_part" ]]; } && ! still_holds; then echo 'VM の鍵がほかの流し手に移ったので、VM は止めません' >&2; started=0; disk_part=; fi
+  if { (( started )) || [[ -n "$disk_part" ]]; } && ! still_holds; then
+    echo 'VM の鍵がほかの流し手に移ったので、VM は止めません' >&2; started=0; disk_part=
+    # 前景の qemu は、この流し手の子だと分かるので止める。残すと、下の wait が終わらない
+    if [[ -n "$foreground_pid" ]]; then kill "$foreground_qemu" 2>/dev/null || true; fi
+  fi
   if (( started )); then stop_vm || echo 'qemu を止められませんでした' >&2; fi
   if [[ -n "$foreground_pid" ]]; then wait "$foreground_pid" 2>/dev/null || true; fi
   if [[ -n "$http_pid" ]]; then kill "$http_pid" 2>/dev/null || true; wait "$http_pid" 2>/dev/null || true; fi
@@ -114,7 +118,7 @@ boot() {
       qemu_base "$@" 2>"$STATE/qemu-error.log" & foreground_pid=$!
       # pidfile ができたか、起動失敗したかを待つ。
       for _ in {1..100}; do
-        if [[ -s "$STATE/qemu.pid" ]]; then started=1; return 0; fi
+        if [[ -s "$STATE/qemu.pid" ]]; then foreground_qemu=$(cat "$STATE/qemu.pid"); started=1; return 0; fi
         kill -0 "$foreground_pid" 2>/dev/null || break
         sleep 0.1
       done
@@ -275,6 +279,12 @@ if [[ "$action" == run ]]; then
   out=$(realpath -m "$out"); mkdir -p "$out"; echo "$out"
 fi
 acquire "${1:-準備}"
+# 取り込みに失敗した update が残す差分。ある間は、元のディスクが書きかけになっている
+commit_failed="$VM_DIR/update.failed.qcow2"
+refuse_half_written() {
+  echo "update の取り込みが途中で失敗したので、$VM は使えません。空きを確かめてから qemu-img commit -d '$commit_failed' を実行し、成功したら $commit_failed を消してください" >&2; exit 1
+}
+if [[ "$action" != create && -e "$commit_failed" ]]; then refuse_half_written; fi
 case "$action" in
 create)
   # 鍵を待つ間に別の流し手が作った場合も上書きしない。
@@ -293,7 +303,7 @@ create)
   fi
   create_pending=1
   # 前の VM の撮影のディスクは、もとのディスクの差分なので、作り直したディスクとは合わない
-  rm -f "$VM_DIR/staging.qcow2"
+  rm -f "$VM_DIR/staging.qcow2" "$commit_failed"
   qemu-img create -f qcow2 -F qcow2 -b "$image_file" "$DISK" 40G
   seed="$VM_DIR/seed"; printf 'instance-id: %s-%s\nlocal-hostname: %s\n' "$VM" "$(date +%s)" "$VM" > "$seed/meta-data"
   : > "$seed/vendor-data"
@@ -333,7 +343,10 @@ update)
   if [[ -e "$VM_DIR/staging.qcow2" ]]; then rm -f "$VM_DIR/staging.qcow2"; echo "撮影の VM を消しました。vm.sh stage $VM で作り直してください" >&2; fi
   # 取り込みの途中の合図では止めない。書きかけの元のディスクが残るため
   trap '' INT TERM HUP
-  qemu-img commit -q -d "$disk_part";;
+  # 途中で失敗したら、元のディスクは書きかけになる。やり直せるよう、差分を残す
+  part=$disk_part; disk_part=
+  qemu-img commit -q -d "$part" || { mv "$part" "$commit_failed"; refuse_half_written; }
+  rm -f "$part";;
 stage)
   # もとのディスクの差分を作ってディスクに書く形で起動し、見た目を当てて止めてから、staging.qcow2 に置く
   overlay "$VM_DIR/staging.qcow2.part"

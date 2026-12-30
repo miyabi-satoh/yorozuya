@@ -172,8 +172,9 @@ function existingDir(dir) {
   return null;
 }
 
-// git の大域オプションを除き、設定の語と照合できる形と実行先を返す。
+// git の大域オプションと、cargo のツールチェーンの指定 (+nightly) を除き、設定の語と照合できる形と実行先を返す。
 function gitCommand(words, cwd) {
+  if (words[0] === 'cargo' && words[1]?.startsWith('+')) return { words: ['cargo', ...words.slice(2)], cwd };
   if (words[0] !== 'git') return { words, cwd };
   let i = 1;
   while (words[i]?.startsWith('-')) {
@@ -480,11 +481,12 @@ function justCommands(words, cwd) {
 
 const isVm = (words) => /(?:^|[\\/])vm\.(?:sh|ps1)(?:\s|$)|^just \S*-vm(?:\s|$)/.test(words.join(' '));
 
-// 版・使い方・テストの一覧を出すだけで、仕事をしない形。値を取る --version（cargo install x --version 1.2）は仕事をするので、最後の語のときだけ版とみなす。引数をスクリプトやレシピに渡す道具（pnpm test --help・just など）は、先で何が動くか分からないので除く。
-const TASK_RUNNERS = /^(?:just|make|(?:pnpm|npm|yarn|bun)(?!.* (?:exec|dlx) ))(?=\s|$)/;
+// 版・使い方・テストの一覧を出すだけで、仕事をしない形。値を取る --version（cargo install x --version 1.2）は仕事をするので、最後の語のときだけ版とみなす。
+// --help・--version は、自分で読んで終わると分かっている道具だけで見る。スクリプト・レシピ・作ったプログラム（pnpm test・just・cargo run）は、引数を見ずに仕事をしうるため。
+const READS_OWN_FLAGS = /^(?:cargo (?!(?:r|run)(?=\s|$))|go |docker[ -]|(?:(?:npx|pnpx|bunx|bun x|(?:pnpm|npm|yarn|bun)(?: (?:exec|dlx))?)(?: -\S+)* )?(?:playwright|vitest|jest|svelte-check|vite) )/;
 function isInfo(words) {
   const line = withoutOutput(words).join(' ').replace(/ -- .*$/, '');
-  return (/ --(?:help(?=\s|$)|version$)/.test(line) && !TASK_RUNNERS.test(line)) || /(?:^|\s)playwright test(?=\s).* --list(?=\s|$)/.test(line);
+  return (/ --(?:help(?=\s|$)|version$)/.test(line) && READS_OWN_FLAGS.test(line)) || /(?:^|\s)playwright test(?=\s).* --list(?=\s|$)/.test(line);
 }
 
 // 仕事をデーモンにさせ、CPU が自分の子孫に出ないもの。up は、開いたまま見るのに使うことが多いので入れない（CPU で見る）。

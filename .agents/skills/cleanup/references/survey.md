@@ -28,7 +28,7 @@ catalog.md の行ごとに（依頼で任された行が絞られていれば、
   - ホームの `Desktop`・`Documents`・`Downloads`・`Pictures`・`Music`・`Movies`
   - `~/Library` の `Containers`・`Group Containers`・`Mobile Documents`・`CloudStorage`・`Mail`・`Messages`・`Safari`・`Calendars`・`Application Support/AddressBook`
   - `/Volumes` の下（ネットワークと外付けのボリューム）
-  - ホームと `~/Library` は、下の `find` の `-mindepth 1 -maxdepth 1` の後ろに、除く名前を `! -name Documents ! -name Containers` のように並べて測る。大きいファイルの `find` は、`\( -path ~/Documents -o -path ~/Library/Containers \) -prune -o` のように、除く場所を先に置く。
+  - ホームと `~/Library` は分けて測る。下のフォルダーの `find` の `-mindepth 1 -maxdepth 1` の後ろに、ホームなら `! -name Library ! -name Documents …`、`~/Library` なら `! -name Containers …` のように、除く名前をすべて並べる。大きいファイルの `find` は、`\( -path ~/Documents -o -path ~/Library/Containers \) -prune -o` のように、除く場所を先に置く。
 - **macOS / Linux:**
   - フォルダー: `find <dir> -mindepth 1 -maxdepth 1 -exec du -sh -x {} + 2>/dev/null | sort -rh | head -20`（ドットで始まるものも含む）
   - 大きいファイル: `find <dir> -xdev -type f -size +1G -exec ls -lh {} + 2>/dev/null`

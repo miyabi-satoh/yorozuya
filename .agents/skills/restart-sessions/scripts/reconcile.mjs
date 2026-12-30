@@ -39,7 +39,8 @@ const { map, fleet: listed } = requireFleet(skip);
 const me = selfWho(map);
 
 const when = (iso) => (iso ? new Date(iso).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', hour12: false }) : '');
-const where = (row) => `${row.machine}/${row.terminal}`;
+// 別の端末へ移った行は、一覧の端末でなく、今動いている端末を出す。
+const where = (row, state) => (state?.terminal ? where(state.terminal) : `${row.machine}/${row.terminal}`);
 const label = (row, state) => withTitle(state?.terminal?.title || row.name || '名前なし', row);
 const parentLabel = (parent) => (parent ? withTitle(parent.name || parent.terminal, parent) : 'ユーザー');
 
@@ -61,7 +62,7 @@ if (childrenMode) {
     process.exit(0);
   }
   for (const { row, state } of judged) {
-    const head = `- ${label(row, state)}（${where(row)}、セッションID ${row.sid || '未取得'}）`;
+    const head = `- ${label(row, state)}（${where(row, state)}、セッションID ${row.sid || '未取得'}）`;
     if (state.kind === 'live') process.stdout.write(`${head}: 実行中（${state.terminal.status || '状態不明'}）\n`);
     else if (state.kind === 'ended') {
       process.stdout.write(`${head}: 終わった ${when(row.ended_at)}${state.closeFailed ? '。端末を閉じられず残っている（止める）' : ''}\n  ${row.summary}\n`);
@@ -101,7 +102,7 @@ if (json) {
 const sections = [
   ['報告なしで消えた', report.vanished, ({ row, parent }) => `- ${label(row)}（${where(row)}、親 ${parentLabel(parent)}）: 戻すなら claude --resume ${row.sid || '（セッションID 未取得）'}（${row.cwd}）`],
   ['閉じられなかった（止める）', report.closeFailed, ({ row, state, parent }) => `- ${label(row, state)}（${where(row)}、親 ${parentLabel(parent)}）: ${row.summary}`],
-  ['親がいない（止めるか引き取る）', report.orphans, ({ row, state, parent }) => `- ${label(row, state)}（${where(row)}、${state.terminal?.status || '状態不明'}、親 ${parentLabel(parent)} は終わった）`],
+  ['親がいない（止めるか引き取る）', report.orphans, ({ row, state, parent }) => `- ${label(row, state)}（${where(row, state)}、${state.terminal?.status || '状態不明'}、親 ${parentLabel(parent)} は終わった）`],
   ['終わった', report.finished, ({ row, parent }) => `- ${label(row)}（${where(row)}、親 ${parentLabel(parent)}、${when(row.ended_at)}）: ${row.summary}`],
 ];
 const noticeLines = notices.length ? ['## マシンの通知', ...notices.map((notice) => noticeLine(notice, map, when))] : [];

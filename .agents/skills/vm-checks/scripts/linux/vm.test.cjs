@@ -28,7 +28,7 @@ printf '%s\\n' "$!" > "$pidfile"
 last="\${@: -1}"
 case "$1" in
   create) printf part > "$last";;
-  commit) printf updated > "$(dirname "$last")/disk.qcow2";;
+  commit) [[ -z "\${FAKE_COMMIT_FAIL:-}" ]] || exit 1; printf updated > "$(dirname "$last")/disk.qcow2";;
 esac
 `, { mode: 0o755 });
   // poweroff を受けたら、VM が止まったように qemu の偽物を止める
@@ -190,6 +190,21 @@ test('update は差分に書き、成功したときだけもとのディスク�
   assert.equal(disk(), 'updated');
   assert.deepEqual(fs.readdirSync(dir).filter((name) => name.includes('qcow2')), ['disk.qcow2']);
   assert.match(result.stderr, /vm\.sh stage t1/);
+});
+
+test('update の取り込みが失敗したら、差分を残し、直すまでその VM を断る', { skip, timeout: 30000 }, async (t) => {
+  const f = fixture(t), dir = path.join(f.env.VM_CHECKS_DIR, 't1');
+  const kept = () => fs.readdirSync(dir).filter((name) => name.includes('qcow2')).sort();
+  const failed = await start({ ...f.env, FAKE_COMMIT_FAIL: '1' }, ['update', 't1', '--', 'true']).done;
+  assert.equal(failed.code, 1, failed.stderr);
+  assert.match(failed.stderr, /qemu-img commit -d '\S*update\.failed\.qcow2'/);
+  assert.deepEqual(kept(), ['disk.qcow2', 'update.failed.qcow2']);
+  for (const args of [['update', 't1', '--', 'true'], ['run', 't1', '--boot', '1', '--', 'true']]) {
+    const refused = await start(f.env, args).done;
+    assert.equal(refused.code, 1, refused.stderr);
+    assert.match(refused.stderr, /t1 は使えません/);
+  }
+  assert.deepEqual(kept(), ['disk.qcow2', 'update.failed.qcow2']);
 });
 
 test('ホストのコマンドからは、自分の run が起動した VM だけを操作できる', { skip, timeout: 30000 }, async (t) => {

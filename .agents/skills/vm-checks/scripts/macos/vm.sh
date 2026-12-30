@@ -84,9 +84,12 @@ stop_vm() {
   wait "$tart_pid" 2>/dev/null || true
   return 0
 }
+# 見込みの時間を過ぎて鍵を刈られていたら、同じ名前の VM を次の流し手が使っているかもしれないので、触れない
+keep_lock() { still_holds || { echo 'VM の鍵がほかの流し手に移ったので、ここで止めます' >&2; exit 1; }; }
 # 中からシステムを終える (ディスクに書いた設定を残すため)。終わらなければ tart stop で止める
 shutdown_vm() {
   running || return 0
+  keep_lock
   with_timeout 30 "$TART" exec "$TART_NAME" sudo shutdown -h now >/dev/null 2>&1 || true
   if ! wait_stopped 120; then echo 'VM が停止しないので止めます' >&2; with_timeout 60 "$TART" stop "$TART_NAME" --timeout 30 >/dev/null 2>&1 || true; stop_vm || true; return 1; fi
   wait "$tart_pid" 2>/dev/null || true
@@ -97,7 +100,10 @@ cleanup() {
   trap - EXIT
   if [[ -n "$host_pid" ]]; then stop_host; fi
   # 見込みの時間を過ぎて鍵を刈られていたら、同じ VM と状態のフォルダーを次の流し手が使っているので、触れない。
-  if (( locked )) && ! still_holds; then echo 'VM の鍵がほかの流し手に移ったので、VM と状態のフォルダーには触れません' >&2; started=0; locked=0; fi
+  if (( locked )) && ! still_holds; then echo 'VM の鍵がほかの流し手に移ったので、VM と状態のフォルダーには触れません' >&2; locked=0; creating=
+    # 回ごとの名前の複製は、この流し手だけのものなので、止めて消す
+    if [[ "$clone" != *"-run-$$" ]]; then started=0; clone=; fi
+  fi
   if (( started )); then
     if [[ -z "$clone" ]]; then shutdown_vm || true; fi
     stop_vm || echo 'tart run を止められませんでした' >&2
@@ -131,8 +137,7 @@ remove_stale_clones() {
 }
 # できた TART_NAME の VM を $1 に置き換える。前の VM は、新しいものに替わってから消す
 install_vm() {
-  # 見込みの時間を過ぎて鍵を刈られていたら、$TART_NAME は次の流し手が作りかけているものかもしれないので、触れない
-  still_holds || { clone=; return 1; }
+  keep_lock
   if exists "$1"; then "$TART" rename "$1" "$1-old" || return 1; fi
   "$TART" rename "$TART_NAME" "$1" || { "$TART" rename "$1-old" "$1" || true; return 1; }
   clone=

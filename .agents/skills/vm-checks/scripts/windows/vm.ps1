@@ -183,6 +183,7 @@ function Stop-GuestCleanly([string]$Name, [pscredential]$Credential, [double]$Bo
     for ($i = 0; $i -lt 15 -and (Get-VmState $Name) -eq 'Off'; $i++) { Start-Sleep -Seconds 1 }
     Start-VmIfOff $Name
     Close-GuestSession (Open-GuestSession $Name $Credential (Get-Date).AddMinutes($Boot))
+    Assert-VmLockHeld 'ここで止めます'
     Stop-VM -Name $Name -Force
     for ($i = 0; $i -lt 180 -and (Get-VmState $Name) -ne 'Off'; $i++) { Start-Sleep -Seconds 1 }
     # 動いている VM の解像度は変えないので、Off にならなければ止める
@@ -453,6 +454,8 @@ function Start-VmIfOff([string]$Name) {
     if ((Get-VmState $Name) -ne 'Running') { Start-VM -Name $Name }
 }
 function Open-GuestSession([string]$Name, [pscredential]$Credential, [datetime]$Deadline) {
+    # 長い手順の間に鍵を失っていれば、つなぐ先は次の流し手の VM になる
+    Assert-VmLockHeld 'ここで止めます'
     do {
         $session = $null
         try {

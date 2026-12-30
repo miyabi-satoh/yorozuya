@@ -90,6 +90,9 @@ test('設定に書いたものと既定を重いとみなす', () => {
     'pnpm test --help',
     'just ci --help',
     'cargo run -- --version',
+    'cargo run serve --help',
+    'cargo +nightly run serve --help',
+    'cargo +nightly test',
     'cargo install ripgrep --version 14.0',
     'npx playwright test --reporter=list',
   ]) {
@@ -136,6 +139,7 @@ test('引用・heredoc・here-string の中の語や、軽いものは見逃す'
     'herdr pane run w1:p1 "just fmt"',
     'herdr pane read w1:p1',
     'cargo build --help',
+    'pnpm exec vitest --version',
     'cargo test --version 2>&1 | head -1',
     'npx playwright test --list',
     'pnpm exec playwright test e2e/a.spec.ts --list > list.txt',
