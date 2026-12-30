@@ -13,13 +13,14 @@
 
 import { basename, isAbsolute } from 'node:path';
 
-import { DIALOG_STOP_MESSAGE, dialogOpen, selfBackgroundStopMessage } from './lib/screen.mjs';
+import { DIALOG_STOP_MESSAGE, dialogOpen, draftPresentMessage, draftUnreadableMessage, selfBackgroundStopMessage } from './lib/screen.mjs';
 import { reporter } from './lib/cli.mjs';
 import { handoffProblem, selfRestartArgs } from './lib/handoff.mjs';
 import {
   backgroundWorkHint,
   claudeFlagsOf,
   cwdOf,
+  draftFromHcScreen,
   hcError,
   isClaude,
   liveNames,
@@ -77,7 +78,12 @@ if (name && !NAME_PATTERN.test(name)) skip(`hc の名前の規則（英小文字
 if (name && taken.has(name)) skip(`名前 ${name} はほかの端末が使用中。別の名前を2つ目の引数で渡すこと`);
 
 // 自分の申告は記憶違いで実際の追跡と食い違いうるので、旧の端末を道連れにする前にモードラインで照合する（Herdr 版と同じ）。
-if (dialogOpen(readScreen(self))) skip(DIALOG_STOP_MESSAGE);
+const screen = readScreen(self);
+if (dialogOpen(screen)) skip(DIALOG_STOP_MESSAGE);
+// 入力欄の書きかけは、旧の端末と一緒に消える。薄字の候補は手番の間は出ないので、呼び出し元が作業中の今は、字があれば書きかけとみなす。
+const draft = draftFromHcScreen(screen);
+if (draft === null) skip(draftUnreadableMessage(`自分の端末 ${self}`, '端末', hcError()));
+if (draft) skip(draftPresentMessage(`自分の端末 ${self}`, draft));
 
 if (!allowBackground) {
   const hint = backgroundWorkHint(self);

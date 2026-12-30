@@ -33,7 +33,34 @@
 
 呼び出し元のセッション自身も、自ペインを分割して立て直せる。
 
-コンテキストを自動で見張る仕組みは持たない。Claude Code が自動の圧縮（auto-compact）と、放置の後の圧縮をするため。再起動と放置のあとの `/clear` は、依頼されたときにする。
+再起動と放置のあとの `/clear` は、依頼されたときにする。コンテキストが増えただけでは再起動しない（Claude Code が自動の圧縮（auto-compact）と、放置の後の圧縮をするため）。例外は、次の見張りを登録したセッション。
+
+### 自分で再起動する見張り
+
+いつも開いておくセッション（ほかのセッションに依頼を出す相談役など）は、自動の圧縮を重ねるたびに会話の細部が落ちる。`scripts/watch-self-restart.mjs` を Stop の hook に登録しておくと、手番の終わりごとに裏で待ち、条件に当たったらセッションを起こして知らせる。再起動するかは、起こされたセッションが決める（条件と手順は [restart-self.md](restart-self.md)「見張りに起こされたとき」）。hc の端末でだけ動き、ほかのセッションがいなくなったかを見るには、セッションの一覧（[sessions.md](sessions.md)「設定」）が必要。
+
+全体の設定でなく、そのセッションの作業フォルダの `.claude/settings.json` に登録し、`CLAUDE.md` に、見張りの通知で再起動してよいと書く。
+
+```json
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$HOME/.claude/skills/restart-sessions/scripts/watch-self-restart.mjs\"",
+            "asyncRewake": true,
+            "timeout": 604800
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+`timeout` は見張りを続ける長さ（秒）。過ぎると、次に手番が終わるまで見張らない。待つ時間は、`command` の末尾の `--quiet <秒>`（手番のない時間。既定 600）と `--poll <秒>`（見る間隔。既定 60）で変えられる。
 
 ## 仕組み
 
@@ -94,6 +121,8 @@
 - 入力のサジェストは薄字（`ESC[2m`）で出る（再起動の後の確認で、入力欄に残った依頼と見分ける）。字を打つとサジェストはその字に置き換わる（色のない hc の画面で、書きかけと見分ける）
 - `claude agents --json` が、実行中のセッションの `pid` と `sessionId` を並べる（hc の端末のセッションIDを引く。2.1.332 で確認した）。hc の core が名前の `claude` を起動できない（`spawn_failed`）ときは、端末の claude を絶対パスで起動していればそのパス、次に `~/.local/bin/claude`（Windows は `.exe`。Claude Code のインストーラーが置く場所）で実行する
 - `~/.claude/sessions/<pid>.json` の `name` が、同じマシンのセッションの `SendMessage` の宛名と同じ（2.1.352 で確認した。読めなければ hc の title を使う）
+- Stop の hook に `asyncRewake` を付けると裏で動き、終了コード 2 で終わると、待っているセッションが stderr の文で起きる。起きた手番の Stop の hook の入力は `stop_hook_active` が true になる（2.1.358 で確認した。見張り）
+- 自動の圧縮のたびに、会話の記録に `subtype: "compact_boundary"`・`compactMetadata.trigger: "auto"` の行が増える（2.1.358 で確認した。見張り）
 - 選択肢で答える問い（AskUserQuestion）が使える（再起動の前にダイアログで問うていたとき、新セッションがダイアログで出し直す）
 - `SendMessage` はツール呼び出しの切れ目で読まれる（区切りの確認の依頼が、作業中の対象にも届く）
 - 画面の最下部のモードラインに、バックグラウンドのシェル・Monitor の数が `N shells`・`N monitor` の形で出る（Claude Code 2.1.353 からは、バックグラウンドの処理をまとめて `N background tasks` の形で出す）（`/exit` の前の照合）
