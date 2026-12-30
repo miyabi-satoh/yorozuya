@@ -17,6 +17,7 @@ import { reporter } from './lib/cli.mjs';
 import { handoffProblem, restartArgs } from './lib/handoff.mjs';
 import {
   backgroundWorkHint,
+  claudeCommand,
   claudeFlagsOf,
   cwdOf,
   hc,
@@ -26,6 +27,7 @@ import {
   isWorking,
   lastStartNote,
   liveNames,
+  logSilent,
   machineOf,
   markRestarting,
   noSessionMessage,
@@ -36,7 +38,6 @@ import {
   sessionOf,
   settledDraft,
   shellQuote,
-  silentNote,
   sleep,
   startClaude,
   statusOf,
@@ -110,7 +111,7 @@ const flags = claudeFlagsOf(info);
 // 依頼は起動の引数で渡す。上がってから打つと Remote Control の名前が付かず、`@<資料>` だけでは
 // 次の抜き出しが前の資料とみなす依頼の定型（extract-transcript.mjs の HANDOFF_PROMPT）も付かない。
 const recovery =
-  `新しいセッションで続けるなら、「hc run --bg --no-parent --cwd ${shellQuote(cwd)} -- claude${flags.map((f) => ` ${shellQuote(f)}`).join('')} ${shellQuote(request)}」で起動する。` +
+  `新しいセッションで続けるなら、「${claudeCommand({ cwd, flags }, shellQuote(request))}」で起動する。` +
   `元の会話に戻るなら 'claude --resume ${sid}'`;
 
 // 入力欄に書きかけがあれば送らない。/exit が書きかけの末尾につながり、書きかけごと送信される（Herdr 版と同じ）。
@@ -171,8 +172,7 @@ if (started.result === 'exited') fail(`新しい端末 ${created} の claude が
 // 一覧の行を新しい端末へ移す（親子のつながりと作業の題を、立て直した後のセッションへ引き継ぐ）。記録できなくても立て直しは進める。
 moveRow({ from: target, to: created, sid, name: newName }, log);
 if (started.result === 'blocked') fail(`新しい端末 ${created} がダイアログで止まっている。端末で答えてもらえば、資料を読み始める`);
-const silent = silentNote(created, sessionOf(terminalInfo(created)));
-if (silent) log(silent);
+logSilent(log, created);
 if (started.result !== 'started') {
   fail(`起動はしたが資料を読み始めたのを確かめられない。'hc read ${created}' で見て、入力欄に依頼が残っていれば 'hc keys ${created} enter'、空なら「${request}」と打つ`);
 }

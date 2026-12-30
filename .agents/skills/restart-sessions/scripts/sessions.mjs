@@ -101,10 +101,11 @@ function readArgs(text, after = '') {
 }
 
 const [op, json] = argv;
-const USAGE = `usage: sessions.mjs <操作> ['<引数の JSON>']。操作は ${['parent', 'hub', ...OP_NAMES].join('・')}（使い方は sessions.md）`;
+const KNOWN = ['parent', 'hub', ...OP_NAMES];
+const USAGE = `usage: sessions.mjs <操作> ['<引数の JSON>']。操作は ${KNOWN.join('・')}（使い方は sessions.md）`;
 if (!op) skip(USAGE);
 if (unknownFlag([op])) skip(`知らない引数 ${op}。${USAGE}`);
-if (!['parent', 'hub', ...OP_NAMES].includes(op)) skip(`知らない操作 ${op}。${USAGE}`);
+if (!KNOWN.includes(op)) skip(`知らない操作 ${op}。${USAGE}`);
 if (op === 'claim' || op === 'release') {
   // 着手の印。終了コードは 0（付けた・外した・外す印が無い）、2（ほかの行が持っている）、1（SKIP: 印は変わっていない）。
   const unchanged = op === 'claim' ? '着手の印は付けていない' : '着手の印は外していない';

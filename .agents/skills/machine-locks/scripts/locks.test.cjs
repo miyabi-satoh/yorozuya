@@ -2,21 +2,11 @@
 const assert = require('node:assert/strict');
 const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { after } = test;
 
 const locks = require('./locks.cjs');
-
-// 作ったフォルダーは、終わったら消す。
-const temps = [];
-after(() => temps.forEach((dir) => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 })));
-function tempDir(prefix) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  temps.push(dir);
-  return dir;
-}
+const { tempDir } = require('./temp-dir.test-helper.cjs');
 
 const CLI = path.join(__dirname, 'locks.cjs');
 

@@ -298,6 +298,9 @@ async function locks($: EngineInterface, args: string[], session?: string) {
   return JSON.parse(stdout) as unknown
 }
 
+// 鍵を扱えなかったときに、直すために見る所。
+const LOCKS_HINT = 'yorozuya を pull し直すか、machine-locks skill が input-takeover skill の隣にあるかを確かめ'
+
 const lockStatus = async ($: EngineInterface) => (await locks($, ['status', 'input'])) as Status
 const effectiveLock = async ($: EngineInterface) => (await lockStatus($)).lock ?? undefined
 
@@ -564,7 +567,7 @@ async function checkInputTakeover($: EngineInterface) {
   try {
     lock = await effectiveLock($)
   } catch (error) {
-    return `入力の鍵を確かめられないので止めました。${String(error)}。yorozuya を pull し直すか、machine-locks skill が input-takeover skill の隣にあるかを確かめてください。`
+    return `入力の鍵を確かめられないので止めました。${String(error)}。${LOCKS_HINT}てください。`
   }
   if (lock === undefined) return START_FIRST
   return lock.session === (await $.session.id()) ? undefined : heldByMessage($, lock)
@@ -719,7 +722,7 @@ export const register: Register = on => {
       if (input.action === 'start') return await start($, input, next.signal)
       return { deny: 'action は start か end です。' }
     } catch (error) {
-      return { deny: `入力の鍵を扱えなかった: ${String(error)}。yorozuya を pull し直すか、machine-locks skill が input-takeover skill の隣にあるかを確かめ、続くならユーザーに知らせる。` }
+      return { deny: `入力の鍵を扱えなかった: ${String(error)}。${LOCKS_HINT}、続くならユーザーに知らせる。` }
     }
   })
 

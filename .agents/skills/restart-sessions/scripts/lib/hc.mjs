@@ -102,6 +102,12 @@ function runCli(program, argv, { env, timeout, payload }) {
 
 export const selfId = () => process.env.HC_TERMINAL_ID ?? '';
 
+// 呼び出し元の端末の address（hc の端末でなければ ''）と様子（引けなければ null）。
+export function selfTerminal() {
+  const self = selfId();
+  return { self, info: self ? terminalInfo(self) : null };
+}
+
 // 端末の様子（hc get の結果）。title の前の印は外し、titleMark に分ける。
 export function terminalInfo(t) {
   return unmarked(hc(['get', t]));
@@ -532,11 +538,14 @@ export function waitForStart(t, seconds = 60) {
   return { result: 'unknown' };
 }
 
-// 終わらせた claude の会話を、同じ場所・名前・引数（claudeFlagsOf）の新しい端末で開き直すコマンド。
-export function resumeCommand({ machine, cwd, name, flags, sid }) {
+// 案内に載せる、新しい端末で claude を起動するコマンド。flags は claudeFlagsOf、rest はその後ろの引数（引用が要るものは、呼び出し側が引用して渡す）。
+export function claudeCommand({ machine, cwd, name, flags }, ...rest) {
   const options = [...(machine ? ['--on', machine] : []), '--cwd', shellQuote(cwd), ...(name ? ['--name', name] : [])];
-  return ['hc run --bg --no-parent', ...options, '-- claude', ...flags.map(shellQuote), '--resume', sid || '<セッションID>'].join(' ');
+  return ['hc run --bg --no-parent', ...options, '-- claude', ...flags.map(shellQuote), ...rest].join(' ');
 }
+
+// 終わらせた claude の会話を、同じ場所・名前・引数の新しい端末で開き直すコマンド。
+export const resumeCommand = ({ sid, ...where }) => claudeCommand(where, '--resume', sid || '<セッションID>');
 
 // 起動した claude が、hc に状態を知らせないまま動いていれば、呼び出し元に伝える文。知らせていれば ''。
 // Claude Code は、起動のときに端末が OSC 7501 を受けるかを1回だけ問い合わせ、2秒以内に返事を読めないと、終わるまで状態を知らせない（負荷の高いマシンで起きる。
@@ -551,6 +560,12 @@ export function silentNote(t, sid, { get = terminalInfo, wait = sleep } = {}) {
   if (!isSilent(info)) return '';
   const command = resumeCommand({ machine: machineOf(t), cwd: cwdOf(info), name: info.name, flags: claudeFlagsOf(info), sid });
   return `${t} の claude は hc に状態を知らせていないので、ユーザーへの問いが入力待ちとして出ない。会話を引き継いで起動し直すなら、作業の切れ目に終わらせてから「${command}」`;
+}
+
+// 起動した claude が状態を知らせていなければ、silentNote の文を log に出す。
+export function logSilent(log, t, sid = sessionOf(terminalInfo(t))) {
+  const note = silentNote(t, sid);
+  if (note) log(note);
 }
 
 // 端末を閉じる。kill は終わるまで待って結果を返す（実測）が、kill が失敗しても rm は試す（既に終わっていれば rm だけで済む）。

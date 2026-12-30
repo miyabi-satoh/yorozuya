@@ -19,6 +19,7 @@ import { paceNote } from './lib/pace.mjs';
 import { attachGuide, selfRestartRequest, selfRestartSteps } from './lib/prompts.mjs';
 import {
   backgroundWorkHint,
+  badNameMessage,
   currentPane,
   herdr,
   herdrError,
@@ -69,7 +70,7 @@ const name =
     .replace(/[^a-z0-9_-]/g, '-')
     .replace(/^[^a-z]+/, '')
     .slice(0, 32);
-if (!NAME_PATTERN.test(name)) skip(`Herdr の名前の規則（先頭は小文字・英数と _ - のみ・32字以内）に合わない: ${name || '（空）'}。2つ目の引数で名前を渡すこと`);
+if (!NAME_PATTERN.test(name)) skip(`${badNameMessage(name)}。2つ目の引数で名前を渡すこと`);
 
 // 自分の申告（「Monitor は止めた」など）も、自分自身の記憶違いで実際の追跡と食い違いうる。
 // モードラインは記憶に頼らない表示なので、旧ペインを道連れにする前にここで機械的に照合する。

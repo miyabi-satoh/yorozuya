@@ -116,17 +116,15 @@ async function runner(dir) {
       // 続けて届いても、最初の理由を残し、強制終了の時刻を延ばさない。
       if (interruptedBy) return;
       interruptedBy = name;
-      killAt = Date.now() + INTERRUPT_GRACE_MS;
+      killAt = child ? queue.killAfterGrace(child.pid) : Date.now() + INTERRUPT_GRACE_MS;
       const error = child ? undefined : '順番を待っている間に止められた';
-      if (child) queue.killLater(child.pid);
       // hc kill は約1秒で強制終了するので、後片付けの前に理由を残す。
       try {
         writeAtomic(interruptedFile(dir), JSON.stringify(resultOf({ code: queue.signalExit(name), signal: null, error })));
       } catch {
         // 残せなくても、止める手順は進める。
       }
-      if (child) setTimeout(() => queue.signalTree(child.pid, 'SIGKILL'), INTERRUPT_GRACE_MS);
-      else turn.abort(new Error(error));
+      if (!child) turn.abort(new Error(error));
     });
   }
 
@@ -312,8 +310,7 @@ const screenCommand = (job) => (job.hc ? `hc read ${job.hc}` : `herdr pane read 
 
 // 案内に載せるパス。Windows の `C:\Users\…` を引用せずに Git Bash へ貼ると \ が落ちるので、/ で区切って単一引用符で包む。
 function pastable(value) {
-  const text = process.platform === 'win32' ? value.replace(/\\/g, '/') : value;
-  return `'${text.replace(/'/g, `'\\''`)}'`;
+  return queue.shellQuote(process.platform === 'win32' ? value.replace(/\\/g, '/') : value);
 }
 
 function overrunReport(dir, job, minutes, tailLines) {

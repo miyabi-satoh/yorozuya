@@ -7,7 +7,7 @@ import path from 'node:path';
 
 import { callRegistry, localHost } from './registry-client.mjs';
 import { canonicalHost, isOpenRow, mayHaveTerminal } from './registry.mjs';
-import { agentsFor, CLAUDE_NAME, claudePids, cwdOf, hc, hcError, hcErrorKind, isClaude, machineOf, noMachinesMessage, noTerminalsMessage, selfId, sessionIdOf, sessionOf, statusOf, terminalInfo } from './hc.mjs';
+import { agentsFor, CLAUDE_NAME, claudePids, cwdOf, hc, hcError, hcErrorKind, isClaude, machineOf, noMachinesMessage, noTerminalsMessage, selfTerminal, sessionIdOf, sessionOf, statusOf, terminalInfo } from './hc.mjs';
 
 // hc の名前とマシン（canonicalHost）の対応と、つながっているマシン。取れなければ null。
 export function machineMap() {
@@ -64,8 +64,7 @@ export function peerName(info, { local, home = os.homedir() }) {
 
 // 呼び出し元自身（HC_TERMINAL_ID の端末で claude が動いているとき）。claude の端末でなければ null。
 export function selfWho(map) {
-  const self = selfId();
-  const info = self ? terminalInfo(self) : null;
+  const { self, info } = selfTerminal();
   if (!info || !isClaude(info)) return null;
   return { sid: sessionOf(info), machine: map.local, terminal: self, name: info.name ?? '', cwd: cwdOf(info), title: info.title ?? '', info };
 }

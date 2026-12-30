@@ -192,8 +192,8 @@ wait_ssh() {
   done
   return 1
 }
-# 見込みの時間を過ぎて鍵を刈られていたら、次の流し手が同じ状態のフォルダーとディスクを使っているので、触れずに終わる (片付けは cleanup が決める)
-keep_lock() { still_holds || { echo 'VM の鍵がほかの流し手に移ったので、ここで止めます。ディスクは変えていません' >&2; exit 1; }; }
+# keep_lock を呼ぶのは、どれも元のディスクと撮影のディスクを変える前
+KEEP_LOCK_NOTE='。ディスクは変えていません'
 shutdown_vm() {
   keep_lock
   local deadline=$((SECONDS + 120))
@@ -353,7 +353,7 @@ stage)
   boot daemon -display none -device "virtio-vga,$STAGING_RES" -serial "file:$VM_DIR/stage-console.log"
   rc=0
   if wait_ssh 300 "test -S /run/user/1000/bus && $GNOME_STARTED"; then
-    sleep "${VM_CHECKS_SETTLE:-5}"
+    settle
     { tar -C "$HERE" -cf - stage-ubuntu.sh gnome-extension | "${SSH[@]}" 'rm -rf ~/vm-checks-stage && mkdir ~/vm-checks-stage && tar -C ~/vm-checks-stage -xf -' \
       && "${SSH[@]}" 'bash ~/vm-checks-stage/stage-ubuntu.sh && rm -rf ~/vm-checks-stage' </dev/null; } || rc=$?
   else echo 'デスクトップの起動が時間切れになりました' >&2; rc=1; fi
