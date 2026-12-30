@@ -150,7 +150,7 @@ test('待っている処理が測り、CPU を使わなくなった処理の枠�
   const first = await queue.takeTurn({ command: 'cargo build', root: dir.home }, { options: dir });
   let used = 0;
   let step = 0;
-  // 始めは CPU を使い、5回目に測るまでに待つだけになる。時刻を1分前にして、間隔を待たずに続けて測らせる。
+  // 始めは CPU を使い、5回目に測るまでに待つだけになる。枠が空くのは、続けて2回目の6回目。時刻を1分前にして、間隔を待たずに続けて測らせる。
   const sampleCpu = () => {
     step += 1;
     if (step <= 4) used += 300;
@@ -159,7 +159,7 @@ test('待っている処理が測り、CPU を使わなくなった処理の枠�
   queue.update(first.id, { started: 0 }, dir);
   const second = await queue.takeTurn({ command: 'cargo test', root: dir.home }, { options: { ...dir, sampleCpu }, deadline: Date.now() + 20_000 });
   assert.equal(second?.state, 'running');
-  assert.ok(step >= 5, `使っている間は始めない（${step} 回目で始めた）`);
+  assert.ok(step >= 6, `使っている間は始めない（${step} 回目で始めた）`);
 });
 
 // from 分から1分の間に used 秒使ったと測らせ、枠を空けた時刻（分）を返す関数を作る。
@@ -196,8 +196,8 @@ test('枠を空けるかは、重ならない、間の空きすぎない2回で�
   assert.equal(handed(2.5, 1), 3.5, '測る処理が入れ替わって少し空いても、続けて測ったものとみなす');
   const apart = marker();
   apart(1, 1);
-  assert.equal(apart(5, 1), null, '前の回が古ければ、数え直す');
-  assert.equal(apart(6, 1), 7);
+  assert.equal(apart(3, 1), null, '間が空きすぎたら、測っていない間に動いていたかもしれないので、数え直す');
+  assert.equal(apart(4, 1), 5);
 });
 
 test('長く動いたプロセスが測る直前に終わっても、枠を空けない', () => {

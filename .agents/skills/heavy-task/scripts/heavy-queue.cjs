@@ -8,7 +8,7 @@
 // 始める決まり:
 // - 枠。合わせて2つまでで、そのうち VM を使う処理は1つまで。始めてから終わるまで枠を使う。
 // - 設定の big を 1 にしたマシンでは、大きい処理（ふだん SMALL_MS より長いか、長さの分からないもの）を1つずつにし、もう1つの枠は短い処理だけが使う。
-// - 待っている処理があれば、動いている処理の CPU の使い方を1分ごとに測り、ほとんど使っていないものは枠を空けたものとして数える。
+// - 待っている処理があれば、動いている処理の CPU の使い方を1分ごとに測り、2回続けてほとんど使っていないものは枠を空けたものとして数える。
 // - ディスクの空きが下限を切っている間は、大きい処理を始めない。
 // ADR: 2つまで重ねる。1つずつでは、長い処理（VM の確認は1時間近くかかることがある）の後ろで、数分のビルドや push がどれも待つため。
 // 重ねると CPU を取り合い、時間切れでテストが落ちることがある（2026-12-23 に、16 GiB のマシンで、ほかのビルドと重なって CPU の空きが 0% になり、
@@ -480,11 +480,11 @@ function markIdle(jobs, before, after, options = {}) {
         delete job.idleAt;
         continue;
       }
-      // 測る処理が入れ替わると、測り始めが少し空くので、その分も続けて測ったものとみなす。
-      const recent = job.quietAt !== undefined && after.at - job.quietAt < 2 * IDLE_FRESH_MS;
-      if (isIdle(job, after.at) || (recent && job.quietAt <= before.at)) job.idleAt = job.quietAt = after.at;
-      // 前の回と重なる間を測ったときは、同じプロセスの終わりを2回見ているかもしれないので、前の回のまま待つ。
-      else if (!recent) job.quietAt = after.at;
+      // 前の回の終わりから、この回の始まりまで。測る処理が入れ替わると少し空くので、その分は続けて測ったものとみなす。
+      const gap = before.at - (job.quietAt ?? -Infinity);
+      if (isIdle(job, after.at) || (gap >= 0 && gap <= IDLE_FRESH_MS - IDLE_MS)) job.idleAt = job.quietAt = after.at;
+      // 前の回と重なる間を測ったとき（gap が負）は、同じプロセスの終わりを2回見ているかもしれないので、前の回のまま待つ。
+      else if (gap >= 0) job.quietAt = after.at;
     }
   });
 }
