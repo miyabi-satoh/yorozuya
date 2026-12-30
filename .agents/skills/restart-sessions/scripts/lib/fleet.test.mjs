@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { addUnlisted, claudeVerdict, listedAsClaude, peerName } from './fleet.mjs';
+import { addUnlisted, claudeVerdict, listedAsClaude, lookUpTerminal, peerName } from './fleet.mjs';
 
 function homeWith(t, files) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-test-'));
@@ -79,14 +79,25 @@ test('hc ls に載らない行の端末は1つずつ引き直し、答えない�
     row('my-mac', 't3'),
     row('my-mac', 't4'),
     row('my-mac', 't5', { ended_at: 'x' }),
+    row('my-mac', 't9', { ended_at: 'x', close_failed_at: 'y' }),
     row('my-linux', 't6'),
     row('my-linux', 't7'),
     row('my-windows', 't8'),
   ];
   const describe = (infos) => infos.map((info) => ({ machine: 'my-mac', terminal: info.address }));
   const found = addUnlisted(fleet, rows, map, { get, errorKind: () => kind, describe });
-  assert.deepEqual(asked, ['t2', 't3', 't4', 'linux/t6']);
+  assert.deepEqual(asked, ['t2', 't3', 't4', 't9', 'linux/t6']);
   assert.deepEqual(found.terminals.map((t) => t.terminal), ['t1', 't2']);
   assert.deepEqual(found.unsure.map((t) => t.terminal), ['t6', 't7']);
   assert.deepEqual(fleet, { terminals: [{ machine: 'my-mac', terminal: 't1' }], unsure: [] });
+});
+
+test('hc ls に載らない端末を1つ引き直す: 前面が別のものなら端末は返すが unsure、答えなければ端末も無し', () => {
+  const describe = (infos) => infos.map((info) => ({ address: info.address }));
+  const look = (info, kind = '') => lookUpTerminal('t1', {}, { get: () => info, errorKind: () => kind, describe });
+  assert.deepEqual(look({ ...claude, address: 't1' }), { verdict: 'live', terminal: { address: 't1' }, program: 'claude' });
+  assert.deepEqual(look({ ...shell, address: 't1', foreground: { pid: 9, name: 'vim' } }), { verdict: 'unsure', terminal: { address: 't1' }, program: 'vim' });
+  assert.deepEqual(look({ ...shell, address: 't1' }), { verdict: 'gone', terminal: null, program: 'zsh' });
+  assert.deepEqual(look(null, 'unavailable'), { verdict: 'unsure', terminal: null, program: '' });
+  assert.deepEqual(look(null, 'not_found'), { verdict: 'gone', terminal: null, program: '' });
 });

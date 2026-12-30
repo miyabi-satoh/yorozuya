@@ -67,7 +67,7 @@ if (childrenMode) {
       process.stdout.write(`${head}: 終わった ${when(row.ended_at)}${state.closeFailed ? '。端末を閉じられず残っている（止める）' : ''}\n  ${row.summary}\n`);
     } else if (state.kind === 'vanished') process.stdout.write(`${head}: 報告なしで消えた。戻すなら claude --resume ${row.sid}（${row.cwd}）\n`);
     else if (state.kind === 'stopped') process.stdout.write(`${head}: 止めた ${when(row.stopped_at)}\n`);
-    else process.stdout.write(`${head}: マシンにつながらないか答えず、分からない\n`);
+    else process.stdout.write(`${head}: 分からない（マシンにつながらない・答えない・端末の前面が claude でない）\n`);
   }
   process.exit(0);
 }

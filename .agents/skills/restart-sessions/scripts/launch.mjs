@@ -34,7 +34,7 @@ import { addUnlisted, listedAsClaude, refOf, requireFleet, sameTerminal, selfWho
 import { loadConfig } from './lib/config.mjs';
 import { CLAUDE_NAME, cwdForMachine, execStdout, folderExists, hc, hcError, hcErrorKind, machineHome, NAME_PATTERN, noTerminalsMessage, sessionOf, shellArgv, sleep, slugName, terminalInfo, waitForStart } from './lib/hc.mjs';
 import { badMemoryMinReason, candidatesFor, choose, gitBlocker, loadPlacement, oneSessionPerMachine, parseProbe, PROBE_SCRIPT, sameMachineBlocker } from './lib/placement.mjs';
-import { callRegistry, callRegistryLogged } from './lib/registry-client.mjs';
+import { callRegistryLogged } from './lib/registry-client.mjs';
 import { repoKey } from './lib/registry.mjs';
 
 const { log, skip, fail } = reporter('launch');
@@ -66,7 +66,8 @@ const me = selfWho(map);
 const repo = repoKey(opts.cwd);
 const others = (terminals) => terminals.filter((t) => repoKey(t.cwd) === repo && !(me && sameTerminal(t, me)));
 // 答えの遅いマシンの端末は hc ls から落ちるので、一覧にあるこのリポジトリのセッションを引き直して足す。一覧を読めなければ hc ls だけで進める。
-const registered = callRegistry('list', { open: true });
+const registered = callRegistryLogged(log, 'list', { open: true });
+if (registered.error) log(`一覧を読めない（${registered.error}）。題と親は分からず、答えの遅いマシンのセッションは見落としうる`);
 const rows = registered.result?.rows ?? [];
 const fleet = addUnlisted(seen, rows.filter((row) => repoKey(row.cwd) === repo), map);
 // 動いているかを決められなかった端末（unsure）も、動いているものとして並べる。二重に起動するより、呼び出し元に決めてもらうほうが害が小さい。
@@ -86,7 +87,6 @@ if (running.length && !opts.alongside) {
   });
   process.stdout.write(`${JSON.stringify({ running: items })}\n`);
   for (const item of items) log(`- ${item.session || item.address}（${item.address}、${item.status || '状態不明'}）${item.title ? `「${item.title}」` : ''} 親 ${item.parent}: ${item.cwd}`);
-  if (registered.error) log(`一覧を読めないので、題と親は分からない（${registered.error}）`);
   skip(`同じリポジトリで動いているセッションがある。動いているセッションに渡す・todo にする・${exclusive ? '動いていないマシンに --on <マシン>|auto と --alongside を付けて起動する（同じマシンには並べられない）' : '--alongside を付けて起動する'}、のどれかを決める`);
 }
 

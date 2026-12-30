@@ -113,7 +113,7 @@ export function liveClaudeTerminals(map) {
   return { terminals: describeTerminals(infos, map), unsure };
 }
 
-// 一覧（registry）の開いている行のうち、fleet に載っていない端末を1つずつ引き直し、動いているものを terminals に、決められないものを unsure に足して返す。
+// 一覧（registry）の開いている行と、閉じられなかった記録のある行のうち、fleet に載っていない端末を1つずつ引き直し、動いているものを terminals に、決められないものを unsure に足して返す。
 // 足されなかった行の端末は、無いか終わっている。hc ls は、3秒で答えないマシンの端末を、エラーを出さずに落とす（herdr-core 0.1.23 の terminal_list。
 // マシンは connected のまま）ので、載っていないだけで「消えた」と読むと、作業中のセッションを二重に起動する（2026-12-27 に実際に起きた）。
 // 答えないマシンは、残りの端末を引かずに unsure にする（1つごとに時間切れまで待たないため）。つながっていないマシンの行は、呼び出し側が分ける。
@@ -122,7 +122,7 @@ export function addUnlisted(fleet, rows, map, { get = terminalInfo, errorKind = 
   const unsure = [...fleet.unsure];
   const silent = new Set();
   for (const row of rows) {
-    if (!isOpenRow(row) || !map.connected.has(row.machine)) continue;
+    if (!(isOpenRow(row) || (row.ended_at && row.close_failed_at)) || !map.connected.has(row.machine)) continue;
     if ([...fleet.terminals, ...unsure].some((t) => sameTerminal(t, row))) continue;
     const address = addressOf(row, map);
     const skipped = !address || silent.has(row.machine);
@@ -135,6 +135,15 @@ export function addUnlisted(fleet, rows, map, { get = terminalInfo, errorKind = 
     }
   }
   return { terminals: [...fleet.terminals, ...describe(infos, map)], unsure };
+}
+
+// hc ls に載らなかった端末を、address（このマシンの端末なら名前でも）で引き直す。
+// 返すのは { verdict: claudeVerdict の結果, terminal: liveClaudeTerminals の terminals の形（端末を読めなければ null）, program: 前景のプログラムの名前 }。
+export function lookUpTerminal(address, map, { get = terminalInfo, errorKind = hcErrorKind, describe = describeTerminals } = {}) {
+  const info = get(address);
+  const verdict = claudeVerdict(info, errorKind());
+  const terminal = verdict !== 'gone' && info ? (describe([info], map)[0] ?? null) : null;
+  return { verdict, terminal, program: info?.foreground?.name ?? '' };
 }
 
 // claude の端末（hc get の結果）の並びを、liveClaudeTerminals の terminals の形にする。
