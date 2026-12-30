@@ -29,6 +29,7 @@ const cases = [
   ['extract-transcript.mjs', ['--help'], '知らない引数 --help'],
   ['launch.mjs', ['--dry-run', '--help', '--', 'claude', 'x'], '知らない引数 --help'],
   ['reconcile.mjs', ['--help'], null],
+  ['watch-self-restart.mjs', ['--help'], '知らない引数 --help'],
 ];
 
 for (const [script, args, expect] of cases) {
