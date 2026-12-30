@@ -84,8 +84,6 @@ stop_vm() {
   wait "$tart_pid" 2>/dev/null || true
   return 0
 }
-# 見込みの時間を過ぎて鍵を刈られていたら、同じ名前の VM を次の流し手が使っているかもしれないので、触れない
-keep_lock() { still_holds || { echo 'VM の鍵がほかの流し手に移ったので、ここで止めます' >&2; exit 1; }; }
 # 中からシステムを終える (ディスクに書いた設定を残すため)。終わらなければ tart stop で止める
 shutdown_vm() {
   running || return 0

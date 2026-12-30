@@ -464,7 +464,7 @@ function Open-GuestSession([string]$Name, [pscredential]$Credential, [datetime]$
             Invoke-Command -Session $session { } -ErrorAction Stop | Out-Null
             return $session
         } catch {
-            if ($session) { Remove-PSSession $session -ErrorAction SilentlyContinue }
+            if ($session) { Close-GuestSession $session }
             if ((Get-Date) -ge $Deadline) { throw "PowerShell Direct に接続できません: $Name（最後のエラー: $($_.Exception.Message)）" }; Start-Sleep -Seconds 3
         }
     } while ($true)

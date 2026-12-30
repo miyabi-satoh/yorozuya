@@ -4,7 +4,7 @@ const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { after, test } = require('node:test');
+const { test } = require('node:test');
 
 // 待つ間隔を縮める（読み込む前に決める）。並んだ処理の中で試しても、外の枠を引き継がない。
 process.env.HEAVY_QUEUE_POLL_MS = '20';
@@ -12,6 +12,7 @@ process.env.HEAVY_QUEUE_GRACE_MS = '500';
 delete process.env.HEAVY_QUEUE_ID;
 process.env.HEAVY_QUEUE_DISK_GB = '100';
 const queue = require('./heavy-queue.cjs');
+const { tempDir } = require('../../machine-locks/scripts/temp-dir.test-helper.cjs');
 
 const CLI = path.join(__dirname, 'heavy-queue.cjs');
 const { MINUTE } = queue;
@@ -19,11 +20,8 @@ const CONFIG = { big: 2, diskFloorGB: 5 };
 const ONE = { ...CONFIG, big: 1 };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const dirs = [];
-after(() => dirs.forEach((dir) => fs.rmSync(dir, { recursive: true, force: true })));
 function home(config = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'heavy-queue-'));
-  dirs.push(dir);
+  const dir = tempDir('heavy-queue-');
   fs.mkdirSync(path.join(dir, '.claude'));
   fs.writeFileSync(path.join(dir, '.claude', 'heavy-queue.json'), JSON.stringify(config));
   return dir;

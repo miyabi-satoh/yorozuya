@@ -28,3 +28,4 @@
 | `SKILL.md` | 鍵の扱い方 |
 | `scripts/locks.cjs` | 鍵を置く・延ばす・外す・見る（ライブラリとコマンド） |
 | `scripts/locks.test.cjs` | そのテスト（`node --test scripts/locks.test.cjs`） |
+| `scripts/temp-dir.test-helper.cjs` | テストが使う一時フォルダーを作成し、終わりに消す。隣の heavy-task・vm-checks のテストも使う |

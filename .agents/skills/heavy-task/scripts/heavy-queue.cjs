@@ -834,12 +834,22 @@ function killLater(pid) {
     .unref();
 }
 
+// 止める知らせを送った処理を、INTERRUPT_GRACE_MS の後に子孫まで強制終了する手配をする。返すのはその時刻（drainGroup に渡す）。
+function killAfterGrace(pid) {
+  killLater(pid);
+  setTimeout(() => signalTree(pid, 'SIGKILL'), INTERRUPT_GRACE_MS);
+  return Date.now() + INTERRUPT_GRACE_MS;
+}
+
 // 止めた処理の子孫が片付くのを待つ。期限を過ぎたら強制終了する。残したまま枠を空けると、枠の外で動き続けるため。
 async function drainGroup(pid, killAt) {
   if (!OWN_GROUP) return;
   while (signalGroup(pid, 0) && Date.now() < killAt) await sleep(100);
   signalGroup(pid, 'SIGKILL');
 }
+
+// シェルに貼っても1語のままになるよう、単一引用符で包む。
+const shellQuote = (word) => `'${word.replace(/'/g, "'\\''")}'`;
 
 async function runCommand(argv) {
   const at = argv.indexOf('--');
@@ -860,17 +870,13 @@ async function runCommand(argv) {
     process.on(name, () => {
       if (child) {
         signalTree(child.pid, name);
-        if (killAt === null) {
-          killLater(child.pid);
-          setTimeout(() => signalTree(child.pid, 'SIGKILL'), INTERRUPT_GRACE_MS);
-        }
-        killAt ??= Date.now() + INTERRUPT_GRACE_MS;
+        killAt ??= killAfterGrace(child.pid);
         interruptedBy ??= name;
       } else abort.abort(Object.assign(new Error(`${name} を受けた`), { exitCode: signalExit(name) }));
     });
   }
   // 引数に空白があるもの（bash -c の後など）は、引用して1つのコマンドの文に戻す。
-  const line = command.length === 1 ? command[0] : command.map((word) => (/^[\w@%+=:,./~-]+$/.test(word) ? word : `'${word.replace(/'/g, "'\\''")}'`)).join(' ');
+  const line = command.length === 1 ? command[0] : command.map((word) => (/^[\w@%+=:,./~-]+$/.test(word) ? word : shellQuote(word))).join(' ');
   // 1つにまとめたコマンドの文と、Windows の .cmd（pnpm など。直には起動できない）は、シェルに渡す。
   const { shellFor } = await import(pathToFileURL(path.join(__dirname, 'shell-choice.mjs')).href);
   const [file, args] = command.length === 1 || !startsDirectly(command[0]) ? shellFor(line, process.platform, process.env, fs.existsSync) : [command[0], command.slice(1)];
@@ -930,4 +936,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { INTERRUPT_GRACE_MS, MINUTE, OWN_GROUP, SPLIT_MS, STATUS_CONTROL_C_EXIT, TARGET_MS, TICKET, configOf, currentTicket, describe, drainGroup, holdReason, idleJobs, isResident, join, killLater, leave, leaveOf, lowered, markIdle, median, prune, read, readJson, repoName, runsRoot, sampleCpu, signalExit, signalTree, start, takeTurn, tooLong, top, turns, update, watchOverrun, wouldWait, yieldToUser };
+module.exports = { INTERRUPT_GRACE_MS, MINUTE, OWN_GROUP, SPLIT_MS, STATUS_CONTROL_C_EXIT, TARGET_MS, TICKET, configOf, currentTicket, describe, drainGroup, holdReason, idleJobs, isResident, join, killAfterGrace, leave, leaveOf, lowered, markIdle, median, prune, read, readJson, repoName, runsRoot, sampleCpu, shellQuote, signalExit, signalTree, start, takeTurn, tooLong, top, turns, update, watchOverrun, wouldWait, yieldToUser };

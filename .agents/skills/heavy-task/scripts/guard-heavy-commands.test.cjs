@@ -4,19 +4,11 @@ const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { after, test } = require('node:test');
+const { test } = require('node:test');
+const { tempDir } = require('../../machine-locks/scripts/temp-dir.test-helper.cjs');
 const { classify, exitTells, commandSegments, heavySegments, segmentContext } = require('./commands.cjs');
 const { hasPrePushHookAt, isHeavy, loadConfig, outsideReason } = require('./guard-heavy-commands.cjs');
 const queue = require('./heavy-queue.cjs');
-
-// 作ったフォルダーは、終わったら消す。
-const temps = [];
-after(() => temps.forEach((dir) => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 })));
-function tempDir(prefix) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  temps.push(dir);
-  return dir;
-}
 
 // 資源は測らずに固定する（マシンの忙しさで結果が変わらないように）。
 process.env.HEAVY_QUEUE_DISK_GB = '100';

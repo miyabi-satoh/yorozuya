@@ -22,6 +22,7 @@ import { attachGuide, restartRequest } from './lib/prompts.mjs';
 import {
   agentInfo,
   agentStatus,
+  badNameMessage,
   currentPane,
   backgroundWorkHint,
   herdrError,
@@ -47,7 +48,7 @@ const { log, skip, fail } = reporter(name);
 
 const problem = handoffProblem(handoff, '対象のペイン');
 if (problem) skip(problem);
-if (!NAME_PATTERN.test(name)) skip(`Herdr の名前の規則（先頭は小文字・英数と _ - のみ・32字以内）に合わない: ${name}`);
+if (!NAME_PATTERN.test(name)) skip(badNameMessage(name));
 // 呼び出し元が Herdr のペインの外（自分のペインを引けない）なら、自分を道連れにすることは無いので照合しない。
 if (currentPane()?.pane_id === pane) skip('対象は自分のペイン。自分の再起動は restart-self.mjs で行う');
 // 時間がかかりうるので、対象の状態を確かめる前に済ませる

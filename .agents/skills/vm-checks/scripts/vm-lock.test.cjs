@@ -2,26 +2,16 @@
 const assert = require('node:assert/strict');
 const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { after } = test;
 
 // 重い処理の列は、資源を測らずに試し、並んだ処理の中で試しても、外の枠を引き継がない。
 process.env.HEAVY_QUEUE_DISK_GB = '100';
 delete process.env.HEAVY_QUEUE_ID;
 
 const queue = require('../../heavy-task/scripts/heavy-queue.cjs');
+const { tempDir } = require('../../machine-locks/scripts/temp-dir.test-helper.cjs');
 const vmLock = require('./vm-lock.cjs');
-
-// 作ったフォルダーは、終わったら消す。
-const temps = [];
-after(() => temps.forEach((dir) => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 })));
-function tempDir(prefix) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  temps.push(dir);
-  return dir;
-}
 
 const CLI = path.join(__dirname, 'vm-lock.cjs');
 

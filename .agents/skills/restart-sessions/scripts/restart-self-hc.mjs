@@ -25,19 +25,18 @@ import {
   isClaude,
   liveNames,
   lastStartNote,
+  logSilent,
   NAME_PATTERN,
   noSelfMessage,
   noSessionMessage,
   notClaudeMessage,
   readScreen,
   resumeCommand,
-  selfId,
+  selfTerminal,
   sessionOf,
-  silentNote,
   slugName,
   startClaude,
   successorName,
-  terminalInfo,
   waitForStart,
 } from './lib/hc.mjs';
 import { paceNote } from './lib/pace.mjs';
@@ -52,8 +51,7 @@ const { allowBackground, handoff, nameArg } = selfRestartArgs(process.argv.slice
 const problem = handoffProblem(handoff, '新セッション');
 if (problem) skip(problem);
 
-const self = selfId();
-const info = self ? terminalInfo(self) : null;
+const { self, info } = selfTerminal();
 if (!info) skip(noSelfMessage(self));
 // セッションIDは、資料が渡らなかったときに戻る手がかり。引けなければ止める。
 const sid = sessionOf(info);
@@ -130,8 +128,7 @@ if (started.result === 'blocked') {
 }
 if (started.result !== 'started') {
   const reason = hcError() || '60秒たっても動き出さない';
-  const silent = silentNote(created, sessionOf(terminalInfo(created)));
-  if (silent) log(silent);
+  logSilent(log, created);
   fail(
     `新しい端末 ${created} の新セッションが資料を読み始めたのを確かめられない（${reason}）。呼び直さない（端末が増える）。` +
       `'hc read ${created}' で画面を見て、ダイアログには答え、入力欄に依頼が残っていれば Enter を押す（'hc keys ${created} enter'）。claude が終わっていれば 'hc rm ${created}' で外してから呼び直す。旧セッションはそのまま`,

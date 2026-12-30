@@ -256,6 +256,7 @@ export function startAgent(name, pane) {
 
 // Herdr のエージェント名の規則。後戻りできない操作の前に確かめる。
 export const NAME_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/;
+export const badNameMessage = (name) => `Herdr の名前の規則（先頭は小文字・英数と _ - のみ・32字以内）に合わない: ${name || '（空）'}`;
 
 const slot = new Int32Array(new SharedArrayBuffer(4));
 export function sleep(seconds) {

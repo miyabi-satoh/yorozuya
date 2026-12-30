@@ -32,7 +32,7 @@ import { reporter } from './lib/cli.mjs';
 import { appendChildGuide } from './lib/prompts.mjs';
 import { addUnlisted, listedAsClaude, refOf, requireFleet, rowAt, sameTerminal, selfWho, splitAddress } from './lib/fleet.mjs';
 import { expandHome, loadConfig } from './lib/config.mjs';
-import { CLAUDE_NAME, cwdForMachine, execStdout, folderExists, hc, hcError, hcErrorKind, machineHome, NAME_PATTERN, noTerminalsMessage, sessionOf, shellArgv, silentNote, sleep, slugName, terminalInfo, waitForStart } from './lib/hc.mjs';
+import { CLAUDE_NAME, cwdForMachine, execStdout, folderExists, hc, hcError, hcErrorKind, logSilent, machineHome, NAME_PATTERN, noTerminalsMessage, sessionOf, shellArgv, sleep, slugName, terminalInfo, waitForStart } from './lib/hc.mjs';
 import { badMemoryMinReason, candidatesFor, choose, gitBlocker, loadPlacement, oneSessionPerMachine, parseProbe, PROBE_SCRIPT, sameMachineBlocker } from './lib/placement.mjs';
 import { callRegistryLogged } from './lib/registry-client.mjs';
 import { repoKey } from './lib/registry.mjs';
@@ -178,8 +178,7 @@ for (let i = 0; i < 5 && !/^[^/\s]+-[0-9a-z]+\/[^/\s]+$/.test(title); i += 1) {
   sleep(2);
   title = terminalInfo(created)?.title ?? title;
 }
-const silent = silentNote(created, sid);
-if (silent) log(silent);
+logSilent(log, created, sid);
 process.stdout.write(`OK\t${created}\t${name}\t${title}\tsid:${sid}\tparent:${parent ? me.title || me.terminal : 'ユーザー'}\n`);
 
 // 同じマシンに並べられないリポジトリか。設定か表を読めなければ、並べてよいとみなして進める（ディスクのクリーンアップの起動まで止めないため）。
