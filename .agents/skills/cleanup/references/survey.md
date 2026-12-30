@@ -24,6 +24,11 @@ catalog.md の行ごとに（依頼で任された行が絞られていれば、
 
 どちらも1回の走査でフォルダーの合計と大きいファイルの一覧を出す。数字は目安で、読めない場所は数えられない。
 
+- **macOS で測らない場所:** 依頼に「許可のダイアログが出てもよい」と書かれていなければ、次は測らない（親のフォルダーを測るときも除く）。読むだけで、書類やほかのアプリのデータへのアクセスの許可を求めるダイアログが出て、答えるまで止まるため。測らなかった場所は結果に書く。
+  - ホームの `Desktop`・`Documents`・`Downloads`・`Pictures`・`Music`・`Movies`
+  - `~/Library` の `Containers`・`Group Containers`・`Mobile Documents`・`CloudStorage`・`Mail`・`Messages`・`Safari`・`Calendars`・`Application Support/AddressBook`
+  - `/Volumes` の下（ネットワークと外付けのボリューム）
+  - ホームと `~/Library` は、下の `find` の `-mindepth 1 -maxdepth 1` の後ろに、除く名前を `! -name Documents ! -name Containers` のように並べて測る。大きいファイルの `find` は、`\( -path ~/Documents -o -path ~/Library/Containers \) -prune -o` のように、除く場所を先に置く。
 - **macOS / Linux:**
   - フォルダー: `find <dir> -mindepth 1 -maxdepth 1 -exec du -sh -x {} + 2>/dev/null | sort -rh | head -20`（ドットで始まるものも含む）
   - 大きいファイル: `find <dir> -xdev -type f -size +1G -exec ls -lh {} + 2>/dev/null`
