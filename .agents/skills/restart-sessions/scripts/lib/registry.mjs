@@ -161,6 +161,8 @@ export function ensureRow(db, who) {
 }
 
 export const isOpenRow = (row) => !row.ended_at && !row.vanished_at && !row.stopped_at;
+// 端末がまだ動いていうる行。終わっていない行と、閉じられなかった記録があって、まだ止めていない行。
+export const mayHaveTerminal = (row) => isOpenRow(row) || Boolean(row.close_failed_at && !row.stopped_at);
 
 // 消えたと記録した行を、生きている端末で開き直す。伝えた印も外し、後でまた消えたときに伝わるようにする。
 function reopen(db, id, { machine, terminal, sid } = {}) {
@@ -285,11 +287,11 @@ export function snapshot(db) {
   return [...rows, ...parents];
 }
 
-function list(db, { open = false } = {}) {
-  return db
-    .prepare(`SELECT * FROM sessions ${open ? `WHERE ${OPEN}` : ''} ORDER BY id`)
-    .all()
-    .map(parseRow);
+// open は終わっていない行だけ、running は端末がまだ動いていうる行だけにする。
+function list(db, { open = false, running = false } = {}) {
+  const rows = db.prepare('SELECT * FROM sessions ORDER BY id').all().map(parseRow);
+  if (open) return rows.filter(isOpenRow);
+  return running ? rows.filter(mayHaveTerminal) : rows;
 }
 
 // --- 操作 ---
@@ -377,7 +379,7 @@ const OPS = {
     return { ensured };
   },
   list(db, args) {
-    return { rows: list(db, { open: Boolean(args?.open) }) };
+    return { rows: list(db, { open: Boolean(args?.open), running: Boolean(args?.running) }) };
   },
   seen(db, args) {
     markSeen(db, 'sessions', args.ids ?? []);

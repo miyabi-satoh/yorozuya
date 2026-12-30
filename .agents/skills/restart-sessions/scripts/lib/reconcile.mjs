@@ -13,19 +13,21 @@ export const withTitle = (name, row) => `${name}${row.title ? `「${row.title}�
 
 // 行の状態。live は liveClaudeTerminals の要素（マシン・端末で引く）、connected はつながっているマシン（canonicalHost）。
 // - live: 端末が生きていて claude が動いている（terminal に hc の様子）。
-// - ended: 最終報告がある。undelivered は要約に「返信は未達」、closeFailed は閉じられなかった記録があって端末がまだ生きている。
+// - ended: 最終報告がある。undelivered は要約に「返信は未達」、closeFailed は閉じられなかった記録があって、端末がまだ生きているか、（止めた記録が無く）生きているかを決められない。
 // - stopped: 親か hub が止めた。
 // - vanished: 報告の無いまま端末が消えた（fresh は今回見つけたもの。記録する）。
-// - unknown: 端末のマシンにつながっていないので分からない。
-// unsure は hc ls に生きた端末として載っていたが、中身（hc get）を読めなかった端末（マシン・端末の key）。消えたとは言わない。
+// - unknown: 端末のマシンにつながっていない・答えない・claude が動いているかを決められない。
+// unsure は、claude が動いているかを決められなかった端末（マシン・端末の key。fleet.mjs の claudeVerdict）。消えたとは言わない。
+// 消えたと決めるのは、呼び出し側が一覧の行の端末を引き直して（fleet.mjs の addUnlisted）、無いか終わっていると分かったものだけ。
 export function rowState(row, live, connected, unsure = new Set()) {
   const terminal = live.get(key(row.machine, row.terminal)) ?? null;
+  const undecided = !connected.has(row.machine) || hasTerminal(unsure, row);
   if (row.ended_at) {
-    return { kind: 'ended', terminal, undelivered: /返信は未達/.test(row.summary ?? ''), closeFailed: Boolean(row.close_failed_at) && terminal !== null };
+    return { kind: 'ended', terminal, undelivered: /返信は未達/.test(row.summary ?? ''), closeFailed: Boolean(row.close_failed_at) && (terminal !== null || (undecided && !row.stopped_at)) };
   }
   if (row.stopped_at) return { kind: 'stopped', terminal };
   if (row.vanished_at) return { kind: 'vanished', terminal, fresh: false };
-  if (!connected.has(row.machine) || hasTerminal(unsure, row)) return { kind: 'unknown', terminal: null };
+  if (undecided) return { kind: 'unknown', terminal: null };
   if (terminal) return { kind: 'live', terminal };
   return { kind: 'vanished', terminal: null, fresh: true };
 }
