@@ -745,6 +745,31 @@ describe('入力を奪う操作', () => {
     expect(takesInputInBash("bash -l 'echo osascript'")).toBe(false)
   })
 
+  test('osascript は、-e に書いた JavaScript で読むだけのものを通し、操作するもの・内容の見えないもの・AppleScript は止める', () => {
+    const jxa = (body: string) => `osascript -l JavaScript -e '${body}'`
+    for (const command of [
+      jxa('ObjC.import("CoreGraphics"); JSON.stringify(ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1,0))).filter(w=>w.kCGWindowOwnerName))') + ' 2>&1 | head -5',
+      jxa('ObjC.import("AppKit"); const p=$.NSEvent.mouseLocation; `${Math.round(p.x)}`'),
+      jxa('ObjC.import("AppKit"); const a=$.NSWorkspace.sharedWorkspace.frontmostApplication; [a.hidden, a.isHidden, a.executableURL.lastPathComponent.js]'),
+      `osascript -l JavaScript -e "ObjC.import('AppKit'); $.NSScreen.screens.count"`,
+      `/usr/bin/time -p ${jxa('ObjC.import("AppKit"); 1')}`,
+    ]) expect(takesInputInBash(command)).toBe(false)
+    for (const command of [
+      jxa('Application("System Events").keystroke("a")'),
+      jxa('ObjC.import("CoreGraphics"); $.CGEventPost(0, e)'),
+      jxa('ObjC.import("AppKit"); $.NSWorkspace.sharedWorkspace.runningApplications.objectAtIndex(0).activateWithOptions(2)'),
+      jxa('ObjC.import("AppKit"); $.NSWorkspace.sharedWorkspace.openURL(u)'),
+      jxa('ObjC.import("AppKit"); 1') + "; osascript -e 'tell app \"Finder\" to activate'",
+      `osascript -e 'ObjC.import("AppKit")'`,
+      'osascript -l JavaScript win.js',
+      'osascript -l JavaScript -e "$SCRIPT"',
+      `osascript -l JavaScript -e "ObjC.import('AppKit'); $BODY"`,
+      `osascript -l JavaScript -e "ObjC.import('AppKit'); $(cat x.js)"`,
+      `osascript -l JavaScript -e 'ObjC.import("AppKit");'$BODY`,
+      "osascript -l JavaScript - <<'EOF'\nObjC.import('AppKit')\nEOF",
+    ]) expect(takesInputInBash(command)).toBe(true)
+  })
+
   test('窓か範囲を指して撮るだけの screencapture は、鍵が無くても通す', async ($, on) => {
     machine(on, new Map(), 'a')
     for (const command of [
