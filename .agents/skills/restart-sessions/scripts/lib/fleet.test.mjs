@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { addUnlisted, claudeVerdict, listedAsClaude, lookUpTerminal, peerName } from './fleet.mjs';
+import { addUnlisted, claudeVerdict, findTarget, listedAsClaude, peerName } from './fleet.mjs';
 
 function homeWith(t, files) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-test-'));
@@ -93,12 +93,28 @@ test('hc ls に載らない行の端末は1つずつ引き直し、答えない�
   assert.deepEqual(fleet, { terminals: [{ machine: 'my-mac', terminal: 't1' }], unsure: [] });
 });
 
-test('hc ls に載らない端末を1つ引き直す: 前面が別のものなら端末は返すが unsure、答えなければ端末も無し', () => {
-  const describe = (infos) => infos.map((info) => ({ address: info.address }));
-  const look = (info, kind = '') => lookUpTerminal('t1', {}, { get: () => info, errorKind: () => kind, describe });
-  assert.deepEqual(look({ ...claude, address: 't1' }), { verdict: 'live', terminal: { address: 't1' }, program: 'claude' });
-  assert.deepEqual(look({ ...shell, address: 't1', foreground: { pid: 9, name: 'vim' } }), { verdict: 'unsure', terminal: { address: 't1' }, program: 'vim' });
-  assert.deepEqual(look({ ...shell, address: 't1' }), { verdict: 'gone', terminal: null, program: 'zsh' });
-  assert.deepEqual(look(null, 'unavailable'), { verdict: 'unsure', terminal: null, program: '' });
-  assert.deepEqual(look(null, 'not_found'), { verdict: 'gone', terminal: null, program: '' });
+test('止める相手は、端末の名前・前のセッションID・address のどれでも、hc ls に載らない端末まで当てる', () => {
+  const map = { local: 'my-mac', byName: new Map([['linux', 'my-linux']]), byHost: new Map([['my-linux', 'linux']]), connected: new Set(['my-mac', 'my-linux']) };
+  const row = (terminal, over) => ({ machine: 'my-linux', terminal, sid: '', past_sids: [], name: '', cwd: '/w', ended_at: null, vanished_at: null, stopped_at: null, close_failed_at: null, ...over });
+  const rows = [
+    row('t1', { name: 'probe', sid: 'now', past_sids: ['before'] }),
+    row('t2', { ended_at: 'x', close_failed_at: 'y' }),
+    row('t3', { ended_at: 'x', sid: 'done' }),
+    row('t4', { sid: 'editing' }),
+    row('t9', { machine: 'my-mac', ended_at: 'x', sid: 'old' }),
+  ];
+  const answers = { 'linux/t1': { ...claude, address: 'linux/t1' }, 'linux/t2': { ...claude, address: 'linux/t2' }, 'linux/t4': { ...shell, foreground: { pid: 9, name: 'vim' } } };
+  const fleet = { terminals: [{ address: 't9', machine: 'my-mac', terminal: 't9', name: 'local', title: '', sid: 's9' }], unsure: [] };
+  const describe = (infos) => infos.map((info) => ({ address: info.address, machine: 'my-linux', terminal: info.address.slice(6), name: '', title: '', sid: '' }));
+  const find = (target) => {
+    const asked = [];
+    const get = (address) => (asked.push(address), answers[address] ?? null);
+    const found = findTarget(target, fleet, rows, map, { get, errorKind: () => 'not_found', describe });
+    return { asked, terminals: found.terminals.map((t) => t.address), unsure: found.unsure.map((t) => [t.address, t.program]) };
+  };
+  for (const target of ['probe', 'now', 'before', 'linux/t1']) assert.deepEqual(find(target), { asked: ['linux/t1'], terminals: ['linux/t1'], unsure: [] }, target);
+  assert.deepEqual(find('linux/t2').terminals, ['linux/t2'], '閉じられなかった端末');
+  assert.deepEqual(find('editing'), { asked: ['linux/t4'], terminals: [], unsure: [['linux/t4', 'vim']] });
+  assert.deepEqual(find('local'), { asked: [], terminals: ['t9'], unsure: [] });
+  for (const target of ['old', 'done', 'linux/t3', 'linux/t8', 'dev', 'a/b c']) assert.deepEqual(find(target), { asked: [], terminals: [], unsure: [] }, target);
 });

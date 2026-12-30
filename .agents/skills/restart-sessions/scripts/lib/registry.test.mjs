@@ -65,8 +65,6 @@ test('行は終わっていない行の端末が先、次に今か前のセッ�
     assert.equal(row.sid, 'b');
     assert.deepEqual(row.past_sids, ['a']);
     assert.equal(findRow(db, { sid: 'a' }).id, id);
-    // 前のIDだけで引いても、行のセッションIDは前のものに戻さない。
-    assert.equal(applyOp(db, 'whoami', { sid: 'a' }).self.sid, 'b');
   });
 });
 
@@ -136,11 +134,15 @@ test('消えた行のセッションが別の端末で生きていれば開き�
 test('止めた・閉じられなかったを記録し、止めた人を残す', () => {
   withDb((db) => {
     const { id, parent } = applyOp(db, 'register', { ...mac('t2', 'a'), title: 'x', parent: mac('t1', 'p') });
+    const running = () => applyOp(db, 'list', { running: true }).rows.map((row) => row.id);
     applyOp(db, 'exit', { ...mac('t2', 'a'), summary: '済んだ' });
+    assert.deepEqual(running(), [parent]);
     applyOp(db, 'close-failed', mac('t2', 'a'));
     assert.ok(getRow(db, id).close_failed_at);
+    assert.deepEqual(running(), [id, parent].sort((x, y) => x - y), '閉じられなかった端末は、まだ動いていうる');
     assert.deepEqual(applyOp(db, 'stop', { target: mac('t2', 'a'), by: mac('t1') }), { id, by: parent });
     assert.equal(getRow(db, id).stopped_by, parent);
+    assert.deepEqual(running(), [parent]);
   });
 });
 

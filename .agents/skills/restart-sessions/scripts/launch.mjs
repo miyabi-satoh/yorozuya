@@ -66,7 +66,7 @@ const me = selfWho(map);
 const repo = repoKey(opts.cwd);
 const others = (terminals) => terminals.filter((t) => repoKey(t.cwd) === repo && !(me && sameTerminal(t, me)));
 // 答えの遅いマシンの端末は hc ls から落ちるので、一覧にあるこのリポジトリのセッションを引き直して足す。一覧を読めなければ hc ls だけで進める。
-const registered = callRegistryLogged(log, 'list', { open: true });
+const registered = callRegistryLogged(log, 'list', { running: true });
 if (registered.error) log(`一覧を読めない（${registered.error}）。題と親は分からず、答えの遅いマシンのセッションは見落としうる`);
 const rows = registered.result?.rows ?? [];
 const fleet = addUnlisted(seen, rows.filter((row) => repoKey(row.cwd) === repo), map);

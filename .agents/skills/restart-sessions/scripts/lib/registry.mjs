@@ -161,6 +161,8 @@ export function ensureRow(db, who) {
 }
 
 export const isOpenRow = (row) => !row.ended_at && !row.vanished_at && !row.stopped_at;
+// 端末がまだ動いていうる行。終わっていない行と、閉じられなかった記録があって、まだ止めていない行。
+export const mayHaveTerminal = (row) => isOpenRow(row) || Boolean(row.close_failed_at && !row.stopped_at);
 
 // 消えたと記録した行を、生きている端末で開き直す。伝えた印も外し、後でまた消えたときに伝わるようにする。
 function reopen(db, id, { machine, terminal, sid } = {}) {
@@ -285,11 +287,10 @@ export function snapshot(db) {
   return [...rows, ...parents];
 }
 
-function list(db, { open = false } = {}) {
-  return db
-    .prepare(`SELECT * FROM sessions ${open ? `WHERE ${OPEN}` : ''} ORDER BY id`)
-    .all()
-    .map(parseRow);
+// running は、端末がまだ動いていうる行だけにする。
+function list(db, { running = false } = {}) {
+  const rows = db.prepare('SELECT * FROM sessions ORDER BY id').all().map(parseRow);
+  return running ? rows.filter(mayHaveTerminal) : rows;
 }
 
 // --- 操作 ---
@@ -345,8 +346,7 @@ const OPS = {
   // 自分の行・親の行・親をたどった先頭の行（root。自分に親が無ければ自分）。行が無ければどれも null（親はユーザーとして扱う）。
   whoami(db, args) {
     const row = findRow(db, who(args));
-    // 端末を添えずに引いたセッションIDは、/clear の前のものでも当たるので、今のものとして書かない。
-    if (row && args.sid && args.terminal) syncSid(db, row.id, args.sid);
+    if (row && args.sid) syncSid(db, row.id, args.sid);
     const self = row ? getRow(db, row.id) : null;
     const parent = self?.parent != null ? getRow(db, self.parent) : null;
     let root = self;
@@ -378,7 +378,7 @@ const OPS = {
     return { ensured };
   },
   list(db, args) {
-    return { rows: list(db, { open: Boolean(args?.open) }) };
+    return { rows: list(db, { running: Boolean(args?.running) }) };
   },
   seen(db, args) {
     markSeen(db, 'sessions', args.ids ?? []);

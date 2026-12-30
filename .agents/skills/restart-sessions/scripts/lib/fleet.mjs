@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { callRegistry, localHost } from './registry-client.mjs';
-import { canonicalHost, isOpenRow } from './registry.mjs';
+import { canonicalHost, mayHaveTerminal } from './registry.mjs';
 import { agentsFor, CLAUDE_NAME, claudePids, cwdOf, hc, hcError, hcErrorKind, isClaude, machineOf, noMachinesMessage, noTerminalsMessage, selfId, sessionIdOf, sessionOf, statusOf, terminalInfo } from './hc.mjs';
 
 // hc の名前とマシン（canonicalHost）の対応と、つながっているマシン。取れなければ null。
@@ -94,7 +94,7 @@ export function claudeVerdict(info, kind = '') {
 // 全マシンの、生きていて claude が動いている端末。hc ls はつながっているほかのマシンの端末も並べる（`linux/t5`）。
 // セッションIDは、マシンごとに claude agents を1回だけ引いて当てる。
 // 返すのは { terminals, unsure }。unsure は、hc ls に claude の端末として載っていたのに、動いているかを決められなかった（claudeVerdict）端末で、
-// 一時の失敗（ほかのマシンの時間切れなど）で、生きているセッションを「消えた」と読まないために分けて返す。hc ls を読めなければ null（理由は hcError()）。
+// 一時の失敗（ほかのマシンの時間切れなど）で、生きているセッションを「消えた」と読まないために分けて返す。program は前面のプログラムの名前で、端末を読めなければ空。hc ls を読めなければ null（理由は hcError()）。
 // hc ls に載らない端末は「無い」とは限らない（addUnlisted）。
 export function liveClaudeTerminals(map) {
   const listed = hc(['ls'])?.terminals;
@@ -107,13 +107,13 @@ export function liveClaudeTerminals(map) {
     if (verdict === 'live') infos.push(info);
     else if (verdict === 'unsure') {
       const where = splitAddress(t.address, map);
-      if (where) unsure.push({ address: t.address, ...where, cwd: t.cwd ?? '' });
+      if (where) unsure.push({ address: t.address, ...where, cwd: t.cwd ?? '', program: info?.foreground?.name ?? '' });
     }
   }
   return { terminals: describeTerminals(infos, map), unsure };
 }
 
-// 一覧（registry）の開いている行と、閉じられなかった記録のある行のうち、fleet に載っていない端末を1つずつ引き直し、動いているものを terminals に、決められないものを unsure に足して返す。
+// 一覧（registry）の、端末がまだ動いていうる行（mayHaveTerminal）のうち、fleet に載っていない端末を1つずつ引き直し、動いているものを terminals に、決められないものを unsure に足して返す。
 // 足されなかった行の端末は、無いか終わっている。hc ls は、3秒で答えないマシンの端末を、エラーを出さずに落とす（herdr-core 0.1.23 の terminal_list。
 // マシンは connected のまま）ので、載っていないだけで「消えた」と読むと、作業中のセッションを二重に起動する（2026-12-27 に実際に起きた）。
 // 答えないマシンは、残りの端末を引かずに unsure にする（1つごとに時間切れまで待たないため）。つながっていないマシンの行は、呼び出し側が分ける。
@@ -122,7 +122,7 @@ export function addUnlisted(fleet, rows, map, { get = terminalInfo, errorKind = 
   const unsure = [...fleet.unsure];
   const silent = new Set();
   for (const row of rows) {
-    if (!(isOpenRow(row) || (row.close_failed_at && !row.stopped_at)) || !map.connected.has(row.machine)) continue;
+    if (!mayHaveTerminal(row) || !map.connected.has(row.machine)) continue;
     if ([...fleet.terminals, ...unsure].some((t) => sameTerminal(t, row))) continue;
     const address = addressOf(row, map);
     const skipped = !address || silent.has(row.machine);
@@ -130,20 +130,21 @@ export function addUnlisted(fleet, rows, map, { get = terminalInfo, errorKind = 
     const verdict = skipped ? 'unsure' : claudeVerdict(info, errorKind());
     if (verdict === 'live') infos.push(info);
     else if (verdict === 'unsure') {
-      unsure.push({ address: address ?? '', machine: row.machine, terminal: row.terminal, cwd: row.cwd ?? '' });
+      unsure.push({ address: address ?? '', machine: row.machine, terminal: row.terminal, cwd: row.cwd ?? '', program: info?.foreground?.name ?? '' });
       if (!info) silent.add(row.machine);
     }
   }
   return { terminals: [...fleet.terminals, ...describe(infos, map)], unsure };
 }
 
-// hc ls に載らなかった端末を、address（このマシンの端末なら名前でも）で引き直す。
-// 返すのは { verdict: claudeVerdict の結果, terminal: liveClaudeTerminals の terminals の形（端末を読めなければ null）, program: 前景のプログラムの名前 }。
-export function lookUpTerminal(address, map, { get = terminalInfo, errorKind = hcErrorKind, describe = describeTerminals } = {}) {
-  const info = get(address);
-  const verdict = claudeVerdict(info, errorKind());
-  const terminal = verdict !== 'gone' && info ? (describe([info], map)[0] ?? null) : null;
-  return { verdict, terminal, program: info?.foreground?.name ?? '' };
+// セッションを止めるときの指し方（端末の address・端末の名前・宛名・セッションID）に当たる端末を、{ terminals, unsure, rows } で返す。rows は当たった一覧の行。
+// 一覧の行でも当てるので、/clear・再起動の前のセッションIDや、hc ls に載らない端末の名前でも引ける。引き直すのは当たった行の端末だけ（addUnlisted）。
+export function findTarget(target, fleet, rows, map, deps) {
+  const at = splitAddress(target, map);
+  const matched = rows.filter((row) => mayHaveTerminal(row) && ([row.sid, row.name, ...(row.past_sids ?? [])].includes(target) || (at && sameTerminal(at, row))));
+  const { terminals, unsure } = addUnlisted(fleet, matched, map, deps);
+  const hit = (t) => [t.address, t.name, t.title, t.sid].includes(target) || matched.some((row) => sameTerminal(t, row));
+  return { terminals: terminals.filter(hit), unsure: unsure.filter(hit), rows: matched };
 }
 
 // claude の端末（hc get の結果）の並びを、liveClaudeTerminals の terminals の形にする。
