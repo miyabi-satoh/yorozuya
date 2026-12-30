@@ -30,7 +30,7 @@ import { basename } from 'node:path';
 
 import { reporter } from './lib/cli.mjs';
 import { appendChildGuide } from './lib/prompts.mjs';
-import { listedAsClaude, refOf, requireFleet, sameTerminal, selfWho, splitAddress } from './lib/fleet.mjs';
+import { addUnlisted, listedAsClaude, refOf, requireFleet, sameTerminal, selfWho, splitAddress } from './lib/fleet.mjs';
 import { loadConfig } from './lib/config.mjs';
 import { CLAUDE_NAME, cwdForMachine, execStdout, folderExists, hc, hcError, hcErrorKind, machineHome, NAME_PATTERN, noTerminalsMessage, sessionOf, shellArgv, sleep, slugName, terminalInfo, waitForStart } from './lib/hc.mjs';
 import { badMemoryMinReason, candidatesFor, choose, gitBlocker, loadPlacement, oneSessionPerMachine, parseProbe, PROBE_SCRIPT, sameMachineBlocker } from './lib/placement.mjs';
@@ -59,23 +59,25 @@ if (!/^(\/|[A-Za-z]:[\\/])/.test(opts.cwd)) skip(`--cwd は絶対パスにする
 if (!CLAUDE_NAME.test(program[0] ?? '')) skip(`-- の後は claude の起動にする（${program[0] ?? '空'}）`);
 
 const auto = opts.on === 'auto';
-const { map, fleet } = requireFleet(skip);
+const { map, fleet: seen } = requireFleet(skip);
 // 同じリポジトリで動いているセッション。一覧が読めなければ、題と親を添えずに並べる。
 // 呼び出し元自身は並べない（自分の作業は自分が知っている）。
 const me = selfWho(map);
 const repo = repoKey(opts.cwd);
 const others = (terminals) => terminals.filter((t) => repoKey(t.cwd) === repo && !(me && sameTerminal(t, me)));
-const running = others(fleet.terminals);
+// 答えの遅いマシンの端末は hc ls から落ちるので、一覧にあるこのリポジトリのセッションを引き直して足す。一覧を読めなければ hc ls だけで進める。
+const registered = callRegistry('list', { open: true });
+const rows = registered.result?.rows ?? [];
+const fleet = addUnlisted(seen, rows.filter((row) => repoKey(row.cwd) === repo), map);
+// 動いているかを決められなかった端末（unsure）も、動いているものとして並べる。二重に起動するより、呼び出し元に決めてもらうほうが害が小さい。
+const running = [...others(fleet.terminals), ...others(fleet.unsure).map((t) => ({ title: '', status: '', task: '', ...t }))];
 const exclusive = exclusiveRepo(repo);
-// 中身を読めなかった端末（unsure）も、動いているものとして断る側に倒す。
 // --on auto では、呼び出し元のマシンも --alongside によらず外す。--alongside は、ほかのマシンのセッションと並べるつもりでも付けるため。
 const blockerOn = (host) =>
   exclusive
-    ? sameMachineBlocker({ host, others: [...running, ...others(fleet.unsure)], self: me && repoKey(me.cwd) === repo ? me : null, alongside: opts.alongside && !auto })
+    ? sameMachineBlocker({ host, others: running, self: me && repoKey(me.cwd) === repo ? me : null, alongside: opts.alongside && !auto })
     : '';
 if (running.length && !opts.alongside) {
-  const listed = callRegistry('list', { open: true });
-  const rows = listed.result?.rows ?? [];
   const rowOf = (t) => rows.find((row) => sameTerminal(row, t));
   const parentName = (row) => (row?.parent == null ? 'ユーザー' : (rows.find((r) => r.id === row.parent)?.name ?? `行 ${row.parent}`));
   const items = running.map((t) => {
@@ -84,7 +86,7 @@ if (running.length && !opts.alongside) {
   });
   process.stdout.write(`${JSON.stringify({ running: items })}\n`);
   for (const item of items) log(`- ${item.session || item.address}（${item.address}、${item.status || '状態不明'}）${item.title ? `「${item.title}」` : ''} 親 ${item.parent}: ${item.cwd}`);
-  if (listed.error) log(`一覧を読めないので、題と親は分からない（${listed.error}）`);
+  if (registered.error) log(`一覧を読めないので、題と親は分からない（${registered.error}）`);
   skip(`同じリポジトリで動いているセッションがある。動いているセッションに渡す・todo にする・${exclusive ? '動いていないマシンに --on <マシン>|auto と --alongside を付けて起動する（同じマシンには並べられない）' : '--alongside を付けて起動する'}、のどれかを決める`);
 }
 
@@ -189,7 +191,7 @@ function exclusiveRepo(repo) {
 // 同じマシンに起動できないときの、ほかの進め方。
 function sameMachineAdvice() {
   const only = '表の「同じマシンに並べてよいリポジトリ」に無いリポジトリは、1つのマシンに1つのセッションにする';
-  return running.length || others(fleet.unsure).length
+  return running.length
     ? `${only}。動いているセッションに渡す・動いていないマシンに --on <マシン> で起動する・todo にする、のどれかを決める`
     : `${only}。自分で進める・サブエージェントに任せる・--on <マシン> で別のマシンに起動する、のどれかを決める。自分はこの後、結果を待つか終わるだけなら、--on を付けずに --alongside を付けて流し直す`;
 }

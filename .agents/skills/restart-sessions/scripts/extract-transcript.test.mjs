@@ -36,3 +36,32 @@ test('Windows の絶対パスの前の資料を認識する', () => {
     assert.ok(output.includes(`最初の発言で読んでいた ${path} は、もう無かった`));
   }
 });
+
+const queued = (prompt, over = {}) => ({ type: 'attachment', attachment: { type: 'queued_command', prompt, commandMode: 'prompt', ...over } });
+
+test('作業の途中に届いたメッセージを、届いた順に、送り手を分けて残す', () => {
+  const output = extract([
+    record('user', '最初の依頼'),
+    queued('途中の指示', { origin: { kind: 'human' }, source_uuid: 'a' }),
+    queued('ほかのセッションの返信', { origin: { kind: 'peer' }, isMeta: true, source_uuid: 'b' }),
+    queued('処理が終わった', { commandMode: 'task-notification', source_uuid: 'c' }),
+    { type: 'attachment', attachment: { type: 'todo_reminder', prompt: '載せない添付' } },
+    queued([{ type: 'text', text: '画像と一緒の指示' }], { origin: { kind: 'human' } }),
+    record('assistant', [{ type: 'text', text: '返答' }]),
+  ]);
+  const heads = [...output.matchAll(/^===== (.*) =====$/gm)].map((m) => m[1]);
+  assert.deepEqual(heads, ['ユーザー', 'ユーザー', '他のセッション・サブエージェントからのメッセージ', 'バックグラウンドの処理の知らせ', 'ユーザー', 'アシスタント']);
+  assert.match(output, /最初の依頼[\s\S]*途中の指示[\s\S]*ほかのセッションの返信[\s\S]*処理が終わった[\s\S]*画像と一緒の指示[\s\S]*返答/);
+  assert.doesNotMatch(output, /載せない添付/);
+});
+
+test('途中に届いたメッセージが発言の行にもあれば、1回だけ載せる', () => {
+  const output = extract([queued('同じ指示', { origin: { kind: 'human' }, source_uuid: 'a' }), { ...record('user', '同じ指示'), uuid: 'a' }]);
+  assert.equal(output.split('同じ指示').length - 1, 1);
+});
+
+test('自動の圧縮の要約は載せない', () => {
+  const output = extract([record('user', '依頼'), { ...record('user', 'This session is being continued. 要約'), isCompactSummary: true }, record('assistant', '続き')]);
+  assert.doesNotMatch(output, /This session is being continued/);
+  assert.match(output, /===== ユーザー =====\n\n依頼\n\n===== アシスタント =====\n\n続き/);
+});

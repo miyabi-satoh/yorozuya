@@ -16,8 +16,9 @@ export const withTitle = (name, row) => `${name}${row.title ? `「${row.title}�
 // - ended: 最終報告がある。undelivered は要約に「返信は未達」、closeFailed は閉じられなかった記録があって端末がまだ生きている。
 // - stopped: 親か hub が止めた。
 // - vanished: 報告の無いまま端末が消えた（fresh は今回見つけたもの。記録する）。
-// - unknown: 端末のマシンにつながっていないので分からない。
-// unsure は hc ls に生きた端末として載っていたが、中身（hc get）を読めなかった端末（マシン・端末の key）。消えたとは言わない。
+// - unknown: 端末のマシンにつながっていないか、答えないので分からない。
+// unsure は、claude が動いているかを決められなかった端末（マシン・端末の key。fleet.mjs の claudeVerdict）。消えたとは言わない。
+// 消えたと決めるのは、呼び出し側が一覧の行の端末を引き直して（fleet.mjs の addUnlisted）、無いか終わっていると分かったものだけ。
 export function rowState(row, live, connected, unsure = new Set()) {
   const terminal = live.get(key(row.machine, row.terminal)) ?? null;
   if (row.ended_at) {

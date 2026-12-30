@@ -2,7 +2,7 @@
 // 旧セッションのJSONLトランスクリプト（Claude Codeが自動保存している会話の生ログ）から、
 // ユーザー・アシスタントの発言テキストだけを抜き出す。選択式の問いと回答以外のツール実行結果・thinkingは含めない
 // （量が大きい上、再起動の引き継ぎに要るのは「何が話されたか」であって「何を実行したか」ではないため）。
-// 繰り返し出るシステムリマインダー（<system-reminder>...）はボイラープレートなので落とす。
+// 繰り返し出るシステムリマインダー（<system-reminder>...）と、自動の圧縮で Claude Code が書いた要約（元の発言は同じ記録に残っている）は落とす。
 //
 // 最初の発言で前の資料を `@<パス>` で読んでいれば、その先頭を末尾につなぐ（下の previousHandoff）。
 //
@@ -54,6 +54,8 @@ const jsonlPath = matches[0];
 //   skill の本文は大きく、ユーザーの発言として渡すと新セッションが手順をやり直しかねないので落とす。
 function speaker(record) {
   if (record.type === 'assistant') return 'Assistant';
+  // 圧縮の要約は origin も isMeta も無い user の行で、ユーザーの発言と見分ける印は isCompactSummary だけ（2.1.3xx の JSONL で実測）。
+  if (record.isCompactSummary) return null;
   switch (record.origin?.kind) {
     case 'human':
       return 'User';
@@ -68,11 +70,23 @@ function speaker(record) {
       return 'Other';
   }
 }
+
+// 作業の途中に届いたメッセージは、user の行でなく attachment（queued_command）の行にだけ残る（2.1.3xx の JSONL で実測）。user の行の形に直す。
+// ユーザーの追加の指示・ほかのセッションの返信・バックグラウンドの処理の知らせが当たる。ほかの attachment は null。
+// origin の無い行は commandMode で見分ける。
+function queuedMessage(record) {
+  const { attachment } = record;
+  if (record.type !== 'attachment' || attachment?.type !== 'queued_command') return null;
+  const origin = attachment.origin ?? (attachment.commandMode === 'task-notification' ? { kind: 'task-notification' } : undefined);
+  return { type: 'user', uuid: attachment.source_uuid, isMeta: attachment.isMeta, origin, message: { content: attachment.prompt } };
+}
 const LOCAL_COMMAND = /^<(?:local-command-caveat|local-command-stdout|local-command-stderr|command-name)>/;
 
 const lines = readFileSync(jsonlPath, 'utf8').split('\n');
 const entries = [];
 const questions = new Set();
+// 発言の行の uuid。途中に届いたメッセージが、届いた後に発言の行にもなった版があっても二重に載せないため。
+const taken = new Set();
 for (const line of lines) {
   if (!line.trim()) continue;
   let record;
@@ -81,7 +95,12 @@ for (const line of lines) {
   } catch {
     continue; // 壊れた行（書き込み途中など）は読み飛ばす
   }
+  record = queuedMessage(record) ?? record;
   if (record.type !== 'user' && record.type !== 'assistant') continue;
+  if (record.uuid) {
+    if (taken.has(record.uuid)) continue;
+    taken.add(record.uuid);
+  }
   const content = record.message?.content;
   const role = speaker(record);
   if (!role) continue;

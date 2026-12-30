@@ -16,7 +16,7 @@ import { homedir } from 'node:os';
 import { loadHubCwd } from './lib/config.mjs';
 import { reporter } from './lib/cli.mjs';
 import { closeSelfDetached, isHubCwd, parseExitArgs, sendMessageProblem } from './lib/exit.mjs';
-import { liveClaudeTerminals, machineMap } from './lib/fleet.mjs';
+import { addUnlisted, liveClaudeTerminals, machineMap } from './lib/fleet.mjs';
 import { hasTerminal, judgeChildren, terminalKeys, withTitle } from './lib/reconcile.mjs';
 import { callRegistry, callRegistryLogged, localHost } from './lib/registry-client.mjs';
 import { backgroundWorkHint, cwdOf, hcError, isClaude, noSelfMessage, noSessionMessage, notClaudeMessage, selfId, sessionOf, terminalInfo } from './lib/hc.mjs';
@@ -74,10 +74,11 @@ const me = { sid, machine: localHost(), terminal: self, name, cwd };
 const kids = callRegistryLogged(log, 'children', me);
 if (kids.result?.children?.length) {
   const map = machineMap();
-  const fleet = map ? liveClaudeTerminals(map) : null;
-  if (!map || !fleet) log(`子が生きているかを確かめられない（${hcError()}）。確かめずに進む`);
+  const listed = map ? liveClaudeTerminals(map) : null;
+  if (!map || !listed) log(`子が生きているかを確かめられない（${hcError()}）。確かめずに進む`);
   else {
-    // 中身を読めなかった子の端末（unsure）も、生きているものとして止まる側に倒す。
+    const fleet = addUnlisted(listed, kids.result.children, map);
+    // 動いているかを決められなかった子の端末（unsure）も、生きているものとして止まる側に倒す。
     const unsure = terminalKeys(fleet.unsure);
     const running = judgeChildren({ children: kids.result.children, liveTerminals: fleet.terminals, unsure: fleet.unsure, connected: map.connected }).filter(
       ({ row, state }) => state.terminal || (!row.ended_at && !row.stopped_at && hasTerminal(unsure, row)),

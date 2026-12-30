@@ -15,7 +15,7 @@ import { homedir } from 'node:os';
 import { reporter, takeFlag } from './lib/cli.mjs';
 import { loadHubCwd } from './lib/config.mjs';
 import { isHubCwd } from './lib/exit.mjs';
-import { refOf, requireFleet, sameTerminal, selfWho } from './lib/fleet.mjs';
+import { addUnlisted, refOf, requireFleet, sameTerminal, selfWho } from './lib/fleet.mjs';
 import { judge, judgeChildren, noticeLine, noticeOn, withTitle } from './lib/reconcile.mjs';
 import { callRegistryLogged, stopUnlessUsable } from './lib/registry-client.mjs';
 import { isOpenRow } from './lib/registry.mjs';
@@ -35,7 +35,7 @@ const call = (op, args) => {
   return outcome.result;
 };
 
-const { map, fleet } = requireFleet(skip);
+const { map, fleet: listed } = requireFleet(skip);
 const me = selfWho(map);
 
 const when = (iso) => (iso ? new Date(iso).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', hour12: false }) : '');
@@ -50,6 +50,7 @@ if (childrenMode) {
     process.stdout.write(json ? '[]\n' : '子はいない（自分が一覧に無い）\n');
     process.exit(0);
   }
+  const fleet = addUnlisted(listed, children, map);
   const judged = judgeChildren({ children, liveTerminals: fleet.terminals, unsure: fleet.unsure, connected: map.connected });
   if (json) {
     process.stdout.write(`${JSON.stringify(judged.map(({ row, state }) => ({ ...row, state })))}\n`);
@@ -66,7 +67,7 @@ if (childrenMode) {
       process.stdout.write(`${head}: 終わった ${when(row.ended_at)}${state.closeFailed ? '。端末を閉じられず残っている（止める）' : ''}\n  ${row.summary}\n`);
     } else if (state.kind === 'vanished') process.stdout.write(`${head}: 報告なしで消えた。戻すなら claude --resume ${row.sid}（${row.cwd}）\n`);
     else if (state.kind === 'stopped') process.stdout.write(`${head}: 止めた ${when(row.stopped_at)}\n`);
-    else process.stdout.write(`${head}: マシンにつながらず分からない\n`);
+    else process.stdout.write(`${head}: マシンにつながらないか答えず、分からない\n`);
   }
   process.exit(0);
 }
@@ -81,6 +82,7 @@ if (!peek) {
 const { rows, notices = [] } = call('snapshot', {});
 // hub の行（呼び出し元）。hub が親の子の結果は SendMessage で hub に届いているので、伝え直さない。
 const mine = me ? rows.find((row) => sameTerminal(row, me) && isOpenRow(row)) : null;
+const fleet = addUnlisted(listed, rows, map);
 const { report, apply } = judge({ rows, liveTerminals: fleet.terminals, unsure: fleet.unsure, connected: map.connected, hubId: mine?.id ?? null });
 call('apply', peek ? { ...apply, seen: [] } : apply);
 // 知らせは出してから既読にする。出す前に落ちると、片付けのきっかけ（disk-low）を失うため。既読にできずに次も出るほうが害が小さい。

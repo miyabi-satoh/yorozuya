@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { peerName } from './fleet.mjs';
+import { addUnlisted, claudeVerdict, listedAsClaude, peerName } from './fleet.mjs';
 
 function homeWith(t, files) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-test-'));
@@ -38,4 +38,55 @@ test('ファイルが無い・壊れている・name が無い・pid が違う�
 test('ほかのマシンは title のまま。このマシンに同じ pid のファイルがあっても読まない', (t) => {
   const home = homeWith(t, { 20: { pid: 20, name: 'my-mac-local-quiet-comet' } });
   assert.equal(peerName({ ...info, title: 'repo-35/x1' }, { local: false, home }), 'repo-35/x1');
+});
+
+const claude = { state: 'live', pid: 5, argv: ['claude', '依頼'], foreground: { pid: 5, name: 'claude' } };
+const shell = { state: 'live', pid: 6, argv: ['/bin/zsh'], foreground: { pid: 6, name: 'zsh' } };
+
+test('hc ls の項目: 状態の知らせが届く前の claude（agent が前景の名前）も claude の端末と数える', () => {
+  for (const agent of ['claude-code', 'claude', 'claude.exe']) assert.equal(listedAsClaude({ state: 'live', agent }), true, agent);
+  for (const agent of ['node', 'codex', null, undefined]) assert.equal(listedAsClaude({ state: 'live', agent }), false, String(agent));
+  assert.equal(listedAsClaude({ state: 'finished', agent: 'claude-code' }), false);
+});
+
+test('端末の claude の生死: 無い・終わった・シェルに戻ったときだけ gone で、読めないだけなら unsure', () => {
+  assert.equal(claudeVerdict(claude), 'live');
+  assert.equal(claudeVerdict({ ...claude, foreground: { pid: 9, name: 'vim' } }), 'live');
+  assert.equal(claudeVerdict(null, 'not_found'), 'gone');
+  assert.equal(claudeVerdict({ ...claude, state: 'finished' }), 'gone');
+  assert.equal(claudeVerdict(shell), 'gone');
+  assert.equal(claudeVerdict({ ...shell, foreground: { pid: 7, name: 'claude' } }), 'live');
+  assert.equal(claudeVerdict({ ...shell, foreground: { pid: 9, name: 'vim' } }), 'unsure');
+  assert.equal(claudeVerdict(null, 'unavailable'), 'unsure');
+  assert.equal(claudeVerdict(null, ''), 'unsure');
+});
+
+test('hc ls に載らない行の端末は1つずつ引き直し、答えないマシンは1回で諦めて unsure にする', () => {
+  const map = { local: 'my-mac', byHost: new Map([['my-linux', 'linux']]), connected: new Set(['my-mac', 'my-linux']) };
+  const row = (machine, terminal, over = {}) => ({ machine, terminal, cwd: '/w', ended_at: null, vanished_at: null, stopped_at: null, ...over });
+  const answers = { t2: { ...claude, address: 't2' }, t3: shell };
+  const asked = [];
+  let kind = '';
+  const get = (address) => {
+    asked.push(address);
+    kind = address in answers ? '' : address.startsWith('linux/') ? 'unavailable' : 'not_found';
+    return answers[address] ?? null;
+  };
+  const fleet = { terminals: [{ machine: 'my-mac', terminal: 't1' }], unsure: [] };
+  const rows = [
+    row('my-mac', 't1'),
+    row('my-mac', 't2'),
+    row('my-mac', 't3'),
+    row('my-mac', 't4'),
+    row('my-mac', 't5', { ended_at: 'x' }),
+    row('my-linux', 't6'),
+    row('my-linux', 't7'),
+    row('my-windows', 't8'),
+  ];
+  const describe = (infos) => infos.map((info) => ({ machine: 'my-mac', terminal: info.address }));
+  const found = addUnlisted(fleet, rows, map, { get, errorKind: () => kind, describe });
+  assert.deepEqual(asked, ['t2', 't3', 't4', 'linux/t6']);
+  assert.deepEqual(found.terminals.map((t) => t.terminal), ['t1', 't2']);
+  assert.deepEqual(found.unsure.map((t) => t.terminal), ['t6', 't7']);
+  assert.deepEqual(fleet, { terminals: [{ machine: 'my-mac', terminal: 't1' }], unsure: [] });
 });
