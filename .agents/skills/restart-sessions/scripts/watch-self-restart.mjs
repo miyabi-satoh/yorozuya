@@ -106,8 +106,12 @@ for (;;) {
   if (!now) continue;
   if (draft) {
     const settled = settledDraft(self);
-    // 確かめに打った字を消せたか分からない。見直すたびに打って字を増やさないよう、見張りをやめる。次の手番の終わりに、また始まる。
-    if (settled === null) process.exit(0);
+    if (settled === null) {
+      // 入力欄が元のままなら、画面を読み損ねただけなので見直す。変わっていれば、確かめに打った字が残ったかもしれない。
+      // 見直すたびに打って字を増やさないよう、見張りをやめる（次の手番の終わりに、また始まる）。
+      if (draftFromHcScreen(readScreen(self)) === draft) continue;
+      process.exit(0);
+    }
     if (settled) {
       knownDraft = draft;
       continue;
