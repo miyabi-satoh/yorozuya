@@ -486,7 +486,7 @@ create)
   creating=$VM
   # 失敗したら、$VM はまだ無いか、鍵を失った間にほかの流し手が作ったものなので、消さない
   TART_NO_AUTO_PRUNE= "$TART" clone "$image" "$VM" || { creating=; exit 1; }
-  keep_lock
+  still_holds || { creating=; echo "画像の取得の間に VM の鍵がほかの流し手に移ったので、$VM を残して止めます。ほかの流し手が作っていなければ、tart delete $VM で消してください" >&2; exit 1; }
   "$TART" set "$VM" --cpu "${VM_CHECKS_CPUS:-4}" --memory "${VM_CHECKS_MEM_MB:-4096}"
   TART_NAME=$VM
   boot "$STATE/create.log" --no-graphics

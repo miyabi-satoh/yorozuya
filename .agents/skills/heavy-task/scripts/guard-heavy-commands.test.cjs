@@ -141,6 +141,7 @@ test('引用・heredoc・here-string の中の語や、軽いものは見逃す'
     'pnpm exec vitest --version',
     'pnpm --filter web exec vitest --version',
     'yarn workspace web vitest --help',
+    'npx vitest run --help',
     'git push --help',
     'cargo test --version 2>&1 | head -1',
     'npx playwright test --list',

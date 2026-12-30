@@ -486,7 +486,7 @@ const isVm = (words) => /(?:^|[\\/])vm\.(?:sh|ps1)(?:\s|$)|^just \S*-vm(?:\s|$)/
 
 // 版・使い方・テストの一覧を出すだけで、仕事をしない形。値を取る --version（cargo install x --version 1.2）は仕事をするので、最後の語のときだけ版とみなす。
 // --help・--version は、自分で読んで終わると分かっている道具だけで見る。スクリプト・レシピ・作ったプログラム（pnpm test・just・cargo run・docker run）は、引数を見ずに仕事をしうるため。
-const READS_OWN_FLAGS = new RegExp(`^(?:cargo (?!\\+|(?:r|run)(?=\\s|$))|go (?:build|test) |docker(?!.* (?:run|exec) )|git push |(?!.* run )(?:${TOOL_PREFIX} )?${TEST_TOOLS} )`);
+const READS_OWN_FLAGS = new RegExp(`^(?:cargo (?!\\+|(?:r|run)(?=\\s|$))|go (?:build|test) |docker(?!.* (?:run|exec) )|git push |(?!.* run(?:-script)? ${TEST_TOOLS} )(?:${TOOL_PREFIX} )?${TEST_TOOLS} )`);
 function isInfo(words) {
   const line = withoutOutput(words).join(' ').replace(/ -- .*$/, '');
   return (/ --(?:help(?=\s|$)|version$)/.test(line) && READS_OWN_FLAGS.test(line)) || /(?:^|\s)playwright test(?=\s).* --list(?=\s|$)/.test(line);
