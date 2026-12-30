@@ -27,7 +27,7 @@ QEMU=${VM_CHECKS_QEMU:-qemu-system-x86_64}
 # BatchMode: 鍵が通らないときにパスワードを聞いて止まらないように (VM は e2e のパスワードでも入れる)
 SSH_OPTS='-o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5'
 locked=0 started=0 http_pid= foreground_pid= create_pending=0 host_pid= qemu_log_shown=0
-STATE= DISK= VM= VM_OS= VM_SSH_PORT= VM_EGL=0 staging=0 stage_part=
+STATE= DISK= VM= VM_OS= VM_SSH_PORT= VM_EGL=0 staging=0 disk_part=
 # 撮影の画面。倍率 200% で論理 1920x1080 になる (Microsoft Store が受ける 3840x2160)
 STAGING_RES='xres=3840,yres=2160'
 
@@ -46,6 +46,12 @@ stop_vm() {
 }
 # ディスクがあれば、上書きせずに断る
 refuse_existing() { [[ ! -e "$DISK" ]] || { echo "$DISK があります" >&2; exit 1; }; }
+# ディスク $DISK の差分を $1 に作り、以後はそこに書く。終わるときに残っていれば cleanup が消す
+overlay() {
+  disk_part=$1; rm -f "$disk_part"
+  qemu-img create -q -f qcow2 -F qcow2 -b "$DISK" "$disk_part"
+  DISK=$disk_part
+}
 # 撮影のディスクがあるか。無ければ断る
 require_staging() {
   [[ -f "$VM_DIR/staging.qcow2" ]] || { echo "撮影の VM がありません。先に vm.sh stage $VM で作ってください" >&2; exit 1; }
@@ -55,12 +61,11 @@ cleanup() {
   trap - EXIT
   if [[ -n "$host_pid" ]]; then stop_host; fi
   # 見込みの時間を過ぎて鍵を刈られていたら、同じ状態のフォルダーで次の流し手が起動しているので、VM に触れない。
-  if (( started )) && ! still_holds; then echo 'VM の鍵がほかの流し手に移ったので、VM は止めません' >&2; started=0; fi
-  if (( started )) && [[ "${action:-}" == update ]]; then shutdown_vm || true; fi
+  if { (( started )) || [[ -n "$disk_part" ]]; } && ! still_holds; then echo 'VM の鍵がほかの流し手に移ったので、VM は止めません' >&2; started=0; disk_part=; fi
   if (( started )); then stop_vm || echo 'qemu を止められませんでした' >&2; fi
   if [[ -n "$foreground_pid" ]]; then wait "$foreground_pid" 2>/dev/null || true; fi
   if [[ -n "$http_pid" ]]; then kill "$http_pid" 2>/dev/null || true; wait "$http_pid" 2>/dev/null || true; fi
-  if [[ -n "$stage_part" ]]; then rm -f "$stage_part"; fi
+  if [[ -n "$disk_part" ]]; then rm -f "$disk_part"; fi
   if (( create_pending )); then rm -f "$DISK"; (( qemu_log_shown )) || [[ ! -s "$STATE/qemu-error.log" ]] || cat "$STATE/qemu-error.log" >&2; echo "作成できませんでした。$VM_DIR/create-console.log を見てください" >&2; fi
   if (( locked )); then node "$LOCK" release --pid "$$" >/dev/null || true; fi
   exit "$code"
@@ -70,16 +75,17 @@ exit_on_signals
 
 # ホストのコマンドに渡す値 (頭のコメントの run)。$1 は VM_OUT_DIR
 export_host_env() {
-  export VM_NAME="$VM" VM_OS VM_SSH_HOST=127.0.0.1 VM_SSH_PORT VM_SSH_USER=e2e VM_SSH_OPTS="$SSH_OPTS" VM_QMP_SOCKET="$STATE/qmp.sock" VM_OUT_DIR="$1" VM_SH
+  export VM_NAME="$VM" VM_RUN_PID="$$" VM_OS VM_SSH_HOST=127.0.0.1 VM_SSH_PORT VM_SSH_USER=e2e VM_SSH_OPTS="$SSH_OPTS" VM_QMP_SOCKET="$STATE/qmp.sock" VM_OUT_DIR="$1" VM_SH
 }
 free_port() { node -e "const s=require('net').createServer(); s.listen(0,'127.0.0.1',()=>{console.log(String(s.address().port));s.close()});"; }
 # shellcheck disable=SC2206 # SSH_OPTS は空白で区切った -o の並び
 set_ssh() { SSH=(ssh -q $SSH_OPTS -p "$VM_SSH_PORT" e2e@127.0.0.1); }
-write_env() { printf 'VM_SSH_PORT=%q\nVM_OS=%q\nVM_EGL=%q\n' "$VM_SSH_PORT" "$VM_OS" "$VM_EGL" > "$STATE/env"; }
+write_env() { printf 'run_pid=%q\nVM_SSH_PORT=%q\nVM_OS=%q\nVM_EGL=%q\n' "$$" "$VM_SSH_PORT" "$VM_OS" "$VM_EGL" > "$STATE/env"; }
 load_env() {
   if ! running || [[ ! -f "$STATE/env" ]]; then echo "$VM は動いていません" >&2; exit 1; fi
   # この流し手が書いた値を読む。
   source "$STATE/env"
+  same_run "${run_pid:-}" || { echo "この run の $VM は動いていません（ほかの流し手が起動した $VM が動いています）" >&2; exit 1; }
   set_ssh
 }
 acquire() {
@@ -182,7 +188,10 @@ wait_ssh() {
   done
   return 1
 }
+# 見込みの時間を過ぎて鍵を刈られていたら、次の流し手が同じ状態のフォルダーとディスクを使っているので、触れずに終わる (片付けは cleanup が決める)
+keep_lock() { still_holds || { echo 'VM の鍵がほかの流し手に移ったので、ここで止めます。ディスクは変えていません' >&2; exit 1; }; }
 shutdown_vm() {
+  keep_lock
   local deadline=$((SECONDS + 120))
   "${SSH[@]}" 'sudo poweroff' </dev/null || true
   while running && (( SECONDS < deadline )); do sleep 1; done
@@ -283,6 +292,8 @@ create)
     mv "$image_file.part" "$image_file"
   fi
   create_pending=1
+  # 前の VM の撮影のディスクは、もとのディスクの差分なので、作り直したディスクとは合わない
+  rm -f "$VM_DIR/staging.qcow2"
   qemu-img create -f qcow2 -F qcow2 -b "$image_file" "$DISK" 40G
   seed="$VM_DIR/seed"; printf 'instance-id: %s-%s\nlocal-hostname: %s\n' "$VM" "$(date +%s)" "$VM" > "$seed/meta-data"
   : > "$seed/vendor-data"
@@ -304,8 +315,8 @@ PY
   (( rc == 0 )) && grep -aq VM_CHECKS_READY "$VM_DIR/create-console.log" || exit 1
   printf '%s\n' "$VM_OS" > "$VM_DIR/os"; create_pending=0;;
 update)
-  # 撮影のディスクはもとのディスクの差分なので、もとを変えると壊れる。作り直すまで消しておく
-  if [[ -e "$VM_DIR/staging.qcow2" ]]; then rm -f "$VM_DIR/staging.qcow2"; echo "撮影の VM を消しました。vm.sh stage $VM で作り直してください" >&2; fi
+  # 途中で止まっても元のディスクが半端にならないよう、差分に書き、成功したときだけ元のディスクに取り込む
+  overlay "$VM_DIR/update.qcow2.part"
   boot daemon -display none -device virtio-vga -serial "file:$VM_DIR/update-console.log"
   rc=0
   if wait_ssh 300 true; then
@@ -316,12 +327,16 @@ update)
     else "${SSH[@]}" 'sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 update && sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 -y full-upgrade' || rc=$?; fi
   else echo 'ssh の起動が時間切れになりました' >&2; rc=1; fi
   shutdown_vm || rc=1
-  exit "$rc";;
+  if (( rc )); then echo '失敗したので、元のディスクは変えていません' >&2; exit "$rc"; fi
+  keep_lock
+  # 撮影のディスクはもとのディスクの差分なので、もとを変えると壊れる。作り直すまで消しておく
+  if [[ -e "$VM_DIR/staging.qcow2" ]]; then rm -f "$VM_DIR/staging.qcow2"; echo "撮影の VM を消しました。vm.sh stage $VM で作り直してください" >&2; fi
+  # 取り込みの途中の合図では止めない。書きかけの元のディスクが残るため
+  trap '' INT TERM HUP
+  qemu-img commit -q -d "$disk_part";;
 stage)
   # もとのディスクの差分を作ってディスクに書く形で起動し、見た目を当てて止めてから、staging.qcow2 に置く
-  stage_part="$VM_DIR/staging.qcow2.part"; rm -f "$stage_part"
-  qemu-img create -q -f qcow2 -F qcow2 -b "$DISK" "$stage_part"
-  DISK=$stage_part
+  overlay "$VM_DIR/staging.qcow2.part"
   boot daemon -display none -device "virtio-vga,$STAGING_RES" -serial "file:$VM_DIR/stage-console.log"
   rc=0
   if wait_ssh 300 "test -S /run/user/1000/bus && $GNOME_STARTED"; then
@@ -330,7 +345,7 @@ stage)
       && "${SSH[@]}" 'bash ~/vm-checks-stage/stage-ubuntu.sh && rm -rf ~/vm-checks-stage' </dev/null; } || rc=$?
   else echo 'デスクトップの起動が時間切れになりました' >&2; rc=1; fi
   shutdown_vm || rc=1
-  if (( rc == 0 )); then mv -f "$stage_part" "$VM_DIR/staging.qcow2"; stage_part=; fi
+  if (( rc == 0 )); then keep_lock; mv -f "$disk_part" "$VM_DIR/staging.qcow2"; disk_part=; fi
   exit "$rc";;
 run)
   # 鍵を待つ間に、ほかの流し手の update が撮影のディスクを消すことがある

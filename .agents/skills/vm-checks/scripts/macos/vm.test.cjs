@@ -193,6 +193,17 @@ test('ホストのコマンドを止めると、VM を止めて複製を消す',
   assert.equal(lockState(f.env), 'free');
 });
 
+test('ホストのコマンドからは、自分の run が起動した VM だけを操作できる', { skip }, async (t) => {
+  const f = fixture(t);
+  const run = (command) => start(f.env, ['run', 'm27', '--out', path.join(f.root, 'out'), '--', 'bash', '-c', command]);
+  const own = await run('"$VM_SH" exec "$VM_NAME" true');
+  assert.equal(own.code, 0, own.stderr);
+  // 見込みを過ぎて、同じ名前の VM を次の流し手が起動し直した形にする
+  const other = await run('VM_RUN_PID=1 "$VM_SH" exec "$VM_NAME" true');
+  assert.equal(other.code, 1, other.stderr);
+  assert.match(other.stderr, /m27 の run は動いていません/);
+});
+
 test('create が途中で終わると、作りかけの VM を消す', { skip }, async (t) => {
   const f = fixture(t);
   const result = await start({ ...f.env, ...NO_DISK }, ['create', 'm26', '--image', 'example/image:1', '--wait', '0']);

@@ -23,6 +23,14 @@ done
 "$0" child </dev/null >/dev/null 2>&1 &
 printf '%s\\n' "$!" > "$pidfile"
 `, { mode: 0o755 });
+  // create は最後の引数のファイルを作る。commit は、元のディスクに取り込んだ印を付ける
+  fs.writeFileSync(path.join(bin, 'qemu-img'), `#!/usr/bin/env bash
+last="\${@: -1}"
+case "$1" in
+  create) printf part > "$last";;
+  commit) printf updated > "$(dirname "$last")/disk.qcow2";;
+esac
+`, { mode: 0o755 });
   // poweroff を受けたら、VM が止まったように qemu の偽物を止める
   fs.writeFileSync(path.join(bin, 'ssh'), `#!/usr/bin/env bash
 case "$*" in *poweroff*) for f in "$XDG_RUNTIME_DIR"/vm-checks/*/qemu.pid; do kill "$(cat "$f")" 2>/dev/null; done;; esac
@@ -158,13 +166,40 @@ test('--staging は撮影のディスクと 3840x2160 の画面で起動し、�
   assert.doesNotMatch(plainArgs, /xres=/);
 });
 
-test('update はもとのディスクを変えるので、撮影のディスクを消す', { skip, timeout: 30000 }, async (t) => {
-  const f = fixture(t), staging = path.join(f.env.VM_CHECKS_DIR, 't1', 'staging.qcow2');
-  fs.writeFileSync(staging, '');
+test('update は差分に書き、成功したときだけもとのディスクに取り込んで、撮影のディスクを消す', { skip, timeout: 30000 }, async (t) => {
+  const f = fixture(t), dir = path.join(f.env.VM_CHECKS_DIR, 't1');
+  const disk = () => fs.readFileSync(path.join(dir, 'disk.qcow2'), 'utf8');
+  fs.writeFileSync(path.join(dir, 'staging.qcow2'), '');
+  const failed = await start(f.env, ['update', 't1', '--', 'false']).done;
+  assert.equal(failed.code, 1, failed.stderr);
+  assert.match(fs.readFileSync(f.env.FAKE_QEMU_ARGS, 'utf8'), /file=\S*\/t1\/update\.qcow2\.part,/);
+  assert.equal(disk(), '');
+  assert.deepEqual(fs.readdirSync(dir).filter((name) => name.includes('qcow2')).sort(), ['disk.qcow2', 'staging.qcow2']);
+  // 途中で鍵が次の流し手に移っていれば、VM にもディスクにも触れない
+  const lock = path.join(__dirname, '..', 'vm-lock.cjs');
+  const lost = await start(f.env, ['update', 't1', '--', 'sh', '-c', 'node "$1" release --pid "$VM_RUN_PID"', 'sh', lock]).done;
+  const left = pidAt(f.pidfile('t1')), kept = alive(left);
+  try { process.kill(left, 'SIGKILL'); } catch {}
+  assert.equal(lost.code, 1, lost.stderr);
+  assert.match(lost.stderr, /鍵がほかの流し手に移った/);
+  assert.equal(kept, true);
+  assert.equal(disk(), '');
+  assert.ok(fs.existsSync(path.join(dir, 'update.qcow2.part')));
   const result = await start(f.env, ['update', 't1', '--', 'true']).done;
   assert.equal(result.code, 0, result.stderr);
-  assert.equal(fs.existsSync(staging), false);
+  assert.equal(disk(), 'updated');
+  assert.deepEqual(fs.readdirSync(dir).filter((name) => name.includes('qcow2')), ['disk.qcow2']);
   assert.match(result.stderr, /vm\.sh stage t1/);
+});
+
+test('ホストのコマンドからは、自分の run が起動した VM だけを操作できる', { skip, timeout: 30000 }, async (t) => {
+  const f = fixture(t);
+  const own = await start(f.env, ['run', 't1', '--boot', '1', '--', 'bash', '-c', '"$VM_SH" ssh "$VM_NAME" true']).done;
+  assert.equal(own.code, 0, own.stderr);
+  // 見込みを過ぎて、同じ名前の VM を次の流し手が起動し直した形にする
+  const other = await start(f.env, ['run', 't1', '--boot', '1', '--', 'bash', '-c', 'VM_RUN_PID=1 "$VM_SH" ssh "$VM_NAME" true']).done;
+  assert.equal(other.code, 1, other.stderr);
+  assert.match(other.stderr, /この run の t1 は動いていません/);
 });
 
 // screenshot-window.py は vm.sh から呼ぶが、Python だけで動くので macOS でも流す。QMP の偽物は Unix ドメインソケットで、

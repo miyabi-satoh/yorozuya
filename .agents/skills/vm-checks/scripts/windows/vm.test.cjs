@@ -46,7 +46,10 @@ function Install-GuestBase { Add-Content $env:TEST_LOG 'base'; 'fake' }
 function Save-WingetRelease { [pscustomobject]@{ Tag = 'v0'; Dir = (Join-Path $env:TEMP 'vm-checks-test-none') } }
 function Update-GuestWinget { Add-Content $env:TEST_LOG 'winget' }
 function Set-GuestJapanese { Add-Content $env:TEST_LOG 'ime' }
-function Wait-VmWindow { Add-Content $env:TEST_LOG 'window' }
+# 見込みを過ぎて鍵を刈られ、次の流し手 (生きているテストのプロセス) が同じ VM の鍵を取った形にする
+function Skip-Lock($n) { if ($env:TEST_LOSE_LOCK) { & node $VmLock release --pid $PID | Out-Null; & node $VmLock acquire --vm $n --pid $env:TEST_OTHER_PID --kind hyperv --wait 0 | Out-Null } }
+function Wait-VmWindow($n) { Add-Content $env:TEST_LOG 'window'; Skip-Lock $n; Add-Content $env:TEST_LOG 'window closed' }
+function Get-VMFirmware { [pscustomobject]@{ BootOrder = @() } }
 # 本物の VM を待つ間は要らない。時刻で待つループが空回りしない分だけ待つ
 function Start-Sleep { param($Seconds) Microsoft.PowerShell.Utility\\Start-Sleep -Milliseconds 10 }
 function Get-VMCheckpoint { param($VMName, $Name) if ($env:TEST_STAGING_EXISTS -and $Name -in 'staging','sac') { [pscustomobject]@{ Name = $Name } } }
@@ -56,8 +59,7 @@ function Checkpoint-VM { param($Name, $SnapshotName) Add-Content $env:TEST_LOG "
 function Invoke-GuestRun($s, $n, $u, $g, $a, $f, $ga, $i, $d, $b, $h) {
   Add-Content $env:TEST_LOG "guest $(Split-Path -Leaf $g) interactive=$i hidden=$([bool]$h) args=$($ga -join ',')"
   Add-Content $env:TEST_LOG "start $n $([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
-  # 見込みを過ぎて鍵を刈られ、次の流し手 (生きているテストのプロセス) が同じ VM の鍵を取った形にする
-  if ($env:TEST_LOSE_LOCK) { & node $VmLock release --pid $PID | Out-Null; & node $VmLock acquire --vm $n --pid $env:TEST_OTHER_PID --kind hyperv --wait 0 | Out-Null }
+  Skip-Lock $n
   # TEST_HOLD のファイルが置かれるまで続ける。置かれなくても、20秒ほどで終わる
   if ($env:TEST_HOLD) { for ($i = 0; $i -lt 400 -and -not (Test-Path $env:TEST_HOLD); $i++) { Microsoft.PowerShell.Utility\\Start-Sleep -Milliseconds 50 } }
   Add-Content $env:TEST_LOG "end $n $([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
@@ -117,6 +119,21 @@ describe('コマンド', { concurrency: 3 }, () => {
     assert.equal(r.code, 0, r.stderr); assert.doesNotMatch(fs.readFileSync(f.log, 'utf8').split(/end t1/)[1], /stop t1/); assert.match(r.stderr + r.stdout, /VM は止めません/);
     const slot = status(f.env).slots[0]; assert.equal(slot.state, 'held'); assert.match(JSON.stringify(slot), new RegExp(String(process.pid)));
   });
+  test('手作業の間に鍵を刈られたら、チェックポイントを取らず、次の流し手の VM を止めずに失敗で終わる', { skip }, async t => {
+    for (const args of [['variant', 't4', 'sac'], ['setup', 't3'], ['start', 't1']]) {
+      const f = fixture(t), r = await start({ ...f.env, TEST_LOSE_LOCK: '1', TEST_OTHER_PID: String(process.pid) }, args).done;
+      assert.equal(r.code, 1, args[0]); assert.match(r.stderr, /鍵がほかの流し手に移った/);
+      const after = fs.readFileSync(f.log, 'utf8').split('window closed')[1];
+      assert.doesNotMatch(after, /stop|checkpoint|firmware-disk|eject/, args[0]);
+      const slot = status(f.env).slots[0]; assert.equal(slot.state, 'held'); assert.match(JSON.stringify(slot), new RegExp(String(process.pid)));
+    }
+  });
+  test('相対パスの -Out は、PowerShell の今のフォルダーから見る', { skip }, async t => {
+    const f = fixture(t), here = path.join(f.root, 'here'); fs.mkdirSync(here);
+    const command = `Set-Location -LiteralPath '${here}'; & '${runner}' run t1 -Out out -GuestScript '${f.guest}'`;
+    const p = spawnSync('pwsh', ['-NoProfile', '-Command', command], { env: f.env, cwd: f.root, encoding: 'utf8' });
+    assert.equal(p.status, 0, p.stderr); assert.ok(fs.existsSync(path.join(here, 'out', 'output.txt'))); assert.ok(!fs.existsSync(path.join(f.root, 'out')));
+  });
   test('停止に失敗したら鍵を残す', { skip }, async t => {
     const f = fixture(t), run = start({ ...f.env, TEST_FAIL_STOP: '1' }, ['run', 't1', '-Out', path.join(f.root, 'out'), '-GuestScript', f.guest]);
     await run.done; const slot = status(f.env).slots[0]; assert.notEqual(slot.state, 'free');
@@ -138,7 +155,7 @@ describe('コマンド', { concurrency: 3 }, () => {
   });
   test('setup は manualStep の手順を待ってからチェックポイントを取る', { skip }, async t => {
     const f = fixture(t); const r = await start(f.env, ['setup', 't3']).done; assert.equal(r.code, 0, r.stderr);
-    assert.match(r.stdout, /SAC をオンにする/); assert.match(fs.readFileSync(f.log, 'utf8'), /ime\r?\nwindow\r?\nfirmware-disk\r?\ncheckpoint/);
+    assert.match(r.stdout, /SAC をオンにする/); assert.match(fs.readFileSync(f.log, 'utf8'), /ime\r?\nwindow\r?\nwindow closed\r?\nfirmware-disk\r?\ncheckpoint/);
   });
   test('stage はきれいな状態から解像度と見た目を変え、確かめてから撮影用のチェックポイントを取る', { skip }, async t => {
     const f = fixture(t); const r = await start(f.env, ['stage', 't1']).done; assert.equal(r.code, 0, r.stderr);
@@ -162,7 +179,7 @@ describe('コマンド', { concurrency: 3 }, () => {
   });
   test('variant はきれいな状態から起動し、manualStep の手順を待ってから別のチェックポイントを取る', { skip }, async t => {
     const f = fixture(t); const r = await start(f.env, ['variant', 't4', 'sac']).done; assert.equal(r.code, 0, r.stderr);
-    const log = fs.readFileSync(f.log, 'utf8').split(/\r?\n/).filter(x => /^(restore|window|checkpoint)/.test(x));
+    const log = fs.readFileSync(f.log, 'utf8').split(/\r?\n/).filter(x => /^(restore|window$|checkpoint)/.test(x));
     assert.deepEqual(log, ['restore clean', 'window', 'checkpoint sac (new)']); assert.match(r.stdout, /SAC をオンにする/);
     assert.equal(status(f.env).slots[0].state, 'free');
   });

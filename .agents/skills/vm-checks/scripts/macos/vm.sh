@@ -131,6 +131,8 @@ remove_stale_clones() {
 }
 # できた TART_NAME の VM を $1 に置き換える。前の VM は、新しいものに替わってから消す
 install_vm() {
+  # 見込みの時間を過ぎて鍵を刈られていたら、$TART_NAME は次の流し手が作りかけているものかもしれないので、触れない
+  still_holds || { clone=; return 1; }
   if exists "$1"; then "$TART" rename "$1" "$1-old" || return 1; fi
   "$TART" rename "$TART_NAME" "$1" || { "$TART" rename "$1-old" "$1" || true; return 1; }
   clone=
@@ -195,11 +197,12 @@ guest_script() {
   local file=$1; shift
   with_timeout "$((CALL_LIMIT * 3))" "$TART" exec -i "$TART_NAME" bash -s "$@" < "$HERE/$file" || overdue $? "$file"
 }
-write_env() { printf 'TART_NAME=%q\ntart_pid=%q\n' "$TART_NAME" "$tart_pid" > "$STATE/env"; }
+write_env() { printf 'run_pid=%q\nTART_NAME=%q\ntart_pid=%q\n' "$$" "$TART_NAME" "$tart_pid" > "$STATE/env"; }
 not_running() { echo "$VM の run は動いていません" >&2; exit 1; }
 load_env() {
   [[ -f "$STATE/env" ]] || not_running
   source "$STATE/env"
+  same_run "${run_pid:-}" || not_running
   running || not_running
 }
 # 窓を探す。アプリの名前 (kCGWindowOwnerName) が同じ窓、なければ題にその文字を含む窓。通常の層 (0) の見えている窓だけ
@@ -598,7 +601,7 @@ run)
     exit "$rc"
   fi
   stage_done 画面の片付け
-  export VM_NAME="$VM" VM_TART_NAME="$TART_NAME" VM_OUT_DIR="$out" VM_SH
+  export VM_NAME="$VM" VM_RUN_PID="$$" VM_TART_NAME="$TART_NAME" VM_OUT_DIR="$out" VM_SH
   show_stages
   finish_run "$@";;
 esac

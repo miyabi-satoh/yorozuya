@@ -12,24 +12,6 @@ users:
     ssh_authorized_keys:
       - '@SSH_KEY@'
 ssh_pwauth: true
-package_update: true
-package_upgrade: true
-packages:
-  - hyprland
-  - uwsm
-  - xdg-desktop-portal-hyprland
-  - xdg-desktop-portal-gtk
-  - waybar
-  - foot
-  - wl-clipboard
-  - xdg-utils
-  - ydotool
-  - grim
-  - mesa
-  - nodejs
-  - python
-  - python-gobject
-  - noto-fonts-cjk
 write_files:
   - path: /etc/systemd/system/getty@tty1.service.d/autologin.conf
     content: |
@@ -68,11 +50,16 @@ write_files:
         hl.exec_cmd("dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP HYPRLAND_INSTANCE_SIGNATURE")
         hl.exec_cmd("waybar")
       end)
-# 1つのスクリプトにして、どれか1つでも失敗したら止める。最後まで通ったら VM_CHECKS_READY を出し、vm.sh はそれで出来上がりを見る
+# 1つのスクリプトにして、どれか1つでも失敗したら止める。cloud-init の packages: は、導入に失敗しても先へ進むので使わない。最後まで通ったら VM_CHECKS_READY を出し、vm.sh はそれで出来上がりを見る
 runcmd:
   - - bash
     - -euxc
     - |
+      for i in 1 2 3; do
+        pacman -Syu --noconfirm --needed hyprland uwsm xdg-desktop-portal-hyprland xdg-desktop-portal-gtk waybar foot wl-clipboard xdg-utils \
+          ydotool grim mesa nodejs python python-gobject noto-fonts-cjk && break
+        [ "$i" -lt 3 ]; sleep 10
+      done
       chown -R e2e:e2e /home/e2e/.config
       systemctl enable ydotoold.service
       # プロジェクトの準備 (vm.sh create --setup) を root で流す

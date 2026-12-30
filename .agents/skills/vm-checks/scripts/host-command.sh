@@ -51,6 +51,10 @@ exit_on_signals() {
   trap 'exit 143' TERM
   trap 'exit 129' HUP
 }
+# ホストのコマンドから呼ばれたとき ($VM の run が VM_RUN_PID を渡している)、動いている VM がその run の起動したものか。$1 は VM を起動した流し手の pid。
+# 見込みの時間を過ぎて鍵が移ると、同じ名前の、次の流し手の VM が動いているため。手で呼んだときと、別の VM を指すときは見ない
+same_run() { [[ "${VM_NAME:-}" != "$VM" || -z "${VM_RUN_PID:-}" || "$VM_RUN_PID" == "$1" ]]; }
+
 # 鍵を失ったと分かったときだけ偽。確かめられなければ（node の失敗など）持っているとみなし、今までどおり VM を止めて鍵を外す。
 still_holds() {
   local out
@@ -78,7 +82,8 @@ run_host() {
 finish_run() {
   local rc=0
   run_host "$@" || rc=$?
-  screenshot "$out/end.png" || echo '終了時の画面を撮れませんでした' >&2
+  # 鍵を刈られていたら、動いているのは次の流し手の VM
+  { still_holds && screenshot "$out/end.png"; } || echo '終了時の画面を撮れませんでした' >&2
   exit "$rc"
 }
 # グループに TERM を送り (裏の孫は INT を無視するので、Ctrl-C でも TERM)、10 秒で終わらなければ KILL する。鍵を外す前に、
