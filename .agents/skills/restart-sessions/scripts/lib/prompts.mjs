@@ -55,14 +55,17 @@ export function withChildGuide(request, { home } = {}) {
 }
 
 // launch.mjs の `-- claude [引数] "<依頼>"` の依頼に withChildGuide を当てた、新しい引数の並びを返す。
-// ADR: 依頼と見るのは、最後の引数が - で始まらず、1つ前も - で始まらず、空白か ASCII 以外の文字を含む（文の形の）ときだけ。
+// ADR: 依頼と見るのは、1つ前の引数が - で始まらず（区切りの -- は除く）、空白か ASCII 以外の文字を含む（文の形の）ときだけ。`--name=<値>` の形も除く。
+// - で始まる依頼（箇条書き）には、claude が知らないオプションとして断らないよう、前に区切りの -- を挟む（2026-12-24 に「unknown option」で終わった）。
 // claude のオプションの表を持たずに、オプションの値（`--model opus`・`--resume <ID>`・`--append-system-prompt "<文>"`・`--allowedTools Bash Edit`）を
 // 依頼と取り違えないため。見分けられない依頼（値を取らないオプションの直後・1語の英字）には足さず、足しそこねる側に倒す。
 export function appendChildGuide(program, home) {
   const last = program.length - 1;
-  if (last < 1 || program[last].startsWith('-') || program[last - 1].startsWith('-')) return program;
-  if (!/[\s\u0080-\uffff]/.test(program[last])) return program;
-  return [...program.slice(0, last), withChildGuide(program[last], { home })];
+  const separated = program[last - 1] === '--';
+  if (last < 1 || (!separated && program[last - 1].startsWith('-'))) return program;
+  if (!/[\s\u0080-\uffff]/.test(program[last]) || /^--[A-Za-z][\w-]*=/.test(program[last])) return program;
+  const dashed = program[last].startsWith('-') && !separated;
+  return [...program.slice(0, last), ...(dashed ? ['--'] : []), withChildGuide(program[last], { home })];
 }
 
 const HOW_TO_PROCEED = '資料の先頭の「再起動した先の進め方」に従って引き継ぐこと。';

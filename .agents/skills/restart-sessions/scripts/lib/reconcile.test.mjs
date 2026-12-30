@@ -89,6 +89,35 @@ test('子の一覧は伝えた印に関わらず全部の子の状態を返す',
   assert.deepEqual(judged.map(({ state }) => state.kind), ['ended', 'live']);
 });
 
+test('子が親より先に終わっていれば、後で親が終わっても、結果を伝え直さない', () => {
+  const parent = row({ parent: 1, ended_at: '2026-01-01T02:00:00.000Z', summary: '親の仕事' });
+  const before = row({ parent: parent.id, ended_at: '2026-01-01T01:00:00.000Z', summary: '親へ返した' });
+  const after = row({ parent: parent.id, ended_at: '2026-01-01T03:00:00.000Z', summary: '親が先に終わった' });
+  const undelivered = row({ parent: parent.id, ended_at: '2026-01-01T01:00:00.000Z', summary: '残り: 返信は未達' });
+  const { report, apply } = judge({ rows: [parent, before, after, undelivered], liveTerminals: [], connected, hubId: null });
+  assert.deepEqual(report.finished.map((e) => e.row.id), [parent.id, after.id, undelivered.id]);
+  assert.ok(apply.seen.includes(before.id));
+});
+
+test('別の端末で開き直したセッションは、消えたとせず、行をその端末へ移す', () => {
+  const moved = row({ parent: 1, past_sids: ['before-clear'] });
+  const stray = (sid) => term(moved, { terminal: 't99', sid, name: 'again', cwd: '/other' });
+  for (const sid of [moved.sid, 'before-clear']) {
+    const { report, apply } = judge({ rows: [moved], liveTerminals: [stray(sid)], connected, hubId: null });
+    assert.deepEqual([report.vanished, apply.vanished, apply.ensure], [[], [], []], sid);
+    assert.deepEqual(apply.reopen, [{ id: moved.id, sid, machine: moved.machine, terminal: 't99', name: 'again', cwd: '/other' }]);
+    assert.equal(judgeChildren({ children: [moved], liveTerminals: [stray(sid)], connected })[0].state.kind, 'live');
+  }
+  // 消えたと記録した後に開き直したときも同じ
+  const gone = { ...moved, vanished_at: 'x' };
+  const later = judge({ rows: [gone], liveTerminals: [stray(gone.sid)], connected, hubId: null });
+  assert.deepEqual([later.report.vanished, later.apply.ensure, later.apply.reopen.map((e) => e.terminal)], [[], [], ['t99']]);
+  assert.equal(judgeChildren({ children: [gone], liveTerminals: [stray(gone.sid)], connected })[0].state.kind, 'live');
+  // 元の端末がまだ生きていれば、行はそのまま（再起動の間は、新旧の端末が並ぶ）。別のセッションの端末へは移さない。
+  assert.deepEqual(judge({ rows: [moved], liveTerminals: [term(moved), stray(moved.sid)], connected, hubId: null }).apply.reopen, []);
+  assert.deepEqual(judge({ rows: [moved], liveTerminals: [stray('other')], connected, hubId: null }).apply.vanished, [moved.id]);
+});
+
 test('消えたと記録した行の端末が見えたら、報告せずに開き直す', () => {
   const back = row({ vanished_at: 'x' });
   const { report, apply } = judge({ rows: [back], liveTerminals: [term(back)], connected, hubId: null });

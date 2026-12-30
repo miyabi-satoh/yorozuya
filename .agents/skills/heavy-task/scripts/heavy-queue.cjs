@@ -354,7 +354,8 @@ const remembered = (run, options) => readJson(historyFile(options))?.[run];
 
 function usual(run, options = {}) {
   const entry = remembered(run, options);
-  return { ms: Array.isArray(entry?.runs) && entry.runs.length > 0 ? Math.max(...entry.runs) : null, vm: Boolean(entry?.vm) };
+  const runs = Array.isArray(entry?.runs) ? entry.runs : [];
+  return { ms: runs.length > 0 ? Math.max(...runs) : null, proven: runs.length >= RUNS_KEPT, vm: Boolean(entry?.vm) };
 }
 
 function median(values) {
@@ -521,7 +522,11 @@ function describe({ command, root, label, session, name, expectMs, vm }, options
   const kind = kindId(traits.kind);
   const known = usual(run, options);
   // どちらかの記録に長い回があれば、短い処理とみなさない。種類の長さは、ここでだけ使う（終わりの見込みには、呼ぶ側の --expect のほうが合う）。
-  const lengths = [known.ms, kind ? usual(kind, options).ms : null].filter((ms) => ms !== null);
+  const alike = kind ? usual(kind, options) : null;
+  const lengths = [known.ms, alike?.ms ?? null].filter((ms) => ms !== null);
+  // 記録がまだ少ない間は、--expect の普段の長さ（tooLong と同じく半分）が短い処理に収まらなければ、大きい処理とみなす。
+  // すぐ終わった1回（直す所が無かったビルドなど）の記録だけで、長いビルドを VM の確認に重ねないように（2026-12-30 に実際に起きた）。
+  const expectedLong = !known.proven && !alike?.proven && expectMs / 2 > SMALL_MS;
   const what = traits.keys.join(' + ') || command;
   return {
     repo,
@@ -531,7 +536,7 @@ function describe({ command, root, label, session, name, expectMs, vm }, options
     ...(vm || exitTells(command, root) ? {} : { loose: true }),
     vm: traits.vm || known.vm,
     ...(traits.outside ? { outside: true } : {}),
-    size: lengths.length > 0 && Math.max(...lengths) <= SMALL_MS ? 'small' : 'big',
+    size: lengths.length > 0 && Math.max(...lengths) <= SMALL_MS && !expectedLong ? 'small' : 'big',
     what: what.length > 80 ? `${what.slice(0, 79)}…` : what,
     root,
     ...(known.ms !== null ? { usualMs: known.ms } : {}),
@@ -604,6 +609,11 @@ async function takeTurn(input, { say = () => {}, signal, deadline = Infinity, op
       throw signal.reason;
     }
     if (input.process && !locksOf(options).pidAlive(input.process)) throw new Error('受け持ちのプロセスが、順番を待つ間に終わった');
+    // 起動してから落ちると、Node はシェルが無いように読めるエラー（spawn bash ENOENT）を出す。
+    if (input.command && !fs.existsSync(input.root)) {
+      leave(job.id, { options });
+      throw Object.assign(new Error(`作業フォルダーが無い（並ばせた後に消えた）: ${input.root}`), { exitCode: 127 });
+    }
     try {
       const now = Date.now();
       let jobs = read(options);
@@ -802,6 +812,17 @@ function signalTree(pid, name) {
   else if (name === 'SIGKILL') spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 5000 });
 }
 
+// 止める知らせを受けた側が先に強制終了されても（hc kill は約1秒で強制終了する）、INTERRUPT_GRACE_MS の後に処理の子孫を強制終了する。
+// 別のプロセスに任せないと、知らせを無視する処理が、列から外れた後も動き続ける（2026-12-30 に確かめた）。Windows では、hc が端末の子孫をまとめて止める。
+function killLater(pid) {
+  if (!OWN_GROUP) return;
+  const guard = `const [pid, at] = process.argv.slice(1).map(Number); setInterval(() => { try { process.kill(-pid, Date.now() < at ? 0 : 'SIGKILL'); } catch { process.exit(); } }, 100);`;
+  // 起動できなくても、受けた側が生きていれば自分で強制終了する。
+  spawn(process.execPath, ['-e', guard, String(pid), String(Date.now() + INTERRUPT_GRACE_MS)], { detached: true, stdio: 'ignore' })
+    .on('error', () => {})
+    .unref();
+}
+
 // 止めた処理の子孫が片付くのを待つ。期限を過ぎたら強制終了する。残したまま枠を空けると、枠の外で動き続けるため。
 async function drainGroup(pid, killAt) {
   if (!OWN_GROUP) return;
@@ -828,7 +849,10 @@ async function runCommand(argv) {
     process.on(name, () => {
       if (child) {
         signalTree(child.pid, name);
-        if (killAt === null) setTimeout(() => signalTree(child.pid, 'SIGKILL'), INTERRUPT_GRACE_MS);
+        if (killAt === null) {
+          killLater(child.pid);
+          setTimeout(() => signalTree(child.pid, 'SIGKILL'), INTERRUPT_GRACE_MS);
+        }
         killAt ??= Date.now() + INTERRUPT_GRACE_MS;
         interruptedBy ??= name;
       } else abort.abort(Object.assign(new Error(`${name} を受けた`), { exitCode: signalExit(name) }));
@@ -895,4 +919,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { INTERRUPT_GRACE_MS, MINUTE, OWN_GROUP, SPLIT_MS, STATUS_CONTROL_C_EXIT, TARGET_MS, TICKET, configOf, currentTicket, describe, drainGroup, holdReason, idleJobs, isResident, join, leave, leaveOf, lowered, markIdle, median, prune, read, readJson, repoName, runsRoot, sampleCpu, signalExit, signalTree, start, takeTurn, tooLong, top, turns, update, watchOverrun, wouldWait, yieldToUser };
+module.exports = { INTERRUPT_GRACE_MS, MINUTE, OWN_GROUP, SPLIT_MS, STATUS_CONTROL_C_EXIT, TARGET_MS, TICKET, configOf, currentTicket, describe, drainGroup, holdReason, idleJobs, isResident, join, killLater, leave, leaveOf, lowered, markIdle, median, prune, read, readJson, repoName, runsRoot, sampleCpu, signalExit, signalTree, start, takeTurn, tooLong, top, turns, update, watchOverrun, wouldWait, yieldToUser };

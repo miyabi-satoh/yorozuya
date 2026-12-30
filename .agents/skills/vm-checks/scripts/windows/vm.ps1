@@ -46,6 +46,17 @@ function Enter-VmLock([string]$Name, $Minutes, $Wait, [string]$What) {
 function Exit-VmLock([bool]$Off) {
     if ($Off) { & node $VmLock release --pid $PID | Out-Null } else { Write-Warning 'VM が停止していないため鍵を残します' }
 }
+# 鍵を失ったと分かったときだけ偽。確かめられなければ（node の失敗など）、持っているとみなす。
+function Test-VmLockHeld {
+    $held = "$(& node $VmLock holds --pid $PID 2>$null)"
+    if ($held -notmatch '"holds":(true|false)') { Write-Warning 'VM の鍵を持っているか確かめられないので、持っているとみなします' }
+    return $held -notmatch '"holds":false'
+}
+function Assert-VmLockHeld([string]$Lost) {
+    if (-not (Test-VmLockHeld)) { throw "見込みの時間を過ぎて、VM の鍵がほかの流し手に移ったので、$Lost" }
+}
+# 相対パスは、PowerShell の今のフォルダーから見る (.NET の GetFullPath だけだと、PowerShell を起動したときのフォルダーになる)
+function Get-FullPath([string]$Path) { [IO.Path]::GetFullPath($Path, (Get-Location -PSProvider FileSystem).ProviderPath) }
 
 function Get-VmState([string]$Name) {
     (Get-VM -Name $Name -ErrorAction Stop).State.ToString()
@@ -95,7 +106,8 @@ function Start-VmConsole($Name) {
         # FIX: Gen2 の DVD 起動にはキー入力が必要。
         for ($i = 0; $i -lt 30; $i++) { Invoke-CimMethod -InputObject $keyboard -MethodName TypeKey -Arguments @{ keyCode = [uint16]13 } | Out-Null; Start-Sleep -Seconds 1 }
     }
-    Start-Process -FilePath vmconnect.exe -ArgumentList @('localhost', $Name) -Wait
+    Wait-VmWindow $Name
+    Assert-VmLockHeld 'VM は止めません'
     $job = Start-Job -ScriptBlock { param($n) Stop-VM -Name $n -Force } -ArgumentList $Name
     try { if (-not (Wait-Job $job -Timeout 180)) { Stop-Job $job; Stop-VmHard $Name } else { Receive-Job $job } } finally { Remove-Job $job -Force }
 }
@@ -171,6 +183,7 @@ function Stop-GuestCleanly([string]$Name, [pscredential]$Credential, [double]$Bo
     for ($i = 0; $i -lt 15 -and (Get-VmState $Name) -eq 'Off'; $i++) { Start-Sleep -Seconds 1 }
     Start-VmIfOff $Name
     Close-GuestSession (Open-GuestSession $Name $Credential (Get-Date).AddMinutes($Boot))
+    Assert-VmLockHeld 'ここで止めます'
     Stop-VM -Name $Name -Force
     for ($i = 0; $i -lt 180 -and (Get-VmState $Name) -ne 'Off'; $i++) { Start-Sleep -Seconds 1 }
     # 動いている VM の解像度は変えないので、Off にならなければ止める
@@ -409,12 +422,14 @@ function Wait-VmWindow([string]$Name) {
     # ユーザーが VM の窓で行う手順 (設定の manualStep) のため。窓を閉じても VM は止めない
     $started = Get-Date
     Start-Process -FilePath vmconnect.exe -ArgumentList @('localhost', $Name) -Wait
-    # 同じ VM の窓が既に開いていると、新しい vmconnect はすぐ終わる。開いている窓が閉じるまで待つ
+    # 同じ VM の窓が既に開いていると、新しい vmconnect はすぐ終わる。開いている窓が閉じるまで待つ。VM の名前は、窓の題の途中（日本語）か頭（英語）にある
     if (((Get-Date) - $started).TotalSeconds -lt 15) {
-        while (Get-Process vmconnect -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -match [regex]::Escape(" $Name ") }) { Start-Sleep -Seconds 5 }
+        while (Get-Process vmconnect -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -match "(^| )$([regex]::Escape($Name))( |`$)" }) { Start-Sleep -Seconds 5 }
     }
 }
 function Save-CleanCheckpoint([string]$Name, [string]$Checkpoint) {
+    # 手作業が見込みの時間を過ぎると、鍵がほかの流し手に移り、VM にはその確認の跡がある
+    Assert-VmLockHeld "チェックポイント $Checkpoint は取りません。前のものはそのまま残っています。手作業の時間を -Minutes に足して、やり直してください"
     Clear-VmMedia $Name
     # 新しいチェックポイントを取ってから古いものを消す (途中で失敗しても、きれいな状態が無くならないように)
     # 名前の付け替えの途中で失敗しても、どちらかが残り、名前から分かるようにする
@@ -440,6 +455,8 @@ function Start-VmIfOff([string]$Name) {
 }
 function Open-GuestSession([string]$Name, [pscredential]$Credential, [datetime]$Deadline) {
     do {
+        # 長い手順や起動待ちの間に鍵を失っていれば、つなぐ先は次の流し手の VM になる
+        Assert-VmLockHeld 'ここで止めます'
         $session = $null
         try {
             $session = New-PSSession -VMName $Name -Credential $Credential -ErrorAction Stop
@@ -617,7 +634,7 @@ function Save-VmScreenshot([string]$Name, [string]$File) {
             [Runtime.InteropServices.Marshal]::Copy($bytes, $y * $row, [IntPtr]::Add($data.Scan0, $y * $data.Stride), $row)
         }
         $bitmap.UnlockBits($data); $data = $null
-        $target = [IO.Path]::GetFullPath($File)
+        $target = Get-FullPath $File
         $parent = [IO.Path]::GetDirectoryName($target)
         New-Item -ItemType Directory -Force -Path $parent | Out-Null
         $temp = Join-Path $parent ('.vm-shot-' + [guid]::NewGuid().ToString('N') + '.png')
@@ -689,7 +706,7 @@ try {
             if (-not (Test-Path -LiteralPath $vm.account)) { throw 'アカウントのファイルがありません' }
             $account = Read-VmAccount $vm.account; $user = $account.User; $credential = $account.Credential
             $out = if ($opts.Out) { $opts.Out } else { Join-Path $env:LOCALAPPDATA "vm-checks\runs\$name\$(Get-Date -Format yyyyMMdd-HHmmss)" }
-            $out = [IO.Path]::GetFullPath($out); New-Item -ItemType Directory -Force $out | Out-Null; Write-Output $out
+            $out = Get-FullPath $out; New-Item -ItemType Directory -Force $out | Out-Null; Write-Output $out
             Enter-VmLock $name $minutes $wait "run $name`: 確認"
             # 終わりの 3 分は、結果の持ち帰りと VM の停止に残す
             $session = $null; $code = 1; $deadline = (Get-Date).AddMinutes([double]$minutes - 3)
@@ -710,10 +727,7 @@ try {
                     if (Test-Path (Join-Path $out 'output.txt')) { Get-Content (Join-Path $out 'output.txt') | Write-Host }
                 }
                 # 見込みの時間を過ぎて鍵を刈られていたら、同じ VM を次の流し手が起動しているので、VM に触れない。
-                # 鍵を失ったと分かったときだけ触れない。確かめられなければ（node の失敗など）今までどおり止めて鍵を外す。
-                $held = "$(& node $VmLock holds --pid $PID 2>$null)"
-                $holds = $held -notmatch '"holds":false'
-                if ($held -notmatch '"holds":true') { Write-Warning 'VM の鍵を持っているか確かめられないので、持っているとみなして片付けます' }
+                $holds = Test-VmLockHeld
                 if ($holds) { try { if ((Get-VmState $name) -eq 'Running') { Save-VmScreenshot $name (Join-Path $out 'end.png') } } catch { Write-Warning "画面を撮れませんでした: $_" } }
                 if ($session) { Close-GuestSession $session }
                 if ($holds) {
@@ -781,9 +795,11 @@ try {
                 }
             } catch { [Console]::Error.WriteLine($_.Exception.Message); $code = 1 }
             finally {
-                $off = $false
-                try { if (-not (Test-VmExists $name)) { $off = $true } else { Stop-VmHard $name; $off = (Get-VmState $name) -eq 'Off' } } catch { Write-Warning "VM を止められませんでした: $_" }
-                Exit-VmLock $off
+                if (Test-VmLockHeld) {
+                    $off = $false
+                    try { if (-not (Test-VmExists $name)) { $off = $true } else { Stop-VmHard $name; $off = (Get-VmState $name) -eq 'Off' } } catch { Write-Warning "VM を止められませんでした: $_" }
+                    Exit-VmLock $off
+                } else { Write-Warning 'VM の鍵がほかの流し手に移ったので、VM は止めません' }
             }
             exit $code
         }

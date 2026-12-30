@@ -2,14 +2,14 @@
 // セッションの一覧（lib/registry.mjs）を読み書きする唯一の入口。
 // usage: sessions.mjs <操作> ['<引数の JSON>']
 //        sessions.mjs --rpc <base64 の {op, args}>   （ほかのマシンの lib/registry-client.mjs が hc exec で呼ぶ形）
-// 操作は lib/registry.mjs の OPS（register・exit・close-failed・move・stop・whoami・children・snapshot・notice・apply・list・seen・claim・release・claims）。
+// 操作は lib/registry.mjs の OPS と parent・hub。引数を間違えると、名前を並べて止まる。
 // 人が見るのは `list`（全部の行）と `list '{"open":true}'`（終わっていない行）くらいで、ほかはスクリプトが呼ぶ。
 // `parent` だけはこのマシンで組み立てる: 呼び出し元の端末の行から親を引き、親の今の端末の名前（ListAgents に出る形）と生死を返す。
 // 仕事を終えた子が、最終報告を返す宛名を引くのに使う（exit-self.md「親へ結果を返す」）。
 //   {"kind":"user"}（親はユーザー。SendMessage は送らない）
 //   {"kind":"unknown"}（自分が一覧に無い。依頼文に宛名があればそこへ返す）
 //   {"kind":"session","name":"my-mac-local-quiet-comet","live":true,"title":…,"sid":…}（name は SendMessage の宛名。live が false で unreachable が無ければ、親は終わっている）
-//   {"kind":"session","name":"","live":false,"unreachable":true,…}（親の行は開いているが、親のマシンがつながっていない。生死は分からない）
+//   {"kind":"session","name":"","live":false,"unreachable":true,…}（親の行は開いているが、親のマシンがつながっていないか、端末を読めない。生死は分からない）
 // `hub` も同じ形で、親をたどった先頭が相談役（hub）のとき、その宛名を返す。ページを見て答えてもらう問いを送る先を引くのに使う（sessions.md「ページを見て答える問いを hub に送る」）。
 //   {"kind":"none"}（たどった先が hub でない。自分が hub のときも）。ほかは parent と同じ。
 // `claim <12桁>`・`release <12桁>`・`claims` は、着手の印を付ける・外す・並べる（sessions.md「着手のマーク」）。呼び出し元の端末から自分の行を引いて渡す。
@@ -20,10 +20,10 @@
 import { reporter, unknownFlag } from './lib/cli.mjs';
 import { loadHubCwd } from './lib/config.mjs';
 import { isHubRow } from './lib/exit.mjs';
-import { addressOf, machineMap, peerName, refOf, selfWho } from './lib/fleet.mjs';
-import { isClaude, noMachinesMessage, selfId, terminalInfo } from './lib/hc.mjs';
+import { addressOf, claudeVerdict, machineMap, peerName, refOf, selfWho } from './lib/fleet.mjs';
+import { hcErrorKind, noMachinesMessage, selfId, terminalInfo } from './lib/hc.mjs';
 import { callRegistryLogged, localHost, REFUSED, registryConfig, stopUnlessUsable } from './lib/registry-client.mjs';
-import { applyOp, canonicalHost, isOpenRow, openRegistry, RefusedError } from './lib/registry.mjs';
+import { applyOp, canonicalHost, isOpenRow, OP_NAMES, openRegistry, RefusedError } from './lib/registry.mjs';
 
 const { log, skip } = reporter('sessions');
 
@@ -83,12 +83,12 @@ if (argv[0] === '--rpc') {
   await finish(out);
 }
 
-// 行の今の端末で claude が動いていれば、SendMessage の宛名（ListAgents に出る形）を返す。
+// 行の今の端末の claude の生死（claudeVerdict）と、動いていれば SendMessage の宛名（ListAgents に出る形）を返す。
 function agentName(row, map) {
   const address = addressOf(row, map);
   const info = address ? terminalInfo(address) : null;
-  if (!info || !isClaude(info)) return { claude: false, name: '' };
-  return { claude: true, name: peerName(info, { local: row.machine === map.local }) };
+  const verdict = address ? claudeVerdict(info, hcErrorKind()) : 'unsure';
+  return { verdict, name: verdict === 'live' ? peerName(info, { local: row.machine === map.local }) : '' };
 }
 
 // 引数の JSON を読む。読めなければ SKIP する（after は、そのとき変わっていないことを伝える後ろの文）。
@@ -101,7 +101,10 @@ function readArgs(text, after = '') {
 }
 
 const [op, json] = argv;
-if (unknownFlag([op ?? ''])) skip(`知らない引数 ${op}。usage: sessions.mjs <操作> ['<引数の JSON>']`);
+const USAGE = `usage: sessions.mjs <操作> ['<引数の JSON>']。操作は ${['parent', 'hub', ...OP_NAMES].join('・')}（使い方は sessions.md）`;
+if (!op) skip(USAGE);
+if (unknownFlag([op])) skip(`知らない引数 ${op}。${USAGE}`);
+if (!['parent', 'hub', ...OP_NAMES].includes(op)) skip(`知らない操作 ${op}。${USAGE}`);
 if (op === 'claim' || op === 'release') {
   // 着手の印。終了コードは 0（付けた・外した・外す印が無い）、2（ほかの行が持っている）、1（SKIP: 印は変わっていない）。
   const unchanged = op === 'claim' ? '着手の印は付けていない' : '着手の印は外していない';
@@ -151,12 +154,12 @@ function sessionResult(row, map) {
   const base = { title: row.title, sid: row.sid, machine: row.machine };
   // 行が開いていて、そのマシンがつながっていない（眠っているなど）: 端末を読めないので生死は分からない。
   // 終わったと答えると子は送らずに終わり、起きた親は届かない結果を待ち続ける。SendMessage はつながったときに届くので、送らせる。
-  if (isOpenRow(row) && row.machine !== map.local && !map.connected.has(row.machine)) {
-    return { kind: 'session', name: '', live: false, unreachable: true, ...base };
-  }
-  const found = agentName(row, map);
-  const live = found.claude && isOpenRow(row);
-  return { kind: 'session', name: live ? found.name : '', live, ...base };
+  // 端末を一時読めない（マシンの応答が遅いなど）ときも同じ。
+  if (!isOpenRow(row)) return { kind: 'session', name: '', live: false, ...base };
+  const away = row.machine !== map.local && !map.connected.has(row.machine);
+  const { verdict, name } = away ? { verdict: 'unsure', name: '' } : agentName(row, map);
+  if (verdict === 'unsure') return { kind: 'session', name: '', live: false, unreachable: true, ...base };
+  return { kind: 'session', name, live: verdict === 'live', ...base };
 }
 
 if (op === 'parent' || op === 'hub') {
@@ -189,7 +192,6 @@ if (op === 'parent' || op === 'hub') {
   const parent = outcome.result.parent;
   await finish(`${JSON.stringify(parent ? sessionResult(parent, map) : { kind: 'user' })}\n`);
 }
-if (!op) skip("usage: sessions.mjs <操作> ['<引数の JSON>']");
 const outcome = callRegistryLogged(log, op, json ? readArgs(json) : {});
 stopUnlessUsable(skip, outcome);
 if (outcome.queued) {

@@ -164,10 +164,11 @@ export const isOpenRow = (row) => !row.ended_at && !row.vanished_at && !row.stop
 // 端末がまだ動いていうる行。終わっていない行と、閉じられなかった記録があって、まだ止めていない行。
 export const mayHaveTerminal = (row) => isOpenRow(row) || Boolean(row.close_failed_at && !row.stopped_at);
 
-// 消えたと記録した行を、生きている端末で開き直す。伝えた印も外し、後でまた消えたときに伝わるようにする。
-function reopen(db, id, { machine, terminal, sid } = {}) {
+// 行を、セッションが動いている端末で開き直す。消えたと記録していたなら伝えた印も外し、後でまた消えたときに伝わるようにする。
+function reopen(db, id, { machine, terminal, sid, name, cwd } = {}) {
   if (machine && terminal) db.prepare('UPDATE sessions SET machine = ?, terminal = ? WHERE id = ?').run(machine, terminal, id);
-  db.prepare('UPDATE sessions SET vanished_at = NULL, seen_at = NULL WHERE id = ?').run(id);
+  db.prepare("UPDATE sessions SET name = COALESCE(NULLIF(?, ''), name), cwd = COALESCE(NULLIF(?, ''), cwd) WHERE id = ?").run(name ?? '', cwd ?? '', id);
+  db.prepare('UPDATE sessions SET vanished_at = NULL, seen_at = CASE WHEN vanished_at IS NULL THEN seen_at END WHERE id = ?').run(id);
   if (sid) syncSid(db, id, sid);
 }
 
@@ -368,7 +369,7 @@ const OPS = {
   notice(db, args) {
     return { id: addNotice(db, args) };
   },
-  // 突き合わせの結果を書く。ensure は一覧に無い生きたセッション（親はユーザー）、reopen は消えたと記録した後に端末が見えた行、sids は今のセッションIDの揃え、vanished は消えた行、seen は伝えた行、noticesSeen は伝えた知らせ。
+  // 突き合わせの結果を書く。ensure は一覧に無い生きたセッション（親はユーザー）、reopen は消えたと記録した後に端末が見えた行と、別の端末へ移った行、sids は今のセッションIDの揃え、vanished は消えた行、seen は伝えた行、noticesSeen は伝えた知らせ。
   apply(db, args) {
     const ensured = (args.ensure ?? []).map((item) => ensureRow(db, who(item)).id);
     for (const item of args.reopen ?? []) reopen(db, item.id, who(item));
@@ -424,6 +425,8 @@ const OPS = {
     return { claims: self == null ? claims : claims.map((claim) => ({ ...claim, mine: claim.id === self })), self };
   },
 };
+
+export const OP_NAMES = Object.keys(OPS);
 
 export function applyOp(db, op, args = {}) {
   const fn = OPS[op];

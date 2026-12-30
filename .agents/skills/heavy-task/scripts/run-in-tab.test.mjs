@@ -190,6 +190,41 @@ test('止める知らせを無視する処理でも、理由を残して終わ�
   assert.ok(gone());
 });
 
+test('後片付けの前に受けた側が強制終了されても、理由が残り、処理の子孫は止まる', posixSignals, async () => {
+  const { env, state } = fakeHerdr();
+  const dir = tmp();
+  writeJob(dir, { command: "trap '' HUP; sleep 120 & echo $! > pid; wait", cwd: dir, pane: 'w1:p1', tab: 'w1:t1' });
+  // 受けた側が自分で後片付けを終える前に、強制終了を届かせる。
+  const child = spawn('node', [script, '--runner', dir], { stdio: 'ignore', env: { ...process.env, SHELL: '/bin/sh', HEAVY_QUEUE_GRACE_MS: '3000' } });
+  await until('コマンドが始まらない', () => textOf(path.join(dir, 'pid')).trim());
+  child.kill('SIGHUP');
+  await until('理由が残らない', () => fs.existsSync(path.join(dir, 'interrupted.json')));
+  child.kill('SIGKILL');
+  await new Promise((resolve) => child.on('exit', resolve));
+  assert.equal(fs.existsSync(path.join(dir, 'exit.json')), false);
+  const grandchild = Number(textOf(path.join(dir, 'pid')));
+  try {
+    await until('処理の子孫が残っている', () => {
+      try {
+        process.kill(grandchild, 0);
+        return false;
+      } catch (error) {
+        return error.code === 'ESRCH';
+      }
+    });
+  } finally {
+    try {
+      process.kill(grandchild, 'SIGKILL');
+    } catch {
+      // もういない。
+    }
+  }
+  fs.writeFileSync(path.join(state, 'gone'), '');
+  const result = run(env, '--attach', dir);
+  assert.equal(result.status, 129);
+  assert.match(result.stdout, /強制終了/);
+});
+
 test('待ち直すと、終わった処理の結果を読める', () => {
   const { env } = fakeHerdr();
   const dir = tmp();
@@ -498,6 +533,19 @@ test('順番を待っている間に止められたら、流さずに理由を�
   assert.equal(result.interruptedBy, 'SIGHUP');
   assert.match(result.error, /順番を待っている間/);
   assert.equal(queue.read(options).length, 1);
+});
+
+test('作業フォルダーが無ければ、流さずに、そう分かる理由を残す', () => {
+  const home = tmp();
+  const dir = tmp();
+  const cwd = path.join(home, 'removed');
+  writeJob(dir, { command: 'cargo test', cwd });
+  spawnSync('node', [script, '--runner', dir], { stdio: 'ignore', env: { ...process.env, HOME: home, USERPROFILE: home, SHELL: '/bin/sh' } });
+  const result = readJson(dir, 'exit.json');
+  assert.equal(result.code, 127);
+  assert.equal(result.interruptedBy, null);
+  assert.ok(result.error.includes(`作業フォルダーが無い（並ばせた後に消えた）: ${cwd}`), result.error);
+  assert.equal(fs.existsSync(path.join(dir, 'started.json')), false);
 });
 
 test('動き続けるものは、大きい処理が動いていても始まり、タブを残して返る', async () => {

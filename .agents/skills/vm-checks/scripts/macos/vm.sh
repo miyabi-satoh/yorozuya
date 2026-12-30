@@ -84,9 +84,12 @@ stop_vm() {
   wait "$tart_pid" 2>/dev/null || true
   return 0
 }
+# 見込みの時間を過ぎて鍵を刈られていたら、同じ名前の VM を次の流し手が使っているかもしれないので、触れない
+keep_lock() { still_holds || { echo 'VM の鍵がほかの流し手に移ったので、ここで止めます' >&2; exit 1; }; }
 # 中からシステムを終える (ディスクに書いた設定を残すため)。終わらなければ tart stop で止める
 shutdown_vm() {
   running || return 0
+  keep_lock
   with_timeout 30 "$TART" exec "$TART_NAME" sudo shutdown -h now >/dev/null 2>&1 || true
   if ! wait_stopped 120; then echo 'VM が停止しないので止めます' >&2; with_timeout 60 "$TART" stop "$TART_NAME" --timeout 30 >/dev/null 2>&1 || true; stop_vm || true; return 1; fi
   wait "$tart_pid" 2>/dev/null || true
@@ -97,9 +100,12 @@ cleanup() {
   trap - EXIT
   if [[ -n "$host_pid" ]]; then stop_host; fi
   # 見込みの時間を過ぎて鍵を刈られていたら、同じ VM と状態のフォルダーを次の流し手が使っているので、触れない。
-  if (( locked )) && ! still_holds; then echo 'VM の鍵がほかの流し手に移ったので、VM と状態のフォルダーには触れません' >&2; started=0; locked=0; fi
+  if (( locked )) && ! still_holds; then echo 'VM の鍵がほかの流し手に移ったので、その VM と状態のフォルダーには触れません' >&2; locked=0
+    # 回ごとの名前の複製と、create の作りかけ (あれば、ほかの流し手の create は断られる) は、この流し手だけのものなので、止めて消す
+    if [[ "$clone" != *"-run-$$" && -z "$creating" ]]; then started=0; clone=; fi
+  fi
   if (( started )); then
-    if [[ -z "$clone" ]]; then shutdown_vm || true; fi
+    if [[ -z "$clone" ]] && (( locked )); then shutdown_vm || true; fi
     stop_vm || echo 'tart run を止められませんでした' >&2
   fi
   if [[ -n "$clone" ]] && ! running; then "$TART" delete "$clone" >/dev/null 2>&1 || echo "$clone を消せませんでした" >&2; fi
@@ -131,6 +137,7 @@ remove_stale_clones() {
 }
 # できた TART_NAME の VM を $1 に置き換える。前の VM は、新しいものに替わってから消す
 install_vm() {
+  keep_lock
   if exists "$1"; then "$TART" rename "$1" "$1-old" || return 1; fi
   "$TART" rename "$TART_NAME" "$1" || { "$TART" rename "$1-old" "$1" || true; return 1; }
   clone=
@@ -195,11 +202,12 @@ guest_script() {
   local file=$1; shift
   with_timeout "$((CALL_LIMIT * 3))" "$TART" exec -i "$TART_NAME" bash -s "$@" < "$HERE/$file" || overdue $? "$file"
 }
-write_env() { printf 'TART_NAME=%q\ntart_pid=%q\n' "$TART_NAME" "$tart_pid" > "$STATE/env"; }
+write_env() { printf 'run_pid=%q\nTART_NAME=%q\ntart_pid=%q\n' "$$" "$TART_NAME" "$tart_pid" > "$STATE/env"; }
 not_running() { echo "$VM の run は動いていません" >&2; exit 1; }
 load_env() {
   [[ -f "$STATE/env" ]] || not_running
   source "$STATE/env"
+  same_run "${run_pid:-}" || not_running
   running || not_running
 }
 # 窓を探す。アプリの名前 (kCGWindowOwnerName) が同じ窓、なければ題にその文字を含む窓。通常の層 (0) の見えている窓だけ
@@ -476,7 +484,9 @@ create)
   refuse_existing
   # 画像を引くのは鍵の中。引いた画像 (~/.tart/cache/OCIs) は、VM を作った後に消してよい
   creating=$VM
-  TART_NO_AUTO_PRUNE= "$TART" clone "$image" "$VM"
+  # 失敗したら、$VM はまだ無いか、鍵を失った間にほかの流し手が作ったものなので、消さない
+  TART_NO_AUTO_PRUNE= "$TART" clone "$image" "$VM" || { creating=; exit 1; }
+  still_holds || { creating=; echo "画像の取得の間に VM の鍵がほかの流し手に移ったので、$VM を残して止めます。ほかの流し手が作っていなければ、tart delete $VM で消してください" >&2; exit 1; }
   "$TART" set "$VM" --cpu "${VM_CHECKS_CPUS:-4}" --memory "${VM_CHECKS_MEM_MB:-4096}"
   TART_NAME=$VM
   boot "$STATE/create.log" --no-graphics
@@ -598,7 +608,7 @@ run)
     exit "$rc"
   fi
   stage_done 画面の片付け
-  export VM_NAME="$VM" VM_TART_NAME="$TART_NAME" VM_OUT_DIR="$out" VM_SH
+  export VM_NAME="$VM" VM_RUN_PID="$$" VM_TART_NAME="$TART_NAME" VM_OUT_DIR="$out" VM_SH
   show_stages
   finish_run "$@";;
 esac

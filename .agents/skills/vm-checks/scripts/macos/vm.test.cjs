@@ -28,7 +28,10 @@ case "$cmd" in
   delete) [[ ! -f "$vms/$1/running" ]] || { echo running >&2; exit 1; }; rm -rf "$vms/$1";;
   stop) [[ -f "$vms/$1/running" ]] && kill "$(cat "$vms/$1/running")"; exit 0;;
   suspend) touch "$vms/$1/state"; kill "$(cat "$vms/$1/running")";;
-  ip) echo 127.0.0.1;;
+  ip)
+    # 見込みを過ぎて鍵を刈られた形にする。流し手は、これを呼んだシェルか、その親
+    if [[ -n "\${FAKE_LOSE_LOCK:-}" ]]; then for pid in "$PPID" $(ps -o ppid= -p "$PPID"); do node "$FAKE_LOSE_LOCK" release --pid "$pid" >/dev/null; done; exit 1; fi
+    echo 127.0.0.1;;
   run)
     name=\${@: -1}
     if [[ -f "$vms/$name/state" ]]; then
@@ -193,12 +196,31 @@ test('ホストのコマンドを止めると、VM を止めて複製を消す',
   assert.equal(lockState(f.env), 'free');
 });
 
+test('ホストのコマンドからは、自分の run が起動した VM だけを操作できる', { skip }, async (t) => {
+  const f = fixture(t);
+  const run = (command) => start(f.env, ['run', 'm27', '--out', path.join(f.root, 'out'), '--', 'bash', '-c', command]);
+  const own = await run('"$VM_SH" exec "$VM_NAME" true');
+  assert.equal(own.code, 0, own.stderr);
+  // 見込みを過ぎて、同じ名前の VM を次の流し手が起動し直した形にする
+  const other = await run('VM_RUN_PID=1 "$VM_SH" exec "$VM_NAME" true');
+  assert.equal(other.code, 1, other.stderr);
+  assert.match(other.stderr, /m27 の run は動いていません/);
+});
+
 test('create が途中で終わると、作りかけの VM を消す', { skip }, async (t) => {
   const f = fixture(t);
   const result = await start({ ...f.env, ...NO_DISK }, ['create', 'm26', '--image', 'example/image:1', '--wait', '0']);
   assert.equal(result.code, 3, result.stderr);
   assert.deepEqual(f.vms(), ['m27']);
   assert.equal(lockState(f.env), 'free');
+});
+
+test('create が途中で鍵を失っても、作りかけの VM を止めて消す', { skip, timeout: 30000 }, async (t) => {
+  const f = fixture(t);
+  const result = await start({ ...f.env, FAKE_LOSE_LOCK: path.join(__dirname, '..', 'vm-lock.cjs') }, ['create', 'm26', '--image', 'example/image:1']);
+  assert.equal(result.code, 1, result.stderr);
+  assert.match(result.stderr, /鍵がほかの流し手に移った/);
+  assert.deepEqual(f.vms(), ['m27']);
 });
 
 test('stage をやり直すと、前の撮影の VM を新しいものに替える', { skip }, async (t) => {

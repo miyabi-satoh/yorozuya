@@ -51,7 +51,7 @@ PR のないブランチ（作業中か、main に入れない試作）と stash
 | もの | 場所の引き方 | 消し方 | 失うもの |
 | --- | --- | --- | --- |
 | mise の使われていないバージョン | `mise prune --dry-run` | `mise prune` | **（聞いてから）** 記録に残っていないプロジェクトが使うバージョンと、**そのバージョンに入れたグローバルパッケージ**（`npm i -g` など）。そのプロジェクトで再インストールが必要 |
-| Rust の古いツールチェーン（default、`rust-toolchain.toml` / `rust-toolchain` で使われているもの、`rustup override list` に出るものを除く） | `rustup toolchain list` | `rustup toolchain uninstall <name>` | 後でそのバージョンが要ったときの再ダウンロード |
+| Rust の古いツールチェーン（default、`rust-toolchain.toml` / `rust-toolchain` で使われているもの、`rustup override list` に出るもの、mise が選んだものを除く。mise が選んだものは、`mise ls rust` のうち `mise prune --dry-run rust` に `prunable` と出ないバージョンで、rustup の default と違うことがある） | `rustup toolchain list` | `rustup toolchain uninstall <name>` | 後でそのバージョンが要ったときの再ダウンロード |
 | Playwright のブラウザーのうち、どのプロジェクトからも参照されていないバージョン | macOS `~/Library/Caches/ms-playwright`、Linux `~/.cache/ms-playwright` | 下の「Playwright のブラウザー」 | 次にそのバージョンを使うときの再ダウンロード（プロジェクトが参照しているバージョンは残る） |
 | Playwright の古いブラウザーを参照している、pnpm の使われていないバージョン（セッションが実行中でないプロジェクト） | 下の「Playwright のブラウザー」の手順2 | そのプロジェクトで `pnpm install --frozen-lockfile --config.modules-cache-max-age=0` | **（聞いてから）** install で依存のライフサイクルスクリプトが走る |
 | Puppeteer のブラウザー | `~/.cache/puppeteer` | 削除 | 次に使うときの再ダウンロード |

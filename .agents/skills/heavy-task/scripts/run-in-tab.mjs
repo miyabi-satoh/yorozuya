@@ -15,7 +15,8 @@
 // 待つ側はタブを残して 0 で返る。
 //
 // 待つ側はタブの中の処理と別のプロセスなので、待つ側が打ち切られてもタブの処理は続く。
-// 置き場には job.json・output.log・started.json（始まった時刻）・exit.json ができる。開発サーバーでは settled.json（待つ側が返ってよい印）も。
+// 置き場には job.json・output.log・started.json（始まった時刻）・exit.json ができる。開発サーバーでは settled.json（待つ側が返ってよい印）、
+// 止める知らせを受けたときは interrupted.json（後片付けの前に強制終了されて exit.json が無いときの、止まった理由）も。
 import { execFileSync, spawn } from 'node:child_process';
 import { shellFor } from './shell-choice.mjs';
 import fs from 'node:fs';
@@ -81,6 +82,7 @@ const logFile = (dir) => path.join(dir, 'output.log');
 const exitFile = (dir) => path.join(dir, 'exit.json');
 const startedFile = (dir) => path.join(dir, 'started.json');
 const settledFile = (dir) => path.join(dir, 'settled.json');
+const interruptedFile = (dir) => path.join(dir, 'interrupted.json');
 
 // タブの中で動く側。出力はタブの画面とログの両方へ出す。
 async function runner(dir) {
@@ -91,7 +93,7 @@ async function runner(dir) {
   }
   const log = fs.openSync(logFile(dir), 'a');
   const queuedAt = new Date();
-  let startedAt = queuedAt;
+  let startedAt = null;
   // タブが閉じると画面へ書けなくなる。そこで落ちると止まった理由を残せない。
   process.stdout.on('error', () => {});
   process.stderr.on('error', () => {});
@@ -115,10 +117,34 @@ async function runner(dir) {
       if (interruptedBy) return;
       interruptedBy = name;
       killAt = Date.now() + INTERRUPT_GRACE_MS;
+      const error = child ? undefined : '順番を待っている間に止められた';
+      if (child) queue.killLater(child.pid);
+      // hc kill は約1秒で強制終了するので、後片付けの前に理由を残す。
+      try {
+        writeAtomic(interruptedFile(dir), JSON.stringify(resultOf({ code: queue.signalExit(name), signal: null, error })));
+      } catch {
+        // 残せなくても、止める手順は進める。
+      }
       if (child) setTimeout(() => queue.signalTree(child.pid, 'SIGKILL'), INTERRUPT_GRACE_MS);
-      else turn.abort(new Error('順番を待っている間に止められた'));
+      else turn.abort(new Error(error));
     });
   }
+
+  const resultOf = ({ code, signal, error }) => {
+    const endedAt = new Date();
+    // 始まる前に止まったら、全部が待った長さ。
+    const begun = startedAt ?? endedAt;
+    return {
+      code,
+      signal,
+      interruptedBy,
+      error,
+      startedAt: begun.toISOString(),
+      endedAt: endedAt.toISOString(),
+      seconds: Math.round((endedAt - begun) / 1000),
+      waitedSeconds: Math.round((begun - queuedAt) / 1000),
+    };
+  };
 
   let finished = false;
   let place = null;
@@ -131,18 +157,8 @@ async function runner(dir) {
     if (killAt !== null && child) await queue.drainGroup(child.pid, killAt);
     // Windows でタブが閉じると、SIGHUP は子が終わった後に届き、exit.json を書くのに間に合わない。Ctrl+C では SIGINT が先に届く。
     if (code === queue.STATUS_CONTROL_C_EXIT) interruptedBy ??= 'SIGHUP';
-    const endedAt = new Date();
-    const result = {
-      code,
-      signal,
-      interruptedBy,
-      error,
-      startedAt: startedAt.toISOString(),
-      endedAt: endedAt.toISOString(),
-      seconds: Math.round((endedAt - startedAt) / 1000),
-      waitedSeconds: Math.round((startedAt - queuedAt) / 1000),
-    };
-    write(process.stdout, `[run-in-tab] ${endedAt.toISOString()} 終了 ${describe(result)}\n`);
+    const result = resultOf({ code, signal, error });
+    write(process.stdout, `[run-in-tab] ${result.endedAt} 終了 ${describe(result)}\n`);
     unwatch();
     // 止めた回は、後片付けして 0 で終わる処理でも、長さを覚えない。
     leaveQueue(place, interruptedBy ? undefined : code);
@@ -159,7 +175,7 @@ async function runner(dir) {
       { say: (text) => write(process.stdout, `[run-in-tab] ${text}\n`), signal: turn.signal },
     );
   } catch (error) {
-    finish(queue.signalExit(interruptedBy), null, error.message);
+    finish(interruptedBy ? queue.signalExit(interruptedBy) : (error.exitCode ?? 1), null, error.message);
     return;
   }
   startedAt = new Date();
@@ -355,6 +371,11 @@ async function waitFor(dir, tailLines, expectMinutes) {
     }
     if (closedForLong) {
       printLogTail(dir, tailLines);
+      const interrupted = readJson(interruptedFile(dir));
+      if (interrupted) {
+        console.log(`${describe(interrupted)}（後片付けの前にタブが強制終了された）\nログ: ${logFile(dir)}`);
+        return exitCode(interrupted);
+      }
       console.log(`終わりを記録しないままタブが閉じられました。\nログ: ${logFile(dir)}`);
       return EXIT_NO_RECORD;
     }
