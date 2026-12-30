@@ -65,6 +65,8 @@ test('行は終わっていない行の端末が先、次に今か前のセッ�
     assert.equal(row.sid, 'b');
     assert.deepEqual(row.past_sids, ['a']);
     assert.equal(findRow(db, { sid: 'a' }).id, id);
+    // 前のIDだけで引いても、行のセッションIDは前のものに戻さない。
+    assert.equal(applyOp(db, 'whoami', { sid: 'a' }).self.sid, 'b');
   });
 });
 

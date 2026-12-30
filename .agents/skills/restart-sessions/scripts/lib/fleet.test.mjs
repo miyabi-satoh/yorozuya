@@ -80,6 +80,7 @@ test('hc ls に載らない行の端末は1つずつ引き直し、答えない�
     row('my-mac', 't4'),
     row('my-mac', 't5', { ended_at: 'x' }),
     row('my-mac', 't9', { ended_at: 'x', close_failed_at: 'y' }),
+    row('my-mac', 't10', { ended_at: 'x', close_failed_at: 'y', stopped_at: 'z' }),
     row('my-linux', 't6'),
     row('my-linux', 't7'),
     row('my-windows', 't8'),

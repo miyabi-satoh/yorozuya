@@ -345,7 +345,8 @@ const OPS = {
   // 自分の行・親の行・親をたどった先頭の行（root。自分に親が無ければ自分）。行が無ければどれも null（親はユーザーとして扱う）。
   whoami(db, args) {
     const row = findRow(db, who(args));
-    if (row && args.sid) syncSid(db, row.id, args.sid);
+    // 端末を添えずに引いたセッションIDは、/clear の前のものでも当たるので、今のものとして書かない。
+    if (row && args.sid && args.terminal) syncSid(db, row.id, args.sid);
     const self = row ? getRow(db, row.id) : null;
     const parent = self?.parent != null ? getRow(db, self.parent) : null;
     let root = self;

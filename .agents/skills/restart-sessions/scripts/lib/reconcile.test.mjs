@@ -27,7 +27,10 @@ test('行の状態: 生きている・終わった・消えた・分からない
   live.set(`${stuck.machine}\t${stuck.terminal}`, term(stuck));
   assert.equal(rowState(stuck, live, connected).closeFailed, true);
   assert.equal(rowState(stuck, new Map(), connected).closeFailed, false);
-  assert.equal(rowState(stuck, new Map(), connected, new Set([`${stuck.machine}\t${stuck.terminal}`])).closeFailed, true);
+  const undecided = new Set([`${stuck.machine}\t${stuck.terminal}`]);
+  assert.equal(rowState(stuck, new Map(), connected, undecided).closeFailed, true);
+  assert.equal(rowState({ ...stuck, machine: 'my-windows' }, new Map(), connected).closeFailed, true);
+  assert.equal(rowState({ ...stuck, stopped_at: 'z' }, new Map(), connected, undecided).closeFailed, false);
 });
 
 test('hub の見出し: 消えた・閉じられなかった・親がいない・ユーザーの子と届かなかった結果を出し、hub が受けた結果は出さずに伝えた印だけ付ける', () => {

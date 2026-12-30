@@ -122,7 +122,7 @@ export function addUnlisted(fleet, rows, map, { get = terminalInfo, errorKind = 
   const unsure = [...fleet.unsure];
   const silent = new Set();
   for (const row of rows) {
-    if (!(isOpenRow(row) || (row.ended_at && row.close_failed_at)) || !map.connected.has(row.machine)) continue;
+    if (!(isOpenRow(row) || (row.close_failed_at && !row.stopped_at)) || !map.connected.has(row.machine)) continue;
     if ([...fleet.terminals, ...unsure].some((t) => sameTerminal(t, row))) continue;
     const address = addressOf(row, map);
     const skipped = !address || silent.has(row.machine);

@@ -31,20 +31,28 @@ const live = fleet.terminals;
 const found = live.filter((t) => t.address === target || t.name === target || t.sid === target || t.title === target);
 if (found.length > 1) skip(`${target} に当たる端末が複数ある（${found.map((t) => t.address).join('・')}）。address で指す`);
 let terminal = found[0];
+// 一覧の行と親（whoami の結果）。
+let registered = null;
+// 前面が claude でなく、動いているかを決められないときの、前面のプログラムの名前。
+let undecided = '';
 if (!terminal) {
-  // 一覧の行のセッションIDから引く（/clear・再起動の前のIDでも当たる）。
-  const whoami = callRegistry('whoami', { sid: target });
-  const row = whoami.result?.self;
-  const address = row ? addressOf(row, map) : target;
+  // 一覧の行を、セッションID（/clear・再起動の前のものも）か address で引く。
+  const lookUp = (who) => {
+    const outcome = callRegistryLogged(log, 'whoami', who);
+    if (outcome.error) log(`一覧を読めない（${outcome.error}）`);
+    return outcome.result?.self ? outcome.result : null;
+  };
+  const at = splitAddress(target, map);
+  registered = lookUp({ sid: target }) ?? (at ? lookUp(at) : null);
+  const address = registered ? addressOf(registered.self, map) : null;
   terminal = address ? live.find((t) => t.address === address) : undefined;
   // hc ls は、答えの遅いマシンの端末を落とす（lib/fleet.mjs の addUnlisted）ので、載っていなければ1つだけ引き直す。
+  // 引き直すのは一覧に行のある端末だけ。セッションと関係のない端末を閉じないため。
   if (!terminal && address) {
-    const found = lookUpTerminal(address, map);
-    if (found.verdict === 'unsure' && !found.terminal) skip(`${address} を引けない（${hcError()}）。少し待って流し直す`);
-    if (found.verdict === 'unsure' && !force) {
-      skip(`${address} の前面は ${found.program || '別のプログラム'} で、claude が動いているかを決められない。'hc read ${address}' で中身を読み、止めてよいかをユーザーに聞いてから --force で止める`);
-    }
-    terminal = found.terminal ?? undefined;
+    const looked = lookUpTerminal(address, map);
+    if (looked.verdict === 'unsure' && !looked.terminal) skip(`${address} を引けない（${hcError()}）。少し待って流し直す`);
+    if (looked.verdict === 'unsure') undecided = looked.program || '別のプログラム';
+    terminal = looked.terminal ?? undefined;
   }
 }
 if (!terminal) skip(`${target} に当たる、claude が動いている端末が無い`);
@@ -53,9 +61,9 @@ const where = splitAddress(terminal.address, map);
 const me = selfWho(map);
 if (me && sameTerminal(me, where)) skip('自分自身は止めない。仕事が完了したら exit-self.mjs で終わる');
 
-const looked = callRegistry('whoami', { sid: terminal.sid, ...where }).result;
-const row = looked?.self ?? null;
-const parent = looked?.parent ?? null;
+const current = callRegistry('whoami', { sid: terminal.sid, ...where }).result;
+const { self: row = null, parent = null } = (current?.self ? current : registered) ?? {};
+const sid = terminal.sid || row?.sid || '';
 if (!force) {
   const mine = me && parent && sameTerminal(parent, me) && !parent.ended_at;
   const parentGone = !row || row.parent == null || !parent || !isOpenRow(parent);
@@ -69,6 +77,9 @@ if (!force) {
   if (!mine && !(hub && parentGone)) {
     skip(`${terminal.title || terminal.address} を止めるのは、その親（${parent ? parent.name || parent.terminal : 'ユーザー'}）か、親がいないときの相談役（hub）。止めるべきなら親に知らせる`);
   }
+  if (undecided) {
+    skip(`${terminal.address} の前面は ${undecided} で、claude が動いているかを決められない。'hc read ${terminal.address}' で中身を読み、止めてよいかをユーザーに聞いてから --force で止める`);
+  }
   if (terminal.status === 'blocked' || dialogOpen(readScreen(terminal.address))) {
     skip(`${terminal.title || terminal.address} は問いを出してユーザーの答えを待っている。'hc read ${terminal.address}' で中身を読み、ユーザーに答えてもらう`);
   }
@@ -76,7 +87,7 @@ if (!force) {
 
 if (!closeTerminal(terminal.address)) skip(`${terminal.address} を閉じられなかった（${hcError()}）`);
 const by = me ? refOf(me) : null;
-const recorded = callRegistryLogged(log, 'stop', { target: { sid: terminal.sid, ...where }, by });
+const recorded = callRegistryLogged(log, 'stop', { target: { sid, ...where }, by });
 if (recorded.error) log(`止めたが、一覧に記録できなかった（${recorded.error}）`);
 else if (recorded.queued) log(`止めたが、一覧のマシンに届かないので記録を手元に溜めた（${recorded.reason}）`);
-process.stdout.write(`OK\t${terminal.address}\t${terminal.title}\tresume:${terminal.sid || row?.sid || ''}\n`);
+process.stdout.write(`OK\t${terminal.address}\t${terminal.title}\tresume:${sid}\n`);
