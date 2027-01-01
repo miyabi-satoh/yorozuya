@@ -33,6 +33,24 @@
 - restart-sessions の `config.local.json` に `registry` がないと、通知を残せずに終了コード 1 で終わる
 - 実機で確認したのは macOS・Linux（Omarchy）・Windows 11
 
+## /tmp がメモリにある Linux
+
+`/tmp` が tmpfs の Linux（`findmnt -no FSTYPE /tmp` が `tmpfs`）では、`/tmp` のファイルがメモリとスワップを使う。Claude Code は終わったセッションの作業ファイル（scratchpad）を会話の記録と同じ日数（`cleanupPeriodDays`）残すので、セッションを多く起動するとメモリを圧迫する。`linux-tmpfs/` の設定を2つ張ると、たまらなくなる。コマンドは、この README のあるフォルダーで実行する。
+
+- `environment.conf`: Claude Code の一時フォルダーを、公式の環境変数 [`CLAUDE_CODE_TMPDIR`](https://code.claude.com/docs/en/env-vars) でディスクの `~/.cache/claude-<uid>/` に変える。終わったセッションの分は、これまでどおり Claude Code が[会話の記録と一緒に消す](https://code.claude.com/docs/en/claude-directory#session-scratchpad-directory)ので、`claude --resume` で戻せる会話の作業ファイルは残る
+- `tmpfiles.conf`: Node.js のコンパイルのキャッシュ（`/tmp/node-compile-cache`）のうち、1日使われなかったものを、systemd の timer が1日1回消す
+
+```bash
+mkdir -p ~/.config/environment.d ~/.config/user-tmpfiles.d
+ln -s "$PWD"/linux-tmpfs/environment.conf ~/.config/environment.d/claude-tmpdir.conf
+ln -s "$PWD"/linux-tmpfs/tmpfiles.conf ~/.config/user-tmpfiles.d/node-compile-cache.conf
+systemctl --user enable --now systemd-tmpfiles-clean.timer
+```
+
+- 環境変数は、次にログインしてから起動したセッションに効く。それまでの分は `/tmp/claude-<uid>/` に残り、再起動で消える
+- 一時フォルダーは、スナップショットを取らない場所に置く。取る場所（btrfs で `/` のスナップショットを取るマシンの `/var/tmp` など）では、消してもスナップショットが残り、空きが戻らない。`/home` も取るマシンでは、`environment.conf` を張らずに、取らない場所を書いた自分のファイルを置く
+- macOS と Windows は一時フォルダーがディスクにあるので、この設定は不要
+
 ## 使い方
 
 この skill を読み込んだ `claude` で `/cleanup` と打つ（Codex では `$cleanup`）。消す操作を含むので、「ゴミ掃除して」と依頼するだけでは呼ばれない（`disable-model-invocation: true`。Codex 向けには `agents/openai.yaml` の `allow_implicit_invocation: false`）。
@@ -49,4 +67,5 @@
 | `hub-dispatch.md` | 空きの見張りの通知を見た相談役（hub）が、クリーンアップのセッションを起動する手順 |
 | `self-clean.md` | クリーンアップのセッションに依頼された持ち主のセッションが、自分のリポジトリをクリーンアップする手順 |
 | `scripts/disk-watch.mjs` | 空きの見張り。場所ごとに空きを1回測り、ラインを切った・戻ったら通知を残す |
+| `linux-tmpfs/` | `/tmp` がメモリにある Linux で、作業ファイルとキャッシュをメモリにためない設定 |
 | `config.example.json` | 空きの見張りのラインの例 |
