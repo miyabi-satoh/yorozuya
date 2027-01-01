@@ -71,10 +71,11 @@ const repo = repoKey(opts.cwd);
 let targetInside;
 const isTargetInside = () => {
   if (targetInside === undefined) {
-    const target = opts.on && !auto ? machineHome(opts.on) : null;
     if (auto) targetInside = true;
-    else if (opts.on) targetInside = target ? insideGit(opts.on, repoRoot(cwdOn(target))) : null;
-    else targetInside = insideGit('', repoRoot(opts.cwd));
+    else if (opts.on) {
+      const target = machineHome(opts.on);
+      targetInside = target ? insideGit(opts.on, repoRoot(cwdOn(target))) : null;
+    } else targetInside = insideGit('', repoRoot(opts.cwd));
   }
   return targetInside;
 };
