@@ -35,15 +35,15 @@
 
 ## /tmp がメモリにある Linux
 
-`/tmp` が tmpfs の Linux（`findmnt -no FSTYPE /tmp` が `tmpfs`）では、`/tmp` のファイルがメモリとスワップを使う。Claude Code は終わったセッションの作業ファイル（scratchpad）を会話の記録と同じ日数（`cleanupPeriodDays`）残すので、セッションを多く起動するとメモリを圧迫する。`linux-tmpfs/` の設定を2つ張ると、たまらなくなる（`~/Projects/yorozuya` は、このリポジトリを clone した場所に置き換える）。
+`/tmp` が tmpfs の Linux（`findmnt -no FSTYPE /tmp` が `tmpfs`）では、`/tmp` のファイルがメモリとスワップを使う。Claude Code は終わったセッションの作業ファイル（scratchpad）を会話の記録と同じ日数（`cleanupPeriodDays`）残すので、セッションを多く起動するとメモリを圧迫する。`linux-tmpfs/` の設定を2つ張ると、たまらなくなる。コマンドは、この README のあるフォルダーで実行する。
 
 - `environment.conf`: Claude Code の一時フォルダーを、公式の環境変数 [`CLAUDE_CODE_TMPDIR`](https://code.claude.com/docs/en/env-vars) でディスクの `~/.cache/claude-<uid>/` に変える。終わったセッションの分は、これまでどおり Claude Code が[会話の記録と一緒に消す](https://code.claude.com/docs/en/claude-directory#session-scratchpad-directory)ので、`claude --resume` で戻せる会話の作業ファイルは残る
 - `tmpfiles.conf`: Node.js のコンパイルのキャッシュ（`/tmp/node-compile-cache`）のうち、1日使われなかったものを、systemd の timer が1日1回消す
 
 ```bash
 mkdir -p ~/.config/environment.d ~/.config/user-tmpfiles.d
-ln -s ~/Projects/yorozuya/.agents/skills/cleanup/linux-tmpfs/environment.conf ~/.config/environment.d/claude-tmpdir.conf
-ln -s ~/Projects/yorozuya/.agents/skills/cleanup/linux-tmpfs/tmpfiles.conf ~/.config/user-tmpfiles.d/node-compile-cache.conf
+ln -s "$PWD"/linux-tmpfs/environment.conf ~/.config/environment.d/claude-tmpdir.conf
+ln -s "$PWD"/linux-tmpfs/tmpfiles.conf ~/.config/user-tmpfiles.d/node-compile-cache.conf
 systemctl --user enable --now systemd-tmpfiles-clean.timer
 ```
 
