@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { applyOp, canonicalHost, children, ensureRow, findRow, getRow, openRegistry, RefusedError, repoKey, repoRoot, sameRepo, snapshot, SPOOLABLE } from './registry.mjs';
 
-test('sameRepo は、名前が同じで場所の違うフォルダーを、どちらかが git の外と分かったときだけ別のものとする', () => {
+test('sameRepo は、名前が同じで場所の違うフォルダーを、片方だけが git の外と分かったときだけ別のものとする', () => {
   const never = () => assert.fail('git を確かめなくてよい');
   const skipCheck = { aOutside: never, bOutside: never };
   const clone = '/home/m/Projects/app';
@@ -24,6 +24,8 @@ test('sameRepo は、名前が同じで場所の違うフォルダーを、ど�
   assert.equal(check(true, false), false);
   assert.equal(check(false, true), false);
   assert.equal(check(false, false), true);
+  // どちらも外なら、シンボリックリンクで違う場所に見える同じフォルダーかもしれない
+  assert.equal(check(true, true), true);
   assert.equal(sameRepo('D:\\Projects\\app', clone, { aOutside: () => false, bOutside: () => false }), true);
 });
 
