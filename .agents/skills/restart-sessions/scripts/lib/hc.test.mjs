@@ -216,6 +216,8 @@ case "$1" in
     # bin/nopath があれば、名前の claude を起動できない core（spawn_failed）になる。ホームは /h（--on の先）。
     if [ -e '${bin}/nopath' ] && printf '%s\n' "$@" | grep -qx claude; then echo '{"error":{"kind":"spawn_failed","message":"cannot start claude"}}' >&2; exit 1; fi
     case "$*" in *'printf %s'*|*USERPROFILE*) printf '{"code":0,"stdout":"%s"}\n' "$(printf '/h' | base64)"; exit 0 ;; esac
+    # git の問い合わせには、bin/git-answer の中身を返す。
+    case "$*" in *'git rev-parse --git-dir'*) printf '{"code":0,"stdout":"%s"}\n' "$(base64 < '${bin}/git-answer' | tr -d '\n')"; exit 0 ;; esac
     # bin/noinstalled なら <ホーム>/.local/bin/claude も起動できず、bin/badinstalled なら起動して終了コード 1。bin/badbin なら /m/claude が別のエラー。
     case "$*" in
       *'/h/.local/bin/claude '*) [ -e '${bin}/noinstalled' ] && { echo '{"error":{"kind":"spawn_failed","message":"cannot start /h/.local/bin/claude"}}' >&2; exit 1; }
@@ -448,6 +450,26 @@ test('ほかのマシンのホームは sh で引き、sh を起動できなけ�
   fs.writeFileSync(path.join(bin, 'nosh'), '');
   assert.equal(call(`console.log(JSON.stringify(hc.machineHome('windows')));`).stdout.trim(), '{"home":"/h","windows":true}');
   assert.match(seen().at(-1), /exec --json --on windows powershell .*USERPROFILE/);
+});
+
+test('git の外とするのは、git がどの親にも無いと答えたときだけで、ほかの失敗は分からないとする', { skip: process.platform === 'win32' }, (t) => {
+  const { call, seen, bin } = fakeHc(t);
+  const answer = (text) => {
+    fs.writeFileSync(path.join(bin, 'git-answer'), text);
+    return call(`console.log(hc.insideGit('linux', '/w'));`).stdout.trim();
+  };
+  assert.equal(answer('fatal: not a git repository (or any of the parent directories): .git'), 'false');
+  assert.equal(answer('fatal: not a git repository (or any parent up to mount point /)'), 'false');
+  assert.equal(answer('fatal: not a git repository: /r/.git/worktrees/x'), 'null');
+  assert.equal(answer("fatal: detected dubious ownership in repository at '/w'"), 'null');
+  assert.equal(answer('/bin/sh: git: command not found'), 'null');
+  assert.equal(answer('inside\n'), 'true');
+  assert.match(seen().at(-1), /exec --json --on linux --timeout 20 --cwd \/w \/bin\/sh -c /);
+  // フォルダーが無ければ、git の答えによらず分からない
+  assert.equal(call(`console.log(hc.insideGit('linux', '/missing'));`).stdout.trim(), 'null');
+  // 手元は --on を付けず、ドライブ文字のあるフォルダーは PowerShell で引く
+  call(`hc.insideGit('', 'C:/w');`);
+  assert.match(seen().at(-1), /exec --json --timeout 20 --cwd C:\/w powershell /);
 });
 
 test('ほかのマシンのフォルダーの有無を、hc exec --cwd で見る', { skip: process.platform === 'win32' }, (t) => {

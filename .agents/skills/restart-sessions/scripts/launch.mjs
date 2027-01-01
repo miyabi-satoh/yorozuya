@@ -10,6 +10,7 @@
 //    hc run は cwd が無いと「cannot start "claude"」と program が無いような文で落ち、読み違えるため（2026-12-09 に実際に起きた）。
 // 1. 同じリポジトリ（worktree も含む）で動いている claude のセッションを、全マシン分並べる。あれば起動せずに SKIP する。
 //    渡す・新しく起動する・todo にするは、呼び出し元のセッションが決める（判断はセッションが持つ）。起動すると決めたら --alongside で流し直す。
+//    名前が同じだけで場所の違うフォルダーは、片方が git の中、もう片方が外と分かれば数えない（lib/registry.mjs の sameRepo）。
 // 1a. 依頼（program の最後の引数）の末尾に、どの依頼にも共通の決まり（途中経過を送らない・問いを聞く場所・終わり方）を足す（lib/prompts.mjs の appendChildGuide）。
 //    ページを見て答える問いと終わり方は、起動先のマシンの形で sessions.md・exit-self.md などの絶対パスを書く。起動先のホームを引けなければ、この2つだけを足さない。
 // 1b. placement の表の「同じマシンに並べてよいリポジトリ」に無いリポジトリは、同じマシンに2つめを起動しない（--alongside でも SKIP。--on auto はそのマシンを外す）。
@@ -32,10 +33,10 @@ import { reporter } from './lib/cli.mjs';
 import { appendChildGuide } from './lib/prompts.mjs';
 import { addUnlisted, listedAsClaude, refOf, requireFleet, rowAt, sameTerminal, selfWho, splitAddress } from './lib/fleet.mjs';
 import { expandHome, loadConfig } from './lib/config.mjs';
-import { CLAUDE_NAME, cwdForMachine, execStdout, folderExists, hc, hcError, hcErrorKind, logSilent, machineHome, NAME_PATTERN, noTerminalsMessage, sessionOf, shellArgv, sleep, slugName, terminalInfo, waitForStart } from './lib/hc.mjs';
+import { CLAUDE_NAME, cwdForMachine, execStdout, folderExists, hc, hcError, hcErrorKind, insideGit, logSilent, machineHome, NAME_PATTERN, noTerminalsMessage, sessionOf, shellArgv, sleep, slugName, terminalInfo, waitForStart } from './lib/hc.mjs';
 import { badMemoryMinReason, candidatesFor, choose, gitBlocker, loadPlacement, oneSessionPerMachine, parseProbe, PROBE_SCRIPT, sameMachineBlocker } from './lib/placement.mjs';
 import { callRegistryLogged } from './lib/registry-client.mjs';
-import { repoKey } from './lib/registry.mjs';
+import { repoKey, repoRoot, sameRepo } from './lib/registry.mjs';
 
 const { log, skip, fail } = reporter('launch');
 const USAGE = 'usage: launch.mjs --title <作業の題> --cwd <作業フォルダー> [--on <マシン>|auto] [--name <端末の名前>] [--alongside] [--parent-user] [--dry-run] -- claude [引数] "<依頼>"';
@@ -66,7 +67,24 @@ const { map, fleet: seen } = requireFleet(skip);
 // 呼び出し元自身は並べない（自分の作業は自分が知っている）。
 const me = selfWho(map);
 const repo = repoKey(opts.cwd);
-const others = (terminals) => terminals.filter((t) => repoKey(t.cwd) === repo && !(me && sameTerminal(t, me)));
+// --cwd のフォルダーが git の中にあるか（insideGit の値）。--on auto は置き場所の表にあるリポジトリだけを起動するので、確かめずに clone とみなす。
+let targetInside;
+const isTargetInside = () => {
+  if (targetInside === undefined) {
+    if (auto) targetInside = true;
+    else if (opts.on) {
+      const target = machineHome(opts.on);
+      targetInside = target ? insideGit(opts.on, repoRoot(cwdOn(target))) : null;
+    } else targetInside = insideGit('', repoRoot(opts.cwd));
+  }
+  return targetInside;
+};
+const inRepo = (t) => {
+  const same = sameRepo(t.cwd, opts.cwd, { aInside: () => insideGit(t.machine === map.local ? '' : map.byHost.get(t.machine), repoRoot(t.cwd)), bInside: isTargetInside });
+  if (!same && repoKey(t.cwd) === repo) log(`${t.title || t.address || 'このセッション'} の ${t.cwd} は、名前が同じだけの別のフォルダーなので数えない`);
+  return same;
+};
+const others = (terminals) => terminals.filter((t) => !(me && sameTerminal(t, me)) && inRepo(t));
 // 答えの遅いマシンの端末は hc ls から落ちるので、一覧にあるこのリポジトリのセッションを引き直して足す。一覧を読めなければ hc ls だけで進める。
 const registered = callRegistryLogged(log, 'list', { running: true });
 if (registered.error) log(`一覧を読めない（${registered.error}）。題と親は分からず、答えの遅いマシンのセッションは見落としうる`);
@@ -75,10 +93,11 @@ const fleet = addUnlisted(seen, rows.filter((row) => repoKey(row.cwd) === repo),
 // 動いているかを決められなかった端末（unsure）も、動いているものとして並べる。二重に起動するより、呼び出し元に決めてもらうほうが害が小さい。
 const running = [...others(fleet.terminals), ...others(fleet.unsure).map((t) => ({ title: '', status: '', task: '', ...t }))];
 const exclusive = exclusiveRepo(repo);
+const selfInRepo = me && inRepo(me) ? me : null;
 // --on auto では、呼び出し元のマシンも --alongside によらず外す。--alongside は、ほかのマシンのセッションと並べるつもりでも付けるため。
 const blockerOn = (host) =>
   exclusive
-    ? sameMachineBlocker({ host, others: running, self: me && repoKey(me.cwd) === repo ? me : null, alongside: opts.alongside && !auto })
+    ? sameMachineBlocker({ host, others: running, self: selfInRepo, alongside: opts.alongside && !auto })
     : '';
 if (running.length && !opts.alongside) {
   const parentName = (row) => (row?.parent == null ? 'ユーザー' : (rows.find((r) => r.id === row.parent)?.name ?? `行 ${row.parent}`));

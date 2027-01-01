@@ -88,15 +88,40 @@ export function canonicalHost(hostname) {
     .replace(/\.local$/, '');
 }
 
-// 作業フォルダーのリポジトリの名前（worktree なら元のリポジトリ）。同じリポジトリで動いているセッションをマシンをまたいで見分けるため、
-// パスでなく最後のフォルダーの名前で比べる（マシンごとにホームの場所が違う）。
+// 作業フォルダーの、リポジトリのフォルダー（worktree なら元のリポジトリ）。
+export function repoRoot(cwd) {
+  const path = String(cwd ?? '');
+  const at = path.search(/[\\/]+\.claude[\\/]+worktrees(?=[\\/]|$)/);
+  return at >= 0 ? path.slice(0, at) : path;
+}
+
+// 作業フォルダーのリポジトリの名前。同じリポジトリで動いているセッションをマシンをまたいで見分けるため、
+// パスでなく最後のフォルダーの名前で比べる（マシンごとにホームの場所が違う）。同じ名前の別のフォルダーも当たるので、セッションを数えるときは sameRepo で見る。
 export function repoKey(cwd) {
-  const parts = String(cwd ?? '')
+  const parts = repoRoot(cwd)
     .split(/[\\/]+/)
     .filter(Boolean);
-  const at = parts.findIndex((part, i) => part === '.claude' && parts[i + 1] === 'worktrees');
-  const kept = at >= 0 ? parts.slice(0, at) : parts;
-  return (kept.at(-1) ?? '').toLowerCase();
+  return (parts.at(-1) ?? '').toLowerCase();
+}
+
+// ホームの場所の違いを除いた、リポジトリのフォルダーの場所。
+const placeOf = (cwd) =>
+  repoRoot(cwd)
+    .replace(/[\\/]+/g, '/')
+    .replace(/\/$/, '')
+    .toLowerCase()
+    .replace(/^([a-z]:)?\/(users|home)\/[^/]+(?=\/|$)/, '~');
+
+// 2つの作業フォルダーが同じリポジトリか。名前が同じで場所が違うときは、片方が git の中、もう片方が外と分かれば、別のものとする
+// （アプリの clone の ~/Projects/app と、そのアプリの作品を入れる ~/Documents/app など）。
+// aInside・bInside は、git の中なら true・外なら false・分からなければ null を返す関数で、要るときだけ呼ぶ。分からなければ同じリポジトリとみなす（二重に起動しない側に倒す）。
+// ADR: どちらも git の外なら同じとする。シンボリックリンクやホームの形の違いで、同じフォルダーが違う場所に見えることがあるため（中と外なら、同じフォルダーではありえない）。
+// ADR: 場所が同じなら git かを見ない。git でないフォルダーでも、2つのセッションが同じ所に書くのは避けるため。
+export function sameRepo(a, b, { aInside, bInside }) {
+  if (repoKey(a) !== repoKey(b)) return false;
+  if (placeOf(a) === placeOf(b)) return true;
+  const inside = aInside();
+  return inside === null || bInside() !== !inside;
 }
 
 const now = () => new Date().toISOString();

@@ -6,7 +6,32 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 
-import { applyOp, canonicalHost, children, ensureRow, findRow, getRow, openRegistry, RefusedError, repoKey, snapshot, SPOOLABLE } from './registry.mjs';
+import { applyOp, canonicalHost, children, ensureRow, findRow, getRow, openRegistry, RefusedError, repoKey, repoRoot, sameRepo, snapshot, SPOOLABLE } from './registry.mjs';
+
+test('sameRepo は、名前が同じで場所の違うフォルダーを、片方が git の中、もう片方が外と分かったときだけ別のものとする', () => {
+  const never = () => assert.fail('git を確かめなくてよい');
+  const skipCheck = { aInside: never, bInside: never };
+  const clone = '/home/m/Projects/app';
+  // 場所が同じなら（ホームの違いと worktree を除いて）、git を確かめずに同じとする
+  assert.equal(sameRepo('/Users/m/Projects/app', clone, skipCheck), true);
+  assert.equal(sameRepo('C:\\Users\\m\\Projects\\App\\', clone, skipCheck), true);
+  assert.equal(sameRepo(`${clone}/.claude/worktrees/x/sub`, clone, skipCheck), true);
+  // 名前が違えば、確かめるまでもなく別
+  assert.equal(sameRepo('/home/m/Projects/other', clone, skipCheck), false);
+  // 場所が違えば git を確かめる。片方でも分からなければ（null）同じとする
+  const works = '/home/m/Documents/app';
+  const check = (aInside, bInside) => sameRepo(works, clone, { aInside: () => aInside, bInside: () => bInside });
+  assert.equal(check(true, false), false);
+  assert.equal(check(false, true), false);
+  assert.equal(check(true, true), true);
+  for (const known of [true, false, null]) {
+    assert.equal(check(known, null), true);
+    assert.equal(check(null, known), true);
+  }
+  // どちらも外なら、シンボリックリンクで違う場所に見える同じフォルダーかもしれない
+  assert.equal(check(false, false), true);
+  assert.equal(sameRepo('D:\\Projects\\app', clone, { aInside: () => true, bInside: () => true }), true);
+});
 
 function withDb(fn) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'registry-test-'));
@@ -32,6 +57,8 @@ test('リポジトリは最後のフォルダーの名前で、worktree は元�
   assert.equal(repoKey('/home/m/Projects/knowledge/.claude/worktrees/foo/sub'), 'knowledge');
   assert.equal(repoKey('C:\\Users\\m\\Projects\\Knowledge\\'), 'knowledge');
   assert.equal(repoKey('C:/Users/m/Projects/yorozuya/.claude/worktrees/x'), 'yorozuya');
+  assert.equal(repoRoot('C:\\Users\\m\\app\\.claude\\worktrees\\x\\sub'), 'C:\\Users\\m\\app');
+  assert.equal(repoRoot('/home/m/app/.claude/worktrees-old'), '/home/m/app/.claude/worktrees-old');
 });
 
 test('起動した子は親の行を指す。親が一覧に無ければ、親をユーザーとして足す', () => {
