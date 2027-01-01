@@ -33,13 +33,15 @@ esac
 `, { mode: 0o755 });
   // poweroff を受けたら、VM が止まったように qemu の偽物を止める
   fs.writeFileSync(path.join(bin, 'ssh'), `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "$FAKE_SSH_ARGS"
+[[ -z "\${FAKE_IDLE_FAIL:-}" || "$*" != *idle-delay* ]] || exit 1
 case "$*" in *poweroff*) for f in "$XDG_RUNTIME_DIR"/vm-checks/*/qemu.pid; do kill "$(cat "$f")" 2>/dev/null; done;; esac
 exit 0
 `, { mode: 0o755 });
   // 重い処理の列は、資源を測らずに試し、並んだ処理の中で試しても、外の枠を引き継がない。
   const env = { ...process.env, HEAVY_QUEUE_ID: '', HEAVY_QUEUE_DISK_GB: '100', HEAVY_QUEUE_POLL_MS: '50', HOME: root, PATH: `${bin}:${process.env.PATH}`, VM_CHECKS_QEMU: qemu,
     VM_CHECKS_DIR: path.join(root, 'vms'), XDG_RUNTIME_DIR: path.join(root, 'runtime'),
-    XDG_STATE_HOME: path.join(root, 'state'), VM_CHECKS_SETTLE: '0', FAKE_QEMU_ARGS: path.join(root, 'qemu-args') };
+    XDG_STATE_HOME: path.join(root, 'state'), VM_CHECKS_SETTLE: '0', FAKE_QEMU_ARGS: path.join(root, 'qemu-args'), FAKE_SSH_ARGS: path.join(root, 'ssh-args') };
   for (const [name, os] of [['t1', 'ubuntu-2404'], ['t2', 'ubuntu-2404'], ['t3', 'arch-hyprland']]) {
     const dir = path.join(env.VM_CHECKS_DIR, name);
     fs.mkdirSync(dir, { recursive: true });
@@ -82,6 +84,29 @@ test('終了コードを返し、VM と鍵を片付ける', { skip }, async (t) 
   assert.match(fs.readFileSync(marker, 'utf8'), /^t1 \d+\n$/);
   assert.equal(alive(pid), false);
   assert.equal(lockState(f.env), 'free');
+});
+
+test('run は、ホストのコマンドの前に GNOME の消灯とロックを切る', { skip, timeout: 60000 }, async (t) => {
+  const f = fixture(t), seen = path.join(f.root, 'seen');
+  // ホストのコマンドが始まった時点で、ssh に渡っていたコマンドを写す
+  const args = (vm) => ['run', vm, '--wait', '1', '--boot', '1', '--', 'sh', '-c', 'cp "$FAKE_SSH_ARGS" "$1"', 'sh', seen];
+  const ubuntu = await start(f.env, args('t1')).done;
+  assert.equal(ubuntu.code, 0, ubuntu.stderr);
+  const sent = fs.readFileSync(seen, 'utf8');
+  assert.match(sent, /idle-delay 0/);
+  assert.match(sent, /lock-enabled false/);
+
+  fs.rmSync(seen);
+  const failed = await start({ ...f.env, FAKE_IDLE_FAIL: '1' }, args('t1')).done;
+  assert.equal(failed.code, 1, failed.stderr);
+  assert.match(failed.stderr, /消灯とロックを切れませんでした/);
+  assert.equal(fs.existsSync(seen), false, '切れないままホストのコマンドを動かした');
+  assert.equal(lockState(f.env), 'free');
+
+  fs.rmSync(f.env.FAKE_SSH_ARGS);
+  const hyprland = await start(f.env, args('t3')).done;
+  assert.equal(hyprland.code, 0, hyprland.stderr);
+  assert.doesNotMatch(fs.readFileSync(seen, 'utf8'), /gsettings/);
 });
 
 test('別の VM は枠が空くまで待つ', { skip, timeout: 60000 }, async (t) => {
