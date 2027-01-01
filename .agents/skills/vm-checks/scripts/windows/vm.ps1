@@ -295,7 +295,9 @@ $r | ConvertTo-Json | Set-Content -Encoding utf8 'C:\Windows\Temp\vm-checks-wu.j
                 param($enc)
                 Remove-Item 'C:\Windows\Temp\vm-checks-wu.json' -ErrorAction SilentlyContinue
                 $action = New-ScheduledTaskAction -Execute powershell.exe -Argument "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc"
-                Register-ScheduledTask -TaskName vm-checks-wu -Action $action -User SYSTEM -RunLevel Highest -Force | Out-Null
+                # バッテリーの間も始め、切り替わっても止めない（理由は Invoke-GuestRun のタスクと同じ）
+                $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+                Register-ScheduledTask -TaskName vm-checks-wu -Action $action -Settings $settings -User SYSTEM -RunLevel Highest -Force | Out-Null
                 Start-ScheduledTask -TaskName vm-checks-wu
             }
             $deadline = (Get-Date).AddMinutes(120)
@@ -579,7 +581,8 @@ finally { Set-Content 'C:\vm-checks\exit.tmp' $code; Move-Item -Force 'C:\vm-che
                 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
                 $remaining = [TimeSpan]::FromSeconds($deadlineSeconds) - $watch.Elapsed
                 if ($remaining.TotalSeconds -le 0) { throw 'タイムアウト: VM の中の確認' }
-                $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit $remaining -AllowStartIfOnBatteries
+                # FIX: VM はホストの電源の状態を受け取り、タスクの既定はバッテリーに切り替わると止める設定なので、ホストの充電器が抜けても確認が続く設定にする
+                $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit $remaining -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
                 Register-ScheduledTask -TaskName $task -Action $action -Principal $principal -Settings $settings | Out-Null
                 Start-ScheduledTask -TaskName $task; Start-Sleep -Seconds 5
             } else { $process = Start-Process -FilePath $pwsh -ArgumentList $arguments -PassThru }
