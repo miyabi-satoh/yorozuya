@@ -245,6 +245,31 @@ foreach ($case in @(
 `);
   assert.deepEqual(lines, ['内側 ok 3', '遠隔 ok 3', '手元 ok 3', 'ほか throw 1', '直らない throw 5']);
 });
+// タスクを登録する偽物。ホストの充電器が抜けていても始まり、途中で抜けても止まらない設定を渡さなければ失敗する
+const batterySafeTask = `function New-ScheduledTaskSettingsSet { param($ExecutionTimeLimit, [switch]$AllowStartIfOnBatteries, [switch]$DontStopIfGoingOnBatteries)
+    if (-not ($AllowStartIfOnBatteries -and $DontStopIfGoingOnBatteries)) { throw 'バッテリーで止まる設定です' }; '設定' }
+function Register-ScheduledTask { param($TaskName, $Action, $Principal, $Settings, $User, $RunLevel, [switch]$Force) if ($Settings -ne '設定') { throw '設定が渡っていません' } }`;
+test('Windows Update のタスクも、ホストの充電器が抜けても止まらない設定で登録する', { skip, timeout: 60000 }, t => {
+  // VM の中で実行する部分をこのプロセスで実行し、ファイルとタスクを偽物にする
+  const lines = linesOf(t, ['Update-Guest'], `
+function ConvertTo-EncodedCommand { 'fake' }
+function Open-GuestSession { 'fake' }
+function Close-GuestSession { }
+function Invoke-Command { param($Session, $ArgumentList = @(), [Parameter(Position = 0)]$ScriptBlock) & $ScriptBlock @ArgumentList }
+function Remove-Item { }
+function Test-Path { $true }
+function Get-Content { '{ "count": 0, "titles": [] }' }
+function Start-Sleep { }
+function New-ScheduledTaskAction { }
+${batterySafeTask}
+function Start-ScheduledTask { $script:started = $true }
+function Get-ScheduledTask { [pscustomobject]@{ State = 'Ready' } }
+function Unregister-ScheduledTask { param($TaskName, [switch]$Confirm) }
+$credential = [pscredential]::new('tester', [securestring]::new())
+try { Update-Guest 'vm' $credential 1 6>$null; "ok $started" } catch { $_.Exception.Message }
+`, { timeout: 50000 });
+  assert.deepEqual(lines, ['ok True']);
+});
 test('VM の時計が途中で変わっても、期限と終わりを経過時間とタスクの結果で決める', { skip, timeout: 60000 }, t => {
   // VM の中で実行する部分をこのプロセスで実行し、時計・ファイル・プロセス・タスクを偽物にする。偽物は C:\vm-checks にもタスクにも触れない
   const lines = linesOf(t, ['Invoke-GuestRun'], `
@@ -262,10 +287,7 @@ function Start-Process { [pscustomobject]@{ HasExited = $false; Id = 0 } }
 function taskkill.exe { }
 function New-ScheduledTaskAction { }
 function New-ScheduledTaskPrincipal { }
-# ホストの充電器が抜けていても始まり、途中で抜けても止まらない設定だけを通す
-function New-ScheduledTaskSettingsSet { param($ExecutionTimeLimit, [switch]$AllowStartIfOnBatteries, [switch]$DontStopIfGoingOnBatteries)
-    if (-not ($AllowStartIfOnBatteries -and $DontStopIfGoingOnBatteries)) { throw 'バッテリーで止まる設定です' } }
-function Register-ScheduledTask { }
+${batterySafeTask}
 function Unregister-ScheduledTask { }
 function Stop-ScheduledTask { }
 function Start-ScheduledTask { $script:ranAt = Get-Date }
