@@ -151,3 +151,4 @@ Playwright を上げるたびに、前のバージョンのイメージが残る
 ## 載せていないもの
 
 - **Claude Code のデータ（`~/.claude`）** — 古いものは Claude Code が `cleanupPeriodDays`（既定 30 日）で自動で消す。溜まって困るなら、この日数を下げるよう案内する。
+- **Claude Code の一時フォルダー（終わったセッションの scratchpad）** — 会話の記録と一緒に、Claude Code が同じ日数で消す。渡す前の成果物が残っていることがあり、フォルダーの名前だけでは持ち主のセッションが終わったかも分からない。Linux で `/tmp` がメモリにあって圧迫するなら、消す代わりに [../README.md](../README.md)「/tmp がメモリにある Linux」の設定を案内する。
