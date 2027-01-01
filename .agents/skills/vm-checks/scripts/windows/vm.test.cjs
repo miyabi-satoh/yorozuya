@@ -262,7 +262,9 @@ function Start-Process { [pscustomobject]@{ HasExited = $false; Id = 0 } }
 function taskkill.exe { }
 function New-ScheduledTaskAction { }
 function New-ScheduledTaskPrincipal { }
-function New-ScheduledTaskSettingsSet { param($ExecutionTimeLimit, [switch]$AllowStartIfOnBatteries) }
+# ホストの充電器が抜けていても始まり、途中で抜けても止まらない設定だけを通す
+function New-ScheduledTaskSettingsSet { param($ExecutionTimeLimit, [switch]$AllowStartIfOnBatteries, [switch]$DontStopIfGoingOnBatteries)
+    if (-not ($AllowStartIfOnBatteries -and $DontStopIfGoingOnBatteries)) { throw 'バッテリーで止まる設定です' } }
 function Register-ScheduledTask { }
 function Unregister-ScheduledTask { }
 function Stop-ScheduledTask { }
