@@ -253,13 +253,17 @@ export function folderExists(machine, folder, windows) {
   return lastKind === 'spawn_failed' && lastError.includes(folder) ? false : null;
 }
 
-// フォルダーが git の外にあると分かったか。分からなければ（フォルダーや git が無い・マシンの答えが遅いなど）false。machine はほかのマシンの hc の名前で、手元なら ''。
-// 終了コードでなく、git が「どの親にも無い」と答えた文で見る。持ち主の違い（dubious ownership）や壊れた worktree も、同じ終了コード 128 で失敗するため。
-const GIT_SCRIPT = { ps: `$env:LC_ALL = 'C'; git rev-parse --git-dir 2>&1 | ForEach-Object { "$_" }; exit 0`, sh: 'LC_ALL=C git rev-parse --git-dir 2>&1; exit 0' };
-export function outsideGit(machine, folder) {
+// フォルダーが git の中にあるか。true・false、分からなければ（フォルダーや git が無い・マシンの答えが遅いなど）null。machine はほかのマシンの hc の名前で、手元なら ''。
+// 外かは終了コードでなく、git が「どの親にも無い」と答えた文で見る。持ち主の違い（dubious ownership）や壊れた worktree も、同じ終了コード 128 で失敗するため。
+const GIT_SCRIPT = {
+  ps: `$env:LC_ALL = 'C'; $o = git rev-parse --git-dir 2>&1 | ForEach-Object { "$_" }; if ($LASTEXITCODE -eq 0) { 'inside' } else { $o }; exit 0`,
+  sh: 'if o=$(LC_ALL=C git rev-parse --git-dir 2>&1); then echo inside; else echo "$o"; fi',
+};
+export function insideGit(machine, folder) {
   const argv = shellArgv(/^[A-Za-z]:/.test(folder), GIT_SCRIPT);
-  const out = execStdout(hc(['exec', ...(machine ? ['--on', machine] : []), '--timeout', '20', '--cwd', folder, ...argv], { timeout: 30_000 }));
-  return /not a git repository \(or any/.test(out ?? '');
+  const out = execStdout(hc(['exec', ...(machine ? ['--on', machine] : []), '--timeout', '20', '--cwd', folder, ...argv], { timeout: 30_000 })) ?? '';
+  if (out.trim() === 'inside') return true;
+  return /not a git repository \(or any/.test(out) ? false : null;
 }
 
 // 端末の今のセッションID。引けなければ ''。

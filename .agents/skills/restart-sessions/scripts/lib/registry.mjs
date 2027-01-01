@@ -112,14 +112,16 @@ const placeOf = (cwd) =>
     .toLowerCase()
     .replace(/^([a-z]:)?\/(users|home)\/[^/]+(?=\/|$)/, '~');
 
-// 2つの作業フォルダーが同じリポジトリか。名前が同じで場所が違うときは、片方だけが git の外と分かれば、別のものとする
+// 2つの作業フォルダーが同じリポジトリか。名前が同じで場所が違うときは、片方が git の中、もう片方が外と分かれば、別のものとする
 // （アプリの clone の ~/Projects/app と、そのアプリの作品を入れる ~/Documents/app など）。
-// aOutside・bOutside は、git の外と分かれば true を返す関数で、要るときだけ呼ぶ。分からなければ同じリポジトリとみなす（二重に起動しない側に倒す）。
-// ADR: どちらも git の外なら同じとする。シンボリックリンクやホームの形の違いで、同じフォルダーが違う場所に見えることがあるため（片方だけが外なら、同じフォルダーではありえない）。
+// aInside・bInside は、git の中なら true・外なら false・分からなければ null を返す関数で、要るときだけ呼ぶ。分からなければ同じリポジトリとみなす（二重に起動しない側に倒す）。
+// ADR: どちらも git の外なら同じとする。シンボリックリンクやホームの形の違いで、同じフォルダーが違う場所に見えることがあるため（中と外なら、同じフォルダーではありえない）。
 // ADR: 場所が同じなら git かを見ない。git でないフォルダーでも、2つのセッションが同じ所に書くのは避けるため。
-export function sameRepo(a, b, { aOutside, bOutside }) {
+export function sameRepo(a, b, { aInside, bInside }) {
   if (repoKey(a) !== repoKey(b)) return false;
-  return placeOf(a) === placeOf(b) || aOutside() === bOutside();
+  if (placeOf(a) === placeOf(b)) return true;
+  const inside = aInside();
+  return inside === null || bInside() !== !inside;
 }
 
 const now = () => new Date().toISOString();

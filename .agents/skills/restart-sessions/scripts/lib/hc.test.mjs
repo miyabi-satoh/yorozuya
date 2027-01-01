@@ -452,24 +452,23 @@ test('ほかのマシンのホームは sh で引き、sh を起動できなけ�
   assert.match(seen().at(-1), /exec --json --on windows powershell .*USERPROFILE/);
 });
 
-test('git の外と分かるのは、git がどの親にも無いと答えたときだけ', { skip: process.platform === 'win32' }, (t) => {
+test('git の外とするのは、git がどの親にも無いと答えたときだけで、ほかの失敗は分からないとする', { skip: process.platform === 'win32' }, (t) => {
   const { call, seen, bin } = fakeHc(t);
   const answer = (text) => {
     fs.writeFileSync(path.join(bin, 'git-answer'), text);
-    return call(`console.log(hc.outsideGit('linux', '/w'));`).stdout.trim();
+    return call(`console.log(hc.insideGit('linux', '/w'));`).stdout.trim();
   };
-  assert.equal(answer('fatal: not a git repository (or any of the parent directories): .git'), 'true');
-  assert.equal(answer('fatal: not a git repository (or any parent up to mount point /)'), 'true');
-  assert.equal(answer('.git'), 'false');
-  assert.equal(answer('fatal: not a git repository: /r/.git/worktrees/x'), 'false');
-  assert.equal(answer("fatal: detected dubious ownership in repository at '/w'"), 'false');
-  assert.equal(answer('/bin/sh: git: command not found'), 'false');
+  assert.equal(answer('fatal: not a git repository (or any of the parent directories): .git'), 'false');
+  assert.equal(answer('fatal: not a git repository (or any parent up to mount point /)'), 'false');
+  assert.equal(answer('fatal: not a git repository: /r/.git/worktrees/x'), 'null');
+  assert.equal(answer("fatal: detected dubious ownership in repository at '/w'"), 'null');
+  assert.equal(answer('/bin/sh: git: command not found'), 'null');
+  assert.equal(answer('inside\n'), 'true');
   assert.match(seen().at(-1), /exec --json --on linux --timeout 20 --cwd \/w \/bin\/sh -c /);
   // フォルダーが無ければ、git の答えによらず分からない
-  assert.equal(answer('fatal: not a git repository (or any of the parent directories): .git'), 'true');
-  assert.equal(call(`console.log(hc.outsideGit('linux', '/missing'));`).stdout.trim(), 'false');
+  assert.equal(call(`console.log(hc.insideGit('linux', '/missing'));`).stdout.trim(), 'null');
   // 手元は --on を付けず、ドライブ文字のあるフォルダーは PowerShell で引く
-  call(`hc.outsideGit('', 'C:/w');`);
+  call(`hc.insideGit('', 'C:/w');`);
   assert.match(seen().at(-1), /exec --json --timeout 20 --cwd C:\/w powershell /);
 });
 

@@ -10,7 +10,7 @@
 //    hc run は cwd が無いと「cannot start "claude"」と program が無いような文で落ち、読み違えるため（2026-12-09 に実際に起きた）。
 // 1. 同じリポジトリ（worktree も含む）で動いている claude のセッションを、全マシン分並べる。あれば起動せずに SKIP する。
 //    渡す・新しく起動する・todo にするは、呼び出し元のセッションが決める（判断はセッションが持つ）。起動すると決めたら --alongside で流し直す。
-//    名前が同じだけで場所の違うフォルダーは、片方だけが git の外にあれば数えない（lib/registry.mjs の sameRepo）。
+//    名前が同じだけで場所の違うフォルダーは、片方が git の中、もう片方が外と分かれば数えない（lib/registry.mjs の sameRepo）。
 // 1a. 依頼（program の最後の引数）の末尾に、どの依頼にも共通の決まり（途中経過を送らない・問いを聞く場所・終わり方）を足す（lib/prompts.mjs の appendChildGuide）。
 //    ページを見て答える問いと終わり方は、起動先のマシンの形で sessions.md・exit-self.md などの絶対パスを書く。起動先のホームを引けなければ、この2つだけを足さない。
 // 1b. placement の表の「同じマシンに並べてよいリポジトリ」に無いリポジトリは、同じマシンに2つめを起動しない（--alongside でも SKIP。--on auto はそのマシンを外す）。
@@ -33,7 +33,7 @@ import { reporter } from './lib/cli.mjs';
 import { appendChildGuide } from './lib/prompts.mjs';
 import { addUnlisted, listedAsClaude, refOf, requireFleet, rowAt, sameTerminal, selfWho, splitAddress } from './lib/fleet.mjs';
 import { expandHome, loadConfig } from './lib/config.mjs';
-import { CLAUDE_NAME, cwdForMachine, execStdout, folderExists, hc, hcError, hcErrorKind, logSilent, machineHome, NAME_PATTERN, noTerminalsMessage, outsideGit, sessionOf, shellArgv, sleep, slugName, terminalInfo, waitForStart } from './lib/hc.mjs';
+import { CLAUDE_NAME, cwdForMachine, execStdout, folderExists, hc, hcError, hcErrorKind, insideGit, logSilent, machineHome, NAME_PATTERN, noTerminalsMessage, sessionOf, shellArgv, sleep, slugName, terminalInfo, waitForStart } from './lib/hc.mjs';
 import { badMemoryMinReason, candidatesFor, choose, gitBlocker, loadPlacement, oneSessionPerMachine, parseProbe, PROBE_SCRIPT, sameMachineBlocker } from './lib/placement.mjs';
 import { callRegistryLogged } from './lib/registry-client.mjs';
 import { repoKey, repoRoot, sameRepo } from './lib/registry.mjs';
@@ -67,17 +67,19 @@ const { map, fleet: seen } = requireFleet(skip);
 // 呼び出し元自身は並べない（自分の作業は自分が知っている）。
 const me = selfWho(map);
 const repo = repoKey(opts.cwd);
-// --cwd のフォルダーが git の外にあるか。--on auto は置き場所の表にあるリポジトリだけを起動するので、確かめずに clone とみなす。
-let targetOutside;
-const isTargetOutside = () => {
-  if (targetOutside === undefined) {
+// --cwd のフォルダーが git の中にあるか（insideGit の値）。--on auto は置き場所の表にあるリポジトリだけを起動するので、確かめずに clone とみなす。
+let targetInside;
+const isTargetInside = () => {
+  if (targetInside === undefined) {
     const target = opts.on && !auto ? machineHome(opts.on) : null;
-    targetOutside = opts.on ? Boolean(target) && outsideGit(opts.on, repoRoot(cwdOn(target))) : outsideGit('', repoRoot(opts.cwd));
+    if (auto) targetInside = true;
+    else if (opts.on) targetInside = target ? insideGit(opts.on, repoRoot(cwdOn(target))) : null;
+    else targetInside = insideGit('', repoRoot(opts.cwd));
   }
-  return targetOutside;
+  return targetInside;
 };
 const inRepo = (t) => {
-  const same = sameRepo(t.cwd, opts.cwd, { aOutside: () => outsideGit(t.machine === map.local ? '' : map.byHost.get(t.machine), repoRoot(t.cwd)), bOutside: isTargetOutside });
+  const same = sameRepo(t.cwd, opts.cwd, { aInside: () => insideGit(t.machine === map.local ? '' : map.byHost.get(t.machine), repoRoot(t.cwd)), bInside: isTargetInside });
   if (!same && repoKey(t.cwd) === repo) log(`${t.title || t.address || 'このセッション'} の ${t.cwd} は、名前が同じだけの別のフォルダーなので数えない`);
   return same;
 };
