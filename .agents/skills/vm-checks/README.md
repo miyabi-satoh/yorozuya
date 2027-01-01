@@ -64,6 +64,7 @@ vm.sh run ubuntu-2604 --staging --out <記録の保存先> -- <ホストのコ�
   | `VM_OUT_DIR` | 記録の保存先（`--out`。省くと `~/.local/state/vm-checks/runs/<VM>/<日時>`）。シリアルの出力 `console.log` と、終わった時の画面 `end.png` もここに置く |
   | `VM_SH`・`VM_QMP_SOCKET` | `"$VM_SH" ssh "$VM_NAME" …`・`"$VM_SH" screenshot "$VM_NAME" <ファイル>` で、実行中の VM につなぐ・画面を撮る |
 
+- Ubuntu の `run` は、ホストのコマンドの前に、GNOME の画面の消灯とロックを切る。切らないと、入力のない時間が5分続いたとき（アプリの依存の取得が遅いときなど）に GNOME がロックし、トレイの拡張も切れて、その後の確認が失敗する
 - Ubuntu のイメージでは、起動を長く待たせる `systemd-networkd-wait-online`（24.04 で2分）と `kdump-tools`（26.04 で約8秒）を止めてある。前に作成したイメージは、次のコマンドで止める
 
   ```bash

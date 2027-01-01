@@ -182,6 +182,12 @@ PY
 # GNOME の画面が出たか。gnome-shell が起動を終えたときに journal に残す記録 (js/ui/main.js の GNOMESHELL_STARTED_MESSAGE_ID) で見る。
 # プロセスは画面より先に現れ、マシンが混むと十数秒空くので、プロセスの有無では見ない
 GNOME_STARTED='journalctl -b -q -n 1 -o cat MESSAGE_ID=f3ea493c22934e26811cd62abe8e203a 2>/dev/null | grep -q .'
+# GNOME の消灯とロックを切る。入力の無いまま5分たつと (.deb の依存の取得が遅いときなど)、GNOME は画面を消してロックし、
+# トレイなどの拡張を切るので、その後の確認がどれも落ちる
+disable_idle_lock() {
+  [[ "$VM_OS" == ubuntu-* ]] || return 0
+  "${SSH[@]}" 'export XDG_RUNTIME_DIR=/run/user/1000; gsettings set org.gnome.desktop.session idle-delay 0 && gsettings set org.gnome.desktop.screensaver lock-enabled false' </dev/null
+}
 wait_ssh() {
   local seconds=$1 check=$2 deadline
   deadline=$((SECONDS + seconds))
@@ -373,6 +379,7 @@ run)
   if ! wait_ssh "$((boot_minutes * 60))" "test -S /run/user/1000/bus && test -S /run/user/1000/.ydotool_socket && $desktop"; then
     echo 'デスクトップの起動が時間切れになりました' >&2; screenshot "$out/boot-timeout.png" || true; exit 1
   fi
+  disable_idle_lock || { echo 'GNOME の画面の消灯とロックを切れませんでした' >&2; exit 1; }
   stage_done 起動
   settle
   export_host_env "$out"
